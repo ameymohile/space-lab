@@ -1,8 +1,9 @@
-//! Special relativity and the Schwarzschild exterior in SI units. See
+//! Special relativity and Schwarzschild, Kerr and Ellis geometries in SI units. See
 //! docs/models/RELATIVITY.md for the equations, validity, sources and what is
 //! not modelled. Every function validates its input and returns `Result`.
 #![forbid(unsafe_code)]
 
+pub mod kerr;
 mod schwarzschild;
 mod special;
 /// Hypothetical Ellis wormhole (TASK-0059); every output is `Classification::Hypothetical`.
@@ -34,7 +35,7 @@ impl std::error::Error for Error {}
 /// How much to trust a result, as documented in docs/models/RELATIVITY.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Classification {
-    /// Exact within special relativity or the vacuum Schwarzschild metric.
+    /// Exact within special relativity or the vacuum Schwarzschild or Kerr metric.
     EstablishedTheory,
     /// A leading-order (weak-field) expansion of an exact relation.
     Approximation,

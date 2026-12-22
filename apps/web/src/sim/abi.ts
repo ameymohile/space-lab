@@ -154,6 +154,47 @@ export function asLabExports(exports: WebAssembly.Exports): LabExports {
   return exports as unknown as LabExports;
 }
 
+/** Stateless wasm-v1.14 functions, independent of the solar lab's lifecycle. */
+type KerrDirection = 1 | -1;
+export type KerrExports = Readonly<{
+  kerr_outer_horizon: (gm: number, spin: number) => number;
+  kerr_inner_horizon: (gm: number, spin: number) => number;
+  kerr_ergosphere: (gm: number, spin: number, thetaRad: number) => number;
+  kerr_photon_orbit: (gm: number, spin: number, sign: KerrDirection) => number;
+  kerr_isco: (gm: number, spin: number, sign: KerrDirection) => number;
+  kerr_efficiency: (spin: number, sign: KerrDirection) => number;
+  kerr_orbital_omega: (gm: number, spin: number, rM: number, sign: KerrDirection) => number;
+  kerr_frame_dragging: (gm: number, spin: number, rM: number, thetaRad: number) => number;
+  kerr_shadow: (
+    gm: number,
+    spin: number,
+    inclinationRad: number,
+    n: number,
+    index: number,
+    axis: 0 | 1,
+  ) => number;
+}>;
+
+const KERR_EXPORTS = [
+  "kerr_outer_horizon",
+  "kerr_inner_horizon",
+  "kerr_ergosphere",
+  "kerr_photon_orbit",
+  "kerr_isco",
+  "kerr_efficiency",
+  "kerr_orbital_omega",
+  "kerr_frame_dragging",
+  "kerr_shadow",
+] as const satisfies readonly (keyof KerrExports)[];
+
+export function asKerrExports(exports: WebAssembly.Exports): KerrExports {
+  const missing = KERR_EXPORTS.filter((name) => typeof exports[name] !== "function");
+  if (missing.length > 0) {
+    throw new Error(`The simulation engine is missing Kerr exports: ${missing.join(", ")}.`);
+  }
+  return exports as unknown as KerrExports;
+}
+
 export type Operation =
   | "reset"
   | "setMass"

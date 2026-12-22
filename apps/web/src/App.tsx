@@ -33,6 +33,7 @@ import {
 } from "./ui/Editors";
 import { Experiments } from "./ui/Experiments";
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
+import { LabsNav } from "./ui/LabsNav";
 import { LEARN_HEADING_ID, Learn } from "./ui/Learn";
 import {
   LIBRARY_HEADING_ID,
@@ -410,22 +411,7 @@ export function App() {
         <h1>
           Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
         </h1>
-        <nav className="masthead-nav" aria-label="Experiences">
-          <details>
-            <summary>Other labs</summary>
-            <ul>
-              <li>
-                <a href="#/relativity">Black hole lab</a>
-              </li>
-              <li>
-                <a href="#/stars-life">Life of a star</a>
-              </li>
-              <li>
-                <a href="#/stars">Nearby stars</a>
-              </li>
-            </ul>
-          </details>
-        </nav>
+        <LabsNav current="solar" />
       </header>
 
       <main className="stage" aria-label="Simulation">

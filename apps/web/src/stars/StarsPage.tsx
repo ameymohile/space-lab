@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { blackbodyRgb } from "../scene/blackbody";
+import { LabsNav } from "../ui/LabsNav";
 import {
   buildableInLab,
   type Catalog,
@@ -131,6 +132,7 @@ export function StarsPage() {
           Every known star system within 5 parsecs (about 16.3 light-years) of the Sun, from
           measured parallaxes. Observed catalogue data, not a simulation.
         </p>
+        <LabsNav current="stars" />
       </header>
       <main className="stars-main">
         {error && (

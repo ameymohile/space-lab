@@ -17,6 +17,7 @@ import { runExperimentTests } from "./experiments.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
+import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runStarsTests } from "./stars.mjs";
@@ -225,6 +226,7 @@ try {
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });
   await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars
+  if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav
 } finally {
   await browser.close();
   await server.close();

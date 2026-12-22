@@ -1,9 +1,11 @@
 import {
+  BufferAttribute,
   BufferGeometry,
   Color,
+  DynamicDrawUsage,
+  Line,
   LineBasicMaterial,
   LineDashedMaterial,
-  LineLoop,
   Mesh,
   OrthographicCamera,
   PlaneGeometry,
@@ -12,64 +14,196 @@ import {
   Vector3,
   WebGLRenderer,
 } from "three";
-import type { Body, ViewportProps } from "../model";
-import { corona, generatedStyle, type Look, lookOf, starField, surface, trailTint } from "./art";
-import { annotate, type Marker } from "./labels";
+import type { Body, BodyKind, ViewportProps } from "../model";
+import {
+  blackHoleRing,
+  corona,
+  generatedStyle,
+  type Look,
+  lookOf,
+  starField,
+  surface,
+  trailTint,
+} from "./art";
+import { blackbodyRgb } from "./blackbody";
+import { annotate, group, type Marker } from "./labels";
+import { AU, baseOf, extentOf, hostsOf, kindOf, originOf, primariesOf } from "./scale";
 import { History, Ribbon } from "./trails";
 
-/** View-only state. `follow` centres the view on the selected body; it never changes scale. */
-export type Camera = { tilt: number; zoom: number; follow: boolean };
+/**
+ * View-only state. `span` is the view radius in metres (null: the widest initial orbit).
+ * `follow` centres the view on the selected body; neither changes the model.
+ */
+export type Camera = { tilt: number; span: number | null; follow: boolean };
 export type Layers = { trails: boolean };
 
 // Enhanced marker radii in CSS px. Illustrative sizes only; positions are never exaggerated.
-const sizes: Record<string, number> = { Mercury: 7, Venus: 13, Earth: 16, Mars: 10 };
+// A marker is never drawn smaller than the body's true-scale disc.
+const sizes: Record<string, number> = {
+  Mercury: 7,
+  Venus: 13,
+  Earth: 16,
+  Mars: 10,
+  Jupiter: 22,
+  Saturn: 20,
+  Uranus: 15,
+  Neptune: 15,
+  Moon: 5,
+  Pluto: 5,
+};
 const starSize = 32;
 const defaultSize = 11;
-const AU = 1.495978707e11;
+// Defaults by wasm-v1.3 kind for bodies not named above: moons and small bodies are smaller.
+const kindSizes: Record<BodyKind, number> = {
+  star: starSize,
+  blackHole: 14,
+  planet: defaultSize,
+  moon: 5,
+  small: 4,
+};
+const SUN_RADIUS_M = 6.957e8; // IAU 2015 B3 nominal solar radius
+// Planet lighting weight for a star without a luminosity: L ~ M^3.5 (art proxy, not data).
+const MASS_LIGHT_EXP = 3.5;
+// Smallest enhanced marker radius in CSS px, so a shrunken marker stays visible.
+const MIN_MARKER = 3;
+// Segments of a reference circle, or of the part of it that is on the plate.
+const ARC = 256;
 // Parsed once: Color.set(string) runs a regex, which allocates, so draws only copy these.
 const amber = new Color("#ffc36b");
 const guideBlue = new Color("#99b4da");
 
+type Guide = {
+  line: Line<BufferGeometry, LineBasicMaterial>;
+  position: BufferAttribute;
+  distance: BufferAttribute;
+};
 type Model = {
   look: Look;
+  variant: string; // look plus star colour, so a T_eff change rebuilds the materials
   globe: Mesh<SphereGeometry, ReturnType<typeof surface>>;
-  guide: LineLoop<BufferGeometry, LineBasicMaterial>;
+  halo: Mesh<PlaneGeometry, ReturnType<typeof corona>> | null; // corona or black-hole ring
+  guide: Guide;
   ribbon: Ribbon;
   tint: Color;
   seen: number;
 };
 
-function makeBody(name: string, look: Look): Model {
-  const globe = new Mesh(new SphereGeometry(1, 48, 32), surface(name, look));
-  const path = new BufferGeometry().setFromPoints(
-    Array.from({ length: 256 }, (_, i) => {
-      const theta = (i * Math.PI) / 128;
-      return new Vector3(Math.cos(theta), Math.sin(theta), 0);
-    }),
-  );
-  const material =
-    look === "generated"
-      ? new LineDashedMaterial({
-          transparent: true,
-          depthWrite: false,
-          dashSize: generatedStyle.dashSize,
-          gapSize: generatedStyle.gapSize,
-        })
-      : new LineBasicMaterial({ transparent: true, depthWrite: false });
-  const guide = new LineLoop(path, material);
-  if (look === "generated") guide.computeLineDistances();
-  const tint = new Color().setRGB(...trailTint(name, look));
-  return { look, globe, guide, ribbon: new Ribbon(), tint, seen: 0 };
+function makeBody(
+  name: string,
+  look: Look,
+  dashed: boolean,
+  variant: string,
+  colour?: readonly number[],
+): Model {
+  const globe = new Mesh(new SphereGeometry(1, 48, 32), surface(name, look, colour));
+  const halo =
+    look === "star"
+      ? new Mesh(new PlaneGeometry(10, 10), corona(colour))
+      : look === "blackHole"
+        ? new Mesh(new PlaneGeometry(10, 10), blackHoleRing())
+        : null;
+  const path = new BufferGeometry();
+  const position = new BufferAttribute(new Float32Array((ARC + 1) * 3), 3);
+  const distance = new BufferAttribute(new Float32Array(ARC + 1), 1);
+  position.setUsage(DynamicDrawUsage);
+  distance.setUsage(DynamicDrawUsage);
+  path.setAttribute("position", position);
+  path.setAttribute("lineDistance", distance);
+  path.setDrawRange(0, 0);
+  const material = dashed
+    ? new LineDashedMaterial({
+        transparent: true,
+        depthWrite: false,
+        dashSize: generatedStyle.dashSize,
+        gapSize: generatedStyle.gapSize,
+      })
+    : new LineBasicMaterial({ transparent: true, depthWrite: false });
+  const line = new Line(path, material);
+  // Vertices are rewritten every draw; the cached bounding sphere would be stale.
+  line.frustumCulled = false;
+  const tint = new Color().setRGB(...trailTint(name, look, colour));
+  return {
+    look,
+    variant,
+    globe,
+    halo,
+    guide: { line, position, distance },
+    ribbon: new Ribbon(),
+    tint,
+    seen: 0,
+  };
 }
 
-function disposeModel({ globe, guide, ribbon }: Model) {
+function disposeModel({ globe, halo, guide, ribbon }: Model) {
   ribbon.dispose();
+  if (halo) {
+    halo.removeFromParent();
+    halo.geometry.dispose();
+    halo.material.dispose();
+  }
   globe.removeFromParent();
-  guide.removeFromParent();
+  guide.line.removeFromParent();
   globe.geometry.dispose();
   globe.material.dispose();
-  guide.geometry.dispose();
-  guide.material.dispose();
+  guide.line.geometry.dispose();
+  guide.line.material.dispose();
+}
+
+/**
+ * Writes the part of a reference circle that can reach the plate into `guide`, in the plate
+ * frame. Centre (gx, gy, gz) and radius r are plate units; `half` is the plate half-width and
+ * half-height in plate units, `px` CSS px per plate unit. Only the visible arc is sampled, so
+ * chords stay sub-pixel at any zoom. Each point is centre + r (cos, sin) summed in f64 before
+ * the float32 store. Returns false when no part of the circle is on the plate.
+ */
+function arc(
+  guide: Guide,
+  gx: number,
+  gy: number,
+  gz: number,
+  r: number,
+  halfW: number,
+  halfH: number,
+  angle: number,
+  px: number,
+  dashed: boolean,
+) {
+  // Screen y of a point is y cos(tilt) + z sin(tilt): the plate covers a disc of the circle's
+  // plane centred at y0 with the radius of the plate's half-diagonal there (plus a margin).
+  const cos = Math.cos(angle);
+  const y0 = (-gz * Math.sin(angle)) / cos;
+  const reach = 1.1 * Math.hypot(halfW, halfH / cos);
+  const sx = gx;
+  const sy = gy - y0;
+  const d = Math.hypot(sx, sy);
+  let from = 0;
+  let sweep = 2 * Math.PI;
+  if (d + r > reach) {
+    if (Math.abs(d - r) >= reach) return false;
+    const half = Math.acos(
+      Math.min(1, Math.max(-1, (d * d + r * r - reach * reach) / (2 * d * r))),
+    );
+    from = Math.atan2(-sy, -sx) - half;
+    sweep = 2 * half;
+  }
+  const { position, distance } = guide;
+  const p = position.array as Float32Array;
+  const l = distance.array as Float32Array;
+  // Dash phase anchored to the absolute angle, reduced in f64, so dashes do not crawl.
+  const period = generatedStyle.dashSize + generatedStyle.gapSize;
+  const start = (((from % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) * r * px;
+  const phase = dashed ? start % period : 0;
+  for (let i = 0; i <= ARC; i++) {
+    const theta = from + (sweep * i) / ARC;
+    p[3 * i] = gx + r * Math.cos(theta);
+    p[3 * i + 1] = gy + r * Math.sin(theta);
+    p[3 * i + 2] = gz;
+    l[i] = phase + ((sweep * i) / ARC) * r * px;
+  }
+  position.needsUpdate = true;
+  distance.needsUpdate = true;
+  guide.line.geometry.setDrawRange(0, ARC + 1);
+  return true;
 }
 
 const finite3 = (v: Body["positionM"]) =>
@@ -77,10 +211,16 @@ const finite3 = (v: Body["positionM"]) =>
 
 /**
  * Draws a read-only copy of a snapshot. Nothing here writes to the snapshot or the model:
- * positions are only translated so the Sun sits at the origin and divided by a common
- * extent, in double precision, before they reach the GPU as float32.
+ * positions are only translated so the view centre sits at the origin and divided by a
+ * common extent, in double precision, before they reach the GPU as float32. Zoom changes
+ * the camera frustum, never the stored or uploaded positions' frame.
+ * `onMerged` reports whether any labels are currently merged (for the legend).
  */
-export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElement) {
+export function createPlate(
+  canvas: HTMLCanvasElement,
+  overlay: HTMLCanvasElement,
+  onMerged: (merged: boolean) => void = () => {},
+) {
   const drawing = overlay.getContext("2d");
   const context = canvas.getContext("webgl2", { antialias: true });
   if (!context || !drawing) throw new Error("Graphics context unavailable");
@@ -90,12 +230,12 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
   const field = starField();
   world.background = field;
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
-  const glow = new Mesh(new PlaneGeometry(10, 10), corona());
-  world.add(glow);
   const models = new Map<string, Model>();
   const markers: Marker[] = [];
   const projected = new Vector3();
-  const sunAt = new Vector3();
+  const toLight = new Vector3();
+  // Per-frame light sources: origin-relative x, y, z (m) and weight, reused across frames.
+  let lights = new Float64Array(16 * 4);
   const history = new History();
   const warned = new Set<string>();
   let frame = 0;
@@ -113,7 +253,16 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
   function marker(slot: number): Marker {
     let m = markers[slot];
     if (!m) {
-      m = { index: 0, name: "", x: 0, y: 0, radius: 0, generated: false };
+      m = {
+        index: 0,
+        name: "",
+        x: 0,
+        y: 0,
+        radius: 0,
+        massKg: 0,
+        generated: false,
+        minor: false,
+      };
       markers[slot] = m;
     }
     return m;
@@ -121,7 +270,7 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
 
   function draw(
     { snapshot, selected, trueScale, guides }: ViewportProps,
-    { tilt, zoom, follow }: Camera,
+    { tilt, span, follow }: Camera,
     { trails }: Layers,
   ) {
     const w = canvas.clientWidth;
@@ -141,34 +290,44 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
     }
 
     const { bodies } = snapshot;
+    // Frame origin: the heaviest star (index 0 when bodies carry no kind, as before).
+    const origin = originOf(bodies);
     // Sampling is gated by simulated time, so redraws for camera or resize add nothing.
-    history.sample(snapshot);
-    const sun = bodies[0];
+    history.sample(snapshot, origin);
+    const sun = bodies[origin];
     const sunOk = sun !== undefined && finite3(sun.positionM);
     if (sun && !sunOk)
-      warnOnce("sun", "Space Lab view: the Sun position is not finite; skipping the frame.");
+      warnOnce(
+        "sun",
+        `Space Lab view: the position of ${sun.name} (frame origin) is not finite; skipping the frame.`,
+      );
     const sx = sunOk ? sun.positionM[0] : 0;
     const sy = sunOk ? sun.positionM[1] : 0;
     const sz = sunOk ? sun.positionM[2] : 0;
-    // Follow centre: the selected body's Sun-relative position, in f64 metres. The view is
-    // translated by it; the scale (extent, zoom) is untouched. Falls back to the Sun.
+    // Follow centre: the selected body's origin-relative position, in f64 metres. The view is
+    // translated by it; the scale (extent, zoom) is untouched. Falls back to the origin.
     let cx = 0;
     let cy = 0;
     let cz = 0;
-    const target = follow && selected > 0 ? bodies[selected] : undefined;
+    const target = follow && selected !== origin ? bodies[selected] : undefined;
     if (sunOk && target && finite3(target.positionM)) {
       cx = target.positionM[0] - sx;
       cy = target.positionM[1] - sy;
       cz = target.positionM[2] - sz;
     }
 
-    // Common extent: the widest initial orbit, so the plate keeps one scale during a run.
-    let extent = 0;
-    for (const b of bodies) if (Number.isFinite(b.orbitM) && b.orbitM > extent) extent = b.orbitM;
-    if (!(extent > 0)) extent = AU;
-
+    // Common extent: the widest initial orbit, so the plate frame is fixed during a run.
+    // The view radius (span) only sets the camera's pixels per plate unit.
+    const extent = extentOf(bodies);
+    const view = span !== null && span > 0 && Number.isFinite(span) ? span : extent;
     const angle = (tilt * Math.PI) / 180;
-    const px = zoom * Math.min(0.44 * w, (0.4 * h) / Math.cos(angle));
+    const base = baseOf(w, h, tilt);
+    const px = (base * extent) / view;
+    // Enhanced sizes follow the plate size and, beyond a 5 au view radius, shrink with the
+    // square root of the zoom (to 0.3x at 55 au) so the Sun does not swallow Jupiter.
+    const enhance =
+      Math.min(1.3, Math.max(0.55, base / 355)) *
+      Math.min(1, Math.max(0.3, Math.sqrt((5 * AU) / view)));
     camera.left = -w / (2 * px);
     camera.right = -camera.left;
     camera.top = h / (2 * px);
@@ -178,35 +337,70 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 
-    glow.visible = false;
+    // Host star of each body (Hill-sphere heuristic, scale.ts) for the reference circles.
+    const hosts = hostsOf(bodies);
+    // Light sources for planet shading (ART): every star, weighted by L / d^2 at the planet.
+    // L is the snapshot luminosity, or M^3.5 when it is missing; black holes give no light.
+    const primaries = primariesOf(bodies);
+    if (lights.length < primaries.length * 4) lights = new Float64Array(primaries.length * 4);
+    let lightCount = 0;
+    for (const i of primaries) {
+      const b = bodies[i] as Body;
+      if (!finite3(b.positionM) || kindOf(bodies, i) === "blackHole") continue;
+      const l =
+        typeof b.luminosityW === "number" && b.luminosityW > 0
+          ? b.luminosityW
+          : Math.max(b.massKg, 0) ** MASS_LIGHT_EXP;
+      if (!(l > 0) || !Number.isFinite(l)) continue;
+      const o = 4 * lightCount++;
+      lights[o] = b.positionM[0] - sx;
+      lights[o + 1] = b.positionM[1] - sy;
+      lights[o + 2] = b.positionM[2] - sz;
+      lights[o + 3] = l;
+    }
+
     let count = 0;
     if (sunOk) {
       for (let index = 0; index < bodies.length; index++) {
         const body = bodies[index] as Body;
-        const look = lookOf(index, body.generated);
+        const kind = kindOf(bodies, index);
+        const look = lookOf(kind, body.generated);
+        const colour = look === "star" ? blackbodyRgb(body.teffK) : undefined;
+        const variant = `${look}:${body.generated}:${colour?.join(",") ?? ""}`;
         let model = models.get(body.name);
-        if (model && model.look !== look) {
+        if (model && model.variant !== variant) {
           disposeModel(model);
           model = undefined;
         }
         if (!model) {
-          model = makeBody(body.name, look);
+          model = makeBody(body.name, look, body.generated, variant, colour);
           models.set(body.name, model);
-          world.add(model.globe, model.guide, model.ribbon.mesh);
+          world.add(model.globe, model.guide.line, model.ribbon.mesh);
+          if (model.halo) world.add(model.halo);
         }
         model.seen = frame;
-        const { globe, guide } = model;
-        const radius = trueScale
-          ? (body.radiusM / extent) * px
-          : (look === "star" ? starSize : (sizes[body.name] ?? defaultSize)) *
-            Math.min(1.3, Math.max(0.55, px / 355));
+        const { globe, guide, halo } = model;
+        const exact = (body.radiusM / extent) * px;
+        // Stars with a kind scale gently with their true radius (R^1/4, 0.6x to 1.5x): art.
+        const starScale =
+          body.kind === "star" && body.radiusM > 0
+            ? Math.min(1.5, Math.max(0.6, (body.radiusM / SUN_RADIUS_M) ** 0.25))
+            : 1;
+        const enhanced =
+          look === "star"
+            ? starSize * starScale
+            : look === "blackHole"
+              ? kindSizes.blackHole
+              : (sizes[body.name] ?? (body.kind ? kindSizes[body.kind] : defaultSize));
+        const radius = trueScale ? exact : Math.max(exact, MIN_MARKER, enhanced * enhance);
         if (!finite3(body.positionM) || !Number.isFinite(body.radiusM)) {
           warnOnce(
             `body:${body.name}`,
             `Space Lab view: ${body.name} has a non-finite position or radius; not drawing it.`,
           );
           globe.visible = false;
-          guide.visible = false;
+          if (halo) halo.visible = false;
+          guide.line.visible = false;
           model.ribbon.mesh.visible = false;
           continue;
         }
@@ -216,24 +410,71 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
         globe.visible = true;
         globe.position.set((rx - cx) / extent, (ry - cy) / extent, (rz - cz) / extent);
         globe.scale.setScalar(Math.max(radius, 1e-6) / px);
-        if (index === 0) {
-          glow.visible = !trueScale;
-          glow.position.copy(globe.position);
-          glow.scale.copy(globe.scale);
-          glow.quaternion.copy(camera.quaternion);
-          guide.visible = false;
+        if (halo) {
+          // The corona (or ring) is a camera-facing billboard scaled with the marker.
+          halo.visible = !trueScale;
+          halo.position.copy(globe.position);
+          halo.scale.copy(globe.scale);
+          halo.quaternion.copy(camera.quaternion);
+        }
+        if (look !== "star" && look !== "blackHole") {
+          // Sum of unit directions to each star weighted by L / d^2 (art, not radiative
+          // transfer). Falls back to the host star, then the origin, when nothing shines.
+          toLight.set(0, 0, 0);
+          for (let k = 0; k < lightCount; k++) {
+            const o = 4 * k;
+            const dx = (lights[o] as number) - rx;
+            const dy = (lights[o + 1] as number) - ry;
+            const dz = (lights[o + 2] as number) - rz;
+            const d2 = dx * dx + dy * dy + dz * dz;
+            if (!(d2 > 0)) continue;
+            const f = (lights[o + 3] as number) / (d2 * Math.sqrt(d2));
+            toLight.x += f * dx;
+            toLight.y += f * dy;
+            toLight.z += f * dz;
+          }
+          if (toLight.lengthSq() === 0 || !Number.isFinite(toLight.lengthSq())) {
+            const host = bodies[hosts[index] ?? -1];
+            if (host && finite3(host.positionM))
+              toLight.set(
+                host.positionM[0] - sx - rx,
+                host.positionM[1] - sy - ry,
+                host.positionM[2] - sz - rz,
+              );
+            else toLight.set(-rx, -ry, -rz);
+          }
+          globe.material.uniforms.toSun?.value.copy(toLight).normalize();
+        }
+        const host = hosts[index] ?? -1;
+        if (index === origin || host < 0) {
+          guide.line.visible = false;
           model.ribbon.mesh.visible = false;
         } else {
-          sunAt.set(-cx / extent, -cy / extent, -cz / extent);
-          globe.material.uniforms.toSun?.value.copy(sunAt).sub(globe.position).normalize();
-          // Initial reference circle: radius orbitM (starting distance), centered on the
-          // current Sun position (the origin of the Sun-centred frame, minus the follow centre).
+          // Initial reference circle: radius orbitM, centred on the host star's current
+          // position (origin-relative, minus the follow centre).
+          const star = bodies[host] as Body;
+          const hx = star.positionM[0] - sx - cx;
+          const hy = star.positionM[1] - sy - cy;
+          const hz = star.positionM[2] - sz - cz;
           const ring = Number.isFinite(body.orbitM) && body.orbitM > 0;
-          guide.visible = guides && ring;
-          guide.position.copy(sunAt);
-          if (ring) guide.scale.setScalar(body.orbitM / extent);
-          guide.material.color.copy(index === selected ? amber : guideBlue);
-          guide.material.opacity = index === selected ? 0.72 : 0.38;
+          const line = guide.line;
+          line.visible =
+            guides &&
+            ring &&
+            arc(
+              guide,
+              hx / extent,
+              hy / extent,
+              hz / extent,
+              body.orbitM / extent,
+              w / (2 * px),
+              h / (2 * px),
+              angle,
+              px,
+              body.generated,
+            );
+          line.material.color.copy(index === selected ? amber : guideBlue);
+          line.material.opacity = index === selected ? 0.72 : 0.38;
           const { ribbon } = model;
           if (trails && ribbon.update(history.ring(index), rx, ry, rz, cx, cy, cz, extent))
             ribbon.style(
@@ -252,7 +493,9 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
         m.x = (w * (1 + projected.x)) / 2;
         m.y = (h * (1 - projected.y)) / 2;
         m.radius = radius;
-        m.generated = look === "generated";
+        m.massKg = Number.isFinite(body.massKg) ? body.massKg : 0;
+        m.generated = body.generated;
+        m.minor = body.kind === "moon" || body.kind === "small";
       }
     }
     markers.length = count;
@@ -264,8 +507,24 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
       models.delete(key);
     }
 
+    // Enhanced markers of an unresolved group would be painted over each other: only the
+    // primary (and the selection) keeps its globe. True scale draws everything as it is.
+    const groups = group(markers);
+    if (!trueScale)
+      for (const members of groups)
+        for (let k = 1; k < members.length; k++) {
+          const { index } = members[k] as Marker;
+          const hidden = index !== selected && models.get((bodies[index] as Body).name);
+          if (hidden) {
+            hidden.globe.visible = false;
+            if (hidden.halo) hidden.halo.visible = false;
+          }
+        }
+
     renderer.render(world, camera);
-    pick = annotate(ctx, w, h, markers, selected);
+    const notes = annotate(ctx, w, h, markers, groups, selected);
+    pick = notes.pick;
+    onMerged(notes.merged);
   }
 
   return {
@@ -274,8 +533,6 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
     dispose() {
       for (const model of models.values()) disposeModel(model);
       models.clear();
-      glow.geometry.dispose();
-      glow.material.dispose();
       field.dispose();
       // dispose() keeps the context alive so a StrictMode remount can reuse the canvas.
       renderer.dispose();

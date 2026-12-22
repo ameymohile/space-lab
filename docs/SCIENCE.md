@@ -18,7 +18,7 @@ Monitor E = Σ m|v|²/2 − Σᵢ<ⱼ G mᵢ mⱼ/r in J, P = Σ mv in kg m/s an
 
 ## Rejection policy
 
-No softening, substeps or force clamps. The constructor and `step()` reject contact and require h√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at each force evaluation. That caps local circular phase advance at about 1/63 of a turn. Before drifting, require h|uⱼ−uᵢ| ≤ 0.1r and strictly less than the surface gap. The triangle inequality then rules out contact along the numerical drift. This conservative tripwire can stop a receding pair. It neither solves the continuous collision time nor certifies an accuracy bound. Invalid values and nonfinite diagnostics abort the candidate step and leave the last accepted state intact. Restart from a better separated configuration or rerun offline with a smaller fixed h.
+`step()` and `step_merging()` use no softening, substeps or force clamps (see encounter substepping below). The constructor and `step()` reject contact and require h√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at each force evaluation. That caps local circular phase advance at about 1/63 of a turn. Before drifting, require h|uⱼ−uᵢ| ≤ 0.1r and strictly less than the surface gap. The triangle inequality then rules out contact along the numerical drift. This conservative tripwire can stop a receding pair. It neither solves the continuous collision time nor certifies an accuracy bound. Invalid values and nonfinite diagnostics abort the candidate step and leave the last accepted state intact. Restart from a better separated configuration or rerun offline with a smaller fixed h.
 
 Use well-scaled planetary systems near the origin. Extreme mass ratios, underflow and cancellation at large offsets can lose precision despite finite diagnostics. Omit tides, material deformation, spin, mass loss, relativity and radiation. Do not extrapolate across close passages. An external REBOUND comparison remains pending.
 
@@ -31,6 +31,31 @@ Discard the failed trial's motion. At the start of the interval replace the pair
 Mass and linear momentum are conserved to roundoff. With reduced mass μ = mᵢmⱼ/M, the dissipated kinetic energy is μ|vⱼ − vᵢ|²/2. The change in `energy_j()` also includes removal of the pair potential and changes to other pair potentials, so total reported energy can rise. Orbital angular momentum loses μ(xⱼ − xᵢ) × (vⱼ − vᵢ) because spin and internal angular momentum are omitted. Compare numerical drift only across intervals without merges.
 
 Retry the full step after each removal while at least two bodies remain (at most N − 2 retries). A final two-to-one merge succeeds immediately at the interval start, without advancing time. The remnant remains inspectable. Both step methods subsequently return `InvalidInput`. Any error rolls back the entire call, including earlier merges.
+
+## Encounter substepping
+
+`step_substepped()` advances the same fixed external interval h, but bisects it wherever a guard trips. Each node of the binary tree first tries one velocity Verlet step of its own length dt. If the local phase or fractional travel guard fails, or the drift path could touch, it runs two children of dt/2 in order, down to depth 12 (h/4096 = 0.879 s at h = 3600 s). Halving is exact in binary64, so the accepted substeps sum to h exactly and elapsed time stays fixed. The guards are the v1 thresholds applied at dt: dt√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at both force evaluations and dt|uⱼ−uᵢ| ≤ 0.1r before the drift. The triangle-inequality gap guard is replaced by the exact contact test for the straight drift: with d = xⱼ − xᵢ and w = uⱼ − uᵢ after the first half kick, the closest relative distance |d + tw| over t ∈ [0, dt] must exceed Rᵢ + Rⱼ. This test is exact for the numerical drift and less conservative than the gap guard, so a near miss is not mistaken for contact. When the first trial at h passes, the arithmetic equals `step()` bit for bit.
+
+Merging uses the inelastic model above. A pair merges only on contact at substep resolution: either its spheres overlap at the start of a substep (for example after an earlier merge enlarged a remnant), or at depth 12 the substep's drift path touches. The merge replaces the pair at the start of that substep, which is at most dt|w| + Rᵢ + Rⱼ apart, and then retries the same substep from the merged state. A pair still unresolved at h/4096 without contact returns `CloseEncounter`. If a merge leaves one body, it drifts exactly at constant velocity to the end of the interval, so the step still spans h. Later steps return `InvalidInput`. Any error rolls back the whole call. Merge indices follow the replay rule above.
+
+`System::with_substeps(bodies, h)` validates like `new()` but applies the local phase guard at h/4096, so a system that `new()` rejects at h can start. `step()` and `step_merging()` keep their own guards on it and may return `CloseEncounter`.
+
+**Symplecticity.** Each substep is a symplectic, time-reversible Verlet map and conserves total momentum and, for these central forces, angular momentum to roundoff. The choice of substep lengths depends on the state at the start of each node, so the composite map over an encounter is neither symplectic nor time reversible. Reversibility would need a symmetric subdivision criterion, which this method does not use. Energy error therefore does not return to its pre-encounter value after an encounter, as it would with fixed h. It jumps by an amount set by the guard thresholds. Intervals without subdivision are unaffected.
+
+**Measured encounter error.** Native release builds with rustc 1.100.1 on aarch64-apple-darwin, h = 3600 s. The fixture is an Earth (DE440 GM, mean radius) and a Moon (GM 4902.800118 km³/s², radius 1737.4 km) with v∞ = 5 km/s, starting at 60 radii sums and stepping until they recede past it again.
+
+| Periapsis / (R⊕ + R☾) | Result | Peak substeps per step | Shortest substep | Peak \|ΔE/E₀\| | Post-encounter \|ΔE/E₀\| | Peak relative ΔL |
+|---|---|---:|---:|---:|---:|---:|
+| 1.01 | no merge | 48 | 56.25 s | 4.58e-3 | 7.93e-4 | 4.0e-15 |
+| 1.001 | no merge | 48 | 56.25 s | 4.60e-3 | 8.03e-4 | 1.2e-15 |
+| 0.999 | merge | 35 | 0.879 s | 4.57e-3 before merge | n/a | 3.5e-16 |
+| 0.9 | merge | 27 | 0.879 s | 5.14e-3 before merge | n/a | 5.6e-16 |
+
+E₀ here is the small positive hyperbolic energy, about one sixth of the peak kinetic energy. For comparison, `step_merging()` merges all four cases at the start of step 16, about 22.8 radii sums apart. Scaling both guard thresholds by k (an experiment, not exposed) reduced the encounter energy error as k²: peak 3.9e-4 at k = 0.3 and 4.1e-5 at k = 0.1, at 3.3× and 9.4× the substeps. Tests budget 10⁻² for the peak, the squared phase limit, and 2 × 10⁻³ after the encounter.
+
+A circular Earth–Moon pair at 38,440 km (ten times closer than the Moon) has local phase 0.30 at h and 0.076 at h/4. Every interval takes exactly four 900 s substeps, bit-identical to `step()` at h = 900 s, with peak |ΔE/E₀| = 8.2e-6 over ten revolutions. The five-body inner-system year takes one substep per interval and matches `step()` exactly, so the common case costs nothing extra.
+
+**Cost.** One interval accepts at most 4096 substeps and runs at most 8191 trials, plus one retry per merge (≤ N − 1). Each trial is two O(N²) force sweeps. A two-body binary forced to full depth took 0.56 ms per interval (fixed-step Verlet at h/4096 took 0.35 ms for the same work). A 16-body system with that binary took 6.4 ms per interval. The worker must budget for this when encounters occur.
 
 ## Regression contract
 

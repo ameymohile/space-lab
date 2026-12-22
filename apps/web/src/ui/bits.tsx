@@ -29,6 +29,9 @@ export function Sci({ value, unit }: { value: number | null | undefined; unit?: 
 
 export type Classification =
   | "Measured (JPL/NASA)"
+  | "Derived from JPL GM and G"
+  | "Observed (JPL Horizons)"
+  | "System mass"
   | "Generated"
   | "Simulated"
   | "Edited starting value"

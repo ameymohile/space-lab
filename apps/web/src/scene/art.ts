@@ -1,4 +1,5 @@
 import { CanvasTexture, ShaderMaterial, SRGBColorSpace, Vector3 } from "three";
+import type { BodyKind } from "../model";
 
 // ART, NOT DATA. Every color, texture, glow and star in this file is illustrative.
 // None of it is measured or derived from the catalog, and nothing here feeds the model.
@@ -7,37 +8,72 @@ const surfaces: Record<string, [number, number, number]> = {
   Venus: [1.0, 0.73, 0.35],
   Earth: [0.11, 0.52, 0.87],
   Mars: [0.96, 0.38, 0.21],
+  Jupiter: [0.86, 0.7, 0.52],
+  Saturn: [0.93, 0.82, 0.58],
+  Uranus: [0.6, 0.86, 0.9],
+  Neptune: [0.33, 0.52, 0.96],
+  Moon: [0.7, 0.7, 0.7],
+  Pluto: [0.85, 0.74, 0.62],
 };
 
-/** How a body is drawn. The star is snapshot index 0 by contract, not matched by name. */
-export type Look = "star" | "planet" | "generated";
+/**
+ * How a body is drawn, from its kind (scale.ts kindOf: the wasm-v1.3 kind, or index 0 = star
+ * without it). Stars and black holes keep their look when generated; other generated bodies
+ * get the generic banded look.
+ */
+export type Look = "star" | "blackHole" | "planet" | "generated";
 
-export function lookOf(index: number, generated: boolean): Look {
-  return index === 0 ? "star" : generated ? "generated" : "planet";
+export function lookOf(kind: BodyKind, generated: boolean): Look {
+  if (kind === "star" || kind === "blackHole") return kind;
+  return generated ? "generated" : "planet";
 }
 
 // Generated (user-added) bodies get a generic look that is not color-only: a banded
 // surface, a dashed reference guide and a diamond marker with a "generated" label.
-export const generatedStyle = { dashSize: 0.045, gapSize: 0.035, marker: "diamond" } as const;
+// Dash and gap lengths are CSS px, so the pattern looks the same at every zoom.
+export const generatedStyle = { dashSize: 16, gapSize: 12, marker: "diamond" } as const;
 const generic: [number, number, number] = [0.72, 0.62, 0.95];
 const fallback: [number, number, number] = [0.56, 0.87, 0.78];
 
 /** Trail tint: the surface pigment mixed toward white so a thin line stays legible. Art. */
-export function trailTint(name: string, look: Look): [number, number, number] {
-  const pigment = look === "generated" ? generic : (surfaces[name] ?? fallback);
+export function trailTint(
+  name: string,
+  look: Look,
+  starColour?: readonly number[],
+): [number, number, number] {
+  const pigment =
+    look === "star" && starColour
+      ? (starColour as [number, number, number])
+      : look === "generated"
+        ? generic
+        : (surfaces[name] ?? fallback);
   return [0.45 + 0.55 * pigment[0], 0.45 + 0.55 * pigment[1], 0.45 + 0.55 * pigment[2]];
 }
 
-export function surface(name: string, look: Look) {
-  const pigment = look === "generated" ? generic : (surfaces[name] ?? fallback);
+/**
+ * Surface shader. `starColour` (sRGB, from blackbody.ts) tints a star; without it a star keeps
+ * the original fixed orange-to-white plasma. A black hole is a flat dark disc (its rim is the
+ * halo, see blackHoleRing).
+ */
+export function surface(name: string, look: Look, starColour?: readonly number[]) {
+  const pigment =
+    look === "star" && starColour
+      ? (starColour as [number, number, number])
+      : look === "generated"
+        ? generic
+        : (surfaces[name] ?? fallback);
   const kind =
     look === "star"
-      ? "STAR"
-      : look === "generated"
-        ? "BANDED"
-        : name === "Earth"
-          ? "OCEAN"
-          : "ROCK";
+      ? starColour
+        ? "TINTED"
+        : "STAR"
+      : look === "blackHole"
+        ? "HOLE"
+        : look === "generated"
+          ? "BANDED"
+          : name === "Earth"
+            ? "OCEAN"
+            : "ROCK";
   return new ShaderMaterial({
     uniforms: {
       pigment: { value: new Vector3(...pigment) },
@@ -73,6 +109,15 @@ export function surface(name: string, look: Look) {
           float plasma = terrain + .26*noise(n*56.) - .31*rim;
           vec3 rgb = mix(vec3(1.,.35,.03), vec3(1.,1.,.88), smoothstep(.18,.9,plasma));
           rgb += vec3(.1,.28,.06)*pow(rim,4.);
+        #elif defined(TINTED)
+          // Approximate perceived colour from T_eff, with art granulation and limb darkening.
+          float plasma = terrain + .26*noise(n*56.) - .31*rim;
+          vec3 rgb = pigment * (.72 + .38*smoothstep(.18,.9,plasma));
+          rgb = mix(rgb, vec3(1.), .22*smoothstep(.45,.9,plasma));
+          rgb *= 1. - .35*pow(rim,3.);
+        #elif defined(HOLE)
+          // Not a surface: the dark disc stands in for the shadow. Illustration only.
+          vec3 rgb = vec3(.004,.004,.006) + vec3(.05,.035,.02)*pow(rim,6.);
         #else
           vec3 rgb = pigment * (.42 + terrain);
           #ifdef BANDED
@@ -125,7 +170,46 @@ export function starField() {
   return texture;
 }
 
-export function corona() {
+/**
+ * Corona billboard (10 x 10 plane scaled by the marker, so it follows the marker size). With
+ * `tint` it takes the star's approximate colour; without it, the original orange glow.
+ */
+export function corona(tint?: readonly number[]) {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { tint: { value: new Vector3(...(tint ?? [1, 0.6, 0.2])) } },
+    defines: tint ? { TINTED: 1 } : {},
+    vertexShader: `
+      varying vec2 offset;
+      void main() {
+        offset = uv*2.-1.;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: `
+      varying vec2 offset;
+      uniform vec3 tint;
+      void main() {
+        float r = length(offset);
+        float d = max(0., r-.2);
+        float ray = sin(atan(offset.y,offset.x)*53.);
+        float a = (.68*exp(-37.*d) + .4*exp(-6.*d))*(.97+.03*ray);
+        #ifdef TINTED
+          vec3 rgb = mix(tint, vec3(1.), .35*exp(-24.*d));
+        #else
+          vec3 rgb = vec3(1.,.47+.32*exp(-24.*d),.12);
+        #endif
+        gl_FragColor = vec4(rgb,a*(1.-smoothstep(.7,1.,r)));
+      }`,
+  });
+}
+
+/**
+ * ILLUSTRATION, NOT SIMULATED: a thin bright ring hugging the black hole's dark disc, in the
+ * spirit of a photon ring. No lensing, no accretion disc. Same billboard as corona(): the disc
+ * edge is at offset radius 0.2, so the ring follows the marker size.
+ */
+export function blackHoleRing() {
   return new ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -139,10 +223,11 @@ export function corona() {
       varying vec2 offset;
       void main() {
         float r = length(offset);
-        float d = max(0., r-.2);
-        float ray = sin(atan(offset.y,offset.x)*53.);
-        float a = (.68*exp(-37.*d) + .4*exp(-6.*d))*(.97+.03*ray);
-        gl_FragColor = vec4(1.,.47+.32*exp(-24.*d),.12,a*(1.-smoothstep(.7,1.,r)));
+        float w = max(fwidth(r), .004);
+        float ring = exp(-.5*pow((r-.212)/(1.6*w),2.));
+        float halo = .35*exp(-60.*max(0.,r-.2));
+        float a = max(ring, halo*step(.2,r));
+        gl_FragColor = vec4(mix(vec3(1.,.72,.45), vec3(1.,.95,.88), ring), a);
       }`,
   });
 }

@@ -16,7 +16,7 @@ export const TRAIL_POINTS = 720;
 export const TRAIL_SPACING_S = 43_200;
 
 type Ring = {
-  // Sun-relative positions in metres, f64, oldest at (head - count) mod TRAIL_POINTS.
+  // Origin-relative (heaviest star, see scale.ts originOf) positions in metres, f64, oldest at (head - count) mod TRAIL_POINTS.
   data: Float64Array;
   head: number;
   count: number;
@@ -31,6 +31,7 @@ type Ring = {
 export class History {
   private rings: Ring[] = [];
   private names: string[] = [];
+  private origin = -1;
   private lastElapsedS = Number.NaN;
   private lastSampleS = Number.NaN;
 
@@ -49,10 +50,14 @@ export class History {
     return true;
   }
 
-  /** Records one sample per body when at least TRAIL_SPACING_S passed since the last one. */
-  sample(snapshot: Snapshot) {
+  /**
+   * Records one sample per body, relative to body `origin`, when at least TRAIL_SPACING_S
+   * passed since the last one. A change of origin clears the history like a new body set.
+   */
+  sample(snapshot: Snapshot, origin = 0) {
     const { bodies, elapsedS } = snapshot;
-    if (!this.matches(snapshot)) {
+    if (!this.matches(snapshot) || origin !== this.origin) {
+      this.origin = origin;
       this.names.length = bodies.length;
       for (let i = 0; i < bodies.length; i++) this.names[i] = bodies[i]?.name ?? "";
       while (this.rings.length < bodies.length)
@@ -65,7 +70,7 @@ export class History {
     if (!Number.isFinite(elapsedS)) return;
     this.lastElapsedS = elapsedS;
     if (elapsedS - this.lastSampleS < TRAIL_SPACING_S) return;
-    const sun = bodies[0]?.positionM;
+    const sun = bodies[origin]?.positionM;
     if (!sun || !finite(sun[0], sun[1], sun[2])) return;
     this.lastSampleS = elapsedS;
     for (let i = 0; i < bodies.length; i++) {
@@ -189,7 +194,7 @@ export class Ribbon {
 
   /**
    * Uploads the ring in time order, followed by the live position, in the plate frame:
-   * (Sun-relative metres - centre) / extent, computed in f64 and stored as float32.
+   * (origin-relative metres - centre) / extent, computed in f64 and stored as float32.
    * Returns false (and hides the mesh) when there is nothing to draw.
    */
   update(

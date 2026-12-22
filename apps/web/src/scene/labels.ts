@@ -4,8 +4,45 @@ export type Marker = {
   x: number;
   y: number;
   radius: number;
+  massKg: number;
   generated: boolean;
+  minor: boolean; // moon or small body (wasm-v1.3 kind): lighter, smaller label
 };
+
+/** Markers closer than this (or inside the larger marker) share one label. */
+const MERGE_PX = 6;
+
+/**
+ * Groups markers whose centres lie within MERGE_PX, or inside the heaviest member's marker,
+ * so an unresolved pair such as Earth and the Moon gets one label. The heaviest body is the
+ * group's primary and comes first. Groups are listed heaviest first.
+ */
+export function group(markers: readonly Marker[]) {
+  const order = [...markers].sort((a, b) => b.massKg - a.massKg || a.index - b.index);
+  const taken = new Set<Marker>();
+  const groups: Marker[][] = [];
+  for (const primary of order) {
+    if (taken.has(primary)) continue;
+    taken.add(primary);
+    const members = [primary];
+    const reach = Math.max(MERGE_PX, primary.radius);
+    for (const other of order) {
+      if (taken.has(other)) continue;
+      if (Math.hypot(other.x - primary.x, other.y - primary.y) < reach) {
+        taken.add(other);
+        members.push(other);
+      }
+    }
+    groups.push(members);
+  }
+  return groups;
+}
+
+function title(members: readonly Marker[]) {
+  const names = members.map((m) => (m.generated ? `${m.name} (generated)` : m.name));
+  if (names.length <= 3) return names.join(" + ");
+  return `${names[0]} + ${names.length - 1} more`;
+}
 
 type Box = { left: number; top: number; width: number; height: number };
 function overlaps(a: Box, b: Box) {
@@ -22,6 +59,7 @@ export function annotate(
   width: number,
   height: number,
   markers: readonly Marker[],
+  groups: readonly (readonly Marker[])[],
   selected: number,
 ) {
   ctx.clearRect(0, 0, width, height);
@@ -31,12 +69,13 @@ export function annotate(
     width: 2 * r + 8,
     height: 2 * r + 8,
   }));
-  const labels: { box: Box; index: number }[] = [];
-  const ordered = [...markers].sort(
-    (a, b) => Number(b.index === selected) - Number(a.index === selected),
-  );
-  for (const { x, y, name: bodyName, index, radius, generated } of ordered) {
-    if (x < 0 || x > width || y < 0 || y > height) continue;
+  // Primary of each marker's group: picking a merged label or a hidden member selects it.
+  const primaryOf = new Map<number, number>();
+  for (const members of groups)
+    for (const m of members) primaryOf.set(m.index, (members[0] as Marker).index);
+
+  for (const { x, y, index, radius, generated } of markers) {
+    if (x < -64 || x > width + 64 || y < -64 || y > height + 64) continue;
     const active = index === selected;
     const r = radius + (active ? 7 : 0);
     if (active) {
@@ -67,8 +106,24 @@ export function annotate(
       ctx.fillStyle = "#eef5ff";
       ctx.fillRect(x - 1, y - 1, 2, 2);
     }
-    const name = generated ? `${bodyName} (generated)` : bodyName;
-    ctx.font = `${active ? 650 : 500} ${width < 480 ? 12 : 14}px system-ui`;
+  }
+
+  const labels: { box: Box; index: number }[] = [];
+  // The selected body's group is labelled first so it wins any placement conflict.
+  const ordered = [...groups].sort(
+    (a, b) =>
+      Number(b.some((m) => m.index === selected)) - Number(a.some((m) => m.index === selected)),
+  );
+  for (const members of ordered) {
+    const { x, y, index, radius, minor } = members[0] as Marker;
+    if (x < 0 || x > width || y < 0 || y > height) continue;
+    const active = members.some((m) => m.index === selected);
+    const r = radius + (index === selected ? 7 : 0);
+    const name = title(members);
+    // Moons and small bodies get a lighter, smaller label than planets and stars.
+    const weight = active ? 650 : minor ? 400 : 500;
+    const size = (width < 480 ? 12 : 14) - (minor ? 2 : 0);
+    ctx.font = `${weight} ${size}px system-ui`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const w = ctx.measureText(name).width + 12;
@@ -103,7 +158,7 @@ export function annotate(
     ctx.fillStyle = active ? "#ffc36b" : "#e6ebf3";
     ctx.fillText(name, box.left + w / 2, box.top + 11);
   }
-  return (x: number, y: number) => {
+  const pick = (x: number, y: number) => {
     const label = labels.find(({ box }) => overlaps(box, { left: x, top: y, width: 1, height: 1 }));
     if (label) return label.index;
     let closest: number | undefined;
@@ -115,6 +170,12 @@ export function annotate(
         best = d;
       }
     }
-    return closest;
+    return closest === undefined ? undefined : (primaryOf.get(closest) ?? closest);
   };
+  const merged = groups.some(
+    (members) =>
+      members.length > 1 &&
+      members.some((m) => m.x >= 0 && m.x <= width && m.y >= 0 && m.y <= height),
+  );
+  return { pick, merged };
 }

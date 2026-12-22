@@ -4,7 +4,7 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - **Orchestrator:** Claude Code (Opus 5.5), accepted from Codex at 01:42 (handoffs/2026-12-22-codex-to-claude.md). Codex runs as a CLI contributor and reviewer via `.tools/logs/run-codex.sh <id> <worktree> <taskfile>`. Logs go to .tools/logs/.
 - **Milestone:** M1a inner-system vertical slice is **integrated and gate-green**, with its independent review in progress. M1b has started.
 - **Integration branch:** task/0001-lab. main still holds only the brief.
-- **Last verified:** cf37ab0, `node scripts/check.mjs` gave 10/10 PASS: fmt, clippy, cargo test, tsc, biome, worker unit, wasm build, ABI against the real wasm, vite build, and the Chrome e2e smoke (axe 0 serious/critical).
+- **Last verified:** b2b0cbc, `node scripts/check.mjs --require-browser` gave 12/12 PASS (adds sonification, persistence unit and browser-required e2e).
 - **Run it:** `npm run dev` (builds the wasm, then Vite). Full gates: `npm run check`.
 
 | Task | State | Owner |
@@ -32,3 +32,9 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 **Deferred review items:** M1a #4 (Nova radius on edit), adapter, after TASK-0011 merges. M1a #13: preset end-to-end wiring after TASK-0011.
 
 **02:06 EST: Codex usage limit reached (resets about 06:06).** The partial Codex work on 0011, 0012 and 0016 is preserved as WIP commits. Claude agents are finishing 0011, 0012, 0016 and 0020. After the reset, use Codex for the cross-reviews. TASK-0018 HCI evaluation is merged (reviews/HCI-M1a.md; F1–F7 go to the UI owner).
+
+**~03:00 update.** Integrated since M1a: 0011 Horizons preset (Claude finished it from the Codex WIP; vectors re-fetched and byte-identical), 0012 persistence (scenario-v1 accepted), 0016 astro-models (coefficients verified against Tout96/Hurley00/Kopparapu14; the zero-age Sun vs present-day Sun distinction is recorded), 0019 multi-scale plate, and the 0007 remediation plus worker-v1.2 presets.
+**Decision:** builder star kinds use zero-age relations for generated stars and observed present-day values for the real Sun (kind 4), labelled differently.
+**Running:** 0006 UI remediation then preset UI (Claude), 0020 encounter substeps (Claude), 0021 builder and derived adapter wasm-v1.3 (Claude). Codex returns about 06:08 for the cross-reviews.
+**Queue:** worker/model v1.3; save/load UI; builder UI with scene placement and velocity drag; star rendering by T_eff; merging wired into the adapter after 0020; the all-bodies comparison table (HCI F4); sonification UI; then M3 thermal and stellar evolution.
+**Render follow-ups (from TASK-0022):** in a fully generated system, drop the per-body "generated" diamonds in favour of one legend line. Planets on circumbinary orbits should centre their guide on the binary barycenter. The black-hole disc size in true scale should be the shadow radius.

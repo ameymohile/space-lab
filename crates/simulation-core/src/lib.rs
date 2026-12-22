@@ -6,6 +6,8 @@ pub const G: f64 = 6.67430e-11;
 const MAX_BODIES: usize = 16;
 const MAX_LOCAL_PHASE: f64 = 0.1;
 const MAX_FRACTIONAL_TRAVEL: f64 = 0.1;
+/// Deepest bisection of one interval in `step_substepped`, so substeps are at least h/4096.
+pub const MAX_SUBSTEP_DEPTH: u32 = 12;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
@@ -33,6 +35,16 @@ pub struct Merge {
     pub absorbed: usize,
 }
 
+/// Cost of one `step_substepped` interval.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepStats {
+    /// Accepted velocity Verlet substeps: 1 when the interval needed no subdivision,
+    /// at most 2^MAX_SUBSTEP_DEPTH. Rejected trials are not counted.
+    pub substeps: u32,
+    /// Shortest accepted substep in seconds, h / 2^depth.
+    pub min_substep_s: f64,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidInput,
@@ -57,6 +69,8 @@ impl std::error::Error for Error {}
 enum StepFailure {
     Contact(usize, usize),
     Unresolved(usize, usize),
+    /// The substep's straight drift path enters contact (substepping only).
+    DriftContact(usize, usize),
     InvalidInput,
     NumericalFailure,
 }
@@ -64,7 +78,9 @@ enum StepFailure {
 impl From<StepFailure> for Error {
     fn from(failure: StepFailure) -> Self {
         match failure {
-            StepFailure::Contact(..) | StepFailure::Unresolved(..) => Self::CloseEncounter,
+            StepFailure::Contact(..)
+            | StepFailure::Unresolved(..)
+            | StepFailure::DriftContact(..) => Self::CloseEncounter,
             StepFailure::InvalidInput => Self::InvalidInput,
             StepFailure::NumericalFailure => Self::NumericalFailure,
         }
@@ -80,6 +96,17 @@ pub struct System {
 impl System {
     /// Establish an inertial system with fixed step duration in seconds.
     pub fn new(bodies: Vec<Body>, step_s: f64) -> Result<Self, Error> {
+        Self::build(bodies, step_s, step_s)
+    }
+
+    /// Like `new`, but the local phase guard need only pass at the finest substep
+    /// h/4096, so a pair `new` rejects can start under `step_substepped`.
+    /// `step` and `step_merging` keep their v1 and v2 guards on such a system.
+    pub fn with_substeps(bodies: Vec<Body>, step_s: f64) -> Result<Self, Error> {
+        Self::build(bodies, step_s, finest_substep(step_s))
+    }
+
+    fn build(bodies: Vec<Body>, step_s: f64, phase_dt: f64) -> Result<Self, Error> {
         if !(2..=MAX_BODIES).contains(&bodies.len())
             || !step_s.is_finite()
             || step_s <= 0.0
@@ -88,7 +115,7 @@ impl System {
             return Err(Error::InvalidInput);
         }
         let system = Self { bodies, step_s };
-        system.accelerations()?;
+        system.accelerations(phase_dt)?;
         system.check_diagnostics()?;
         Ok(system)
     }
@@ -133,6 +160,100 @@ impl System {
         }
     }
 
+    /// Advance exactly one interval h, bisecting it into symmetric velocity Verlet
+    /// substeps wherever a guard trips, down to h/4096. Contact uses the exact straight
+    /// drift path of each substep instead of the triangle-inequality gap guard.
+    /// A pair merges only on contact at the start of a substep or, at the deepest
+    /// level, when that substep's drift path touches. Merging then retries the same
+    /// substep. A remnant left alone drifts freely to the end of the interval, and
+    /// later steps return InvalidInput. An unresolved pair at h/4096 returns
+    /// CloseEncounter. Any error discards all tentative merges and motion.
+    pub fn step_substepped(&mut self) -> Result<(Vec<Merge>, StepStats), Error> {
+        if self.bodies.len() < 2 {
+            return Err(Error::InvalidInput);
+        }
+        let mut next = self.clone();
+        let mut events = Vec::new();
+        let mut stats = StepStats {
+            substeps: 0,
+            min_substep_s: self.step_s,
+        };
+        next.advance(self.step_s, 0, &mut events, &mut stats)?;
+        *self = next;
+        Ok((events, stats))
+    }
+
+    fn advance(
+        &mut self,
+        dt: f64,
+        depth: u32,
+        events: &mut Vec<Merge>,
+        stats: &mut StepStats,
+    ) -> Result<(), Error> {
+        loop {
+            match self.substep_trial(dt) {
+                Ok(next) => {
+                    *self = next;
+                    stats.substeps += 1;
+                    stats.min_substep_s = stats.min_substep_s.min(dt);
+                    return Ok(());
+                }
+                Err(StepFailure::Unresolved(..) | StepFailure::DriftContact(..))
+                    if depth < MAX_SUBSTEP_DEPTH =>
+                {
+                    // Halving is exact in binary64, so the substeps sum to h exactly.
+                    self.advance(0.5 * dt, depth + 1, events, stats)?;
+                    return self.advance(0.5 * dt, depth + 1, events, stats);
+                }
+                Err(StepFailure::Contact(i, j) | StepFailure::DriftContact(i, j)) => {
+                    events.push(self.merge(i, j)?);
+                }
+                Err(failure) => return Err(failure.into()),
+            }
+        }
+    }
+
+    /// One velocity Verlet substep of dt. A lone body drifts exactly.
+    fn substep_trial(&self, dt: f64) -> Result<Self, StepFailure> {
+        let mut next = self.clone();
+        next.half_kick(dt)?;
+        next.check_drift_path(dt)?;
+        next.drift(dt)?;
+        next.half_kick(dt)?;
+        next.check_diagnostics()?;
+        Ok(next)
+    }
+
+    /// Contact anywhere on the straight relative drift path takes precedence over
+    /// the fractional travel guard, so a touching pair is never reported as merely
+    /// unresolved.
+    fn check_drift_path(&self, dt: f64) -> Result<(), StepFailure> {
+        let mut unresolved = None;
+        for (i, j) in self.pairs() {
+            let (left, right) = (&self.bodies[i], &self.bodies[j]);
+            let d = difference(right.position_m, left.position_m);
+            let w = difference(right.velocity_m_s, left.velocity_m_s);
+            let w2: f64 = w.iter().map(|x| x * x).sum();
+            let closing: f64 = d.iter().zip(w).map(|(x, u)| x * u).sum();
+            let t = if w2 > 0.0 {
+                (-closing / w2).clamp(0.0, dt)
+            } else {
+                0.0
+            };
+            let closest = norm(std::array::from_fn(|k| d[k] + t * w[k]));
+            if !closest.is_finite() {
+                return Err(StepFailure::NumericalFailure);
+            }
+            if closest <= left.radius_m + right.radius_m {
+                return Err(StepFailure::DriftContact(i, j));
+            }
+            if unresolved.is_none() && dt * w2.sqrt() > MAX_FRACTIONAL_TRAVEL * norm(d) {
+                unresolved = Some(StepFailure::Unresolved(i, j));
+            }
+        }
+        unresolved.map_or(Ok(()), Err)
+    }
+
     fn approaching(&self, i: usize, j: usize) -> bool {
         let (a, b) = (&self.bodies[i], &self.bodies[j]);
         let d = difference(b.position_m, a.position_m);
@@ -170,22 +291,27 @@ impl System {
             return Err(StepFailure::InvalidInput);
         }
         let mut next = self.clone();
-        next.half_kick()?;
-        next.check_drift()?;
-        for b in &mut next.bodies {
+        next.half_kick(self.step_s)?;
+        next.check_drift(self.step_s)?;
+        next.drift(self.step_s)?;
+        next.half_kick(self.step_s)?;
+        next.check_diagnostics()?;
+        Ok(next)
+    }
+
+    fn drift(&mut self, dt: f64) -> Result<(), StepFailure> {
+        for b in &mut self.bodies {
             for (x, v) in b.position_m.iter_mut().zip(b.velocity_m_s) {
-                *x += v * self.step_s;
+                *x += v * dt;
             }
             if !finite(b.position_m) {
                 return Err(StepFailure::NumericalFailure);
             }
         }
-        next.half_kick()?;
-        next.check_diagnostics()?;
-        Ok(next)
+        Ok(())
     }
 
-    fn accelerations(&self) -> Result<[[f64; 3]; MAX_BODIES], StepFailure> {
+    fn accelerations(&self, dt: f64) -> Result<[[f64; 3]; MAX_BODIES], StepFailure> {
         let mut a = [[0.0; 3]; MAX_BODIES];
         for (i, j) in self.pairs() {
             let (left, right) = (&self.bodies[i], &self.bodies[j]);
@@ -198,7 +324,7 @@ impl System {
             if !factor.is_finite() || factor <= 0.0 {
                 return Err(StepFailure::NumericalFailure);
             }
-            if self.step_s * (factor * (left.mass_kg + right.mass_kg)).sqrt() > MAX_LOCAL_PHASE {
+            if dt * (factor * (left.mass_kg + right.mass_kg)).sqrt() > MAX_LOCAL_PHASE {
                 return Err(StepFailure::Unresolved(i, j));
             }
             for (axis, offset) in d.into_iter().enumerate() {
@@ -213,11 +339,11 @@ impl System {
         Ok(a)
     }
 
-    fn half_kick(&mut self) -> Result<(), StepFailure> {
-        let accelerations = self.accelerations()?;
+    fn half_kick(&mut self, dt: f64) -> Result<(), StepFailure> {
+        let accelerations = self.accelerations(dt)?;
         for (b, a) in self.bodies.iter_mut().zip(accelerations) {
             for (v, component) in b.velocity_m_s.iter_mut().zip(a) {
-                *v += 0.5 * self.step_s * component;
+                *v += 0.5 * dt * component;
             }
             if !finite(b.velocity_m_s) {
                 return Err(StepFailure::NumericalFailure);
@@ -226,11 +352,11 @@ impl System {
         Ok(())
     }
 
-    fn check_drift(&self) -> Result<(), StepFailure> {
+    fn check_drift(&self, dt: f64) -> Result<(), StepFailure> {
         for (i, j) in self.pairs() {
             let (left, right) = (&self.bodies[i], &self.bodies[j]);
             let r = norm(difference(left.position_m, right.position_m));
-            let travel = self.step_s * norm(difference(left.velocity_m_s, right.velocity_m_s));
+            let travel = dt * norm(difference(left.velocity_m_s, right.velocity_m_s));
             let gap = r - (left.radius_m + right.radius_m);
             // Conservatively reject even oblique passes if contact is possible.
             if travel > MAX_FRACTIONAL_TRAVEL * r || travel >= gap {
@@ -298,6 +424,10 @@ impl System {
                 .sum()
         })
     }
+}
+
+fn finest_substep(step_s: f64) -> f64 {
+    step_s / f64::from(1u32 << MAX_SUBSTEP_DEPTH)
 }
 
 fn finite(v: [f64; 3]) -> bool {

@@ -20,7 +20,12 @@ export type BuilderEdit =
   | { type: "addBody"; template: number; host: string; orbitM: number; massKg: number | null }
   | { type: "setState"; name: string; positionM: Vec3; velocityMS: Vec3 }
   /** worker-v1.5: the age in s of a builder main-sequence star (TASK-0038). */
-  | { type: "setStarAge"; name: string; ageS: number };
+  | { type: "setStarAge"; name: string; ageS: number }
+  /**
+   * worker-v1.6: the star `name` becomes star kind `kind` with the same mass, position and
+   * velocity (TASK-0044). Kind 5 renames it "<name> (black hole)"; it is then a builder star.
+   */
+  | { type: "replaceStar"; name: string; kind: number };
 
 export type ScenarioEdit = Edit | BuilderEdit;
 
@@ -74,6 +79,9 @@ const EPOCH_PRESET = 1;
 
 /** wasm-v1.3 star kinds 0-5. Every builder star, companions included, is named "Star n". */
 export const STAR_KIND_COUNT = 6;
+/** wasm-v1.9: the star kind that replaceStar renames, as "<name> (black hole)". */
+export const BLACK_HOLE_KIND = 5;
+export const blackHoleName = (name: string): string => `${name} (black hole)`;
 export const STAR_BASE_NAME = "Star";
 /**
  * wasm-v1.3 template ids 0-17 and the base of the names the engine gives their bodies
@@ -223,6 +231,8 @@ type Staged = {
   builder: Set<string>;
   /** Builder stars; only these can host a companion. */
   stars: Set<string>;
+  /** The preset's catalog Sun (index 0), which cannot be removed; null under Empty space. */
+  primary: string | null;
 };
 
 function presentBody(value: unknown, staged: Staged, where: string): string {
@@ -284,7 +294,7 @@ function readEdit(value: unknown, staged: Staged, step: number, source: number):
       const name = presentBody(edit.name, staged, where);
       // Empty space has no Sun and no minimum (lab.rs remove_body); other presets keep both.
       if (staged.preset !== EMPTY_PRESET) {
-        if (name === "Sun") fail(`${where} removes the Sun, which must stay.`);
+        if (name === staged.primary) fail(`${where} removes the Sun, which must stay.`);
         if (staged.bodies.size <= 2) fail(`${where} would leave fewer than two bodies.`);
       }
       staged.bodies.delete(name);
@@ -343,10 +353,31 @@ function readEdit(value: unknown, staged: Staged, step: number, source: number):
       if (!staged.stars.has(name)) fail(`${where} ages a body that is not a builder star.`);
       return { type, name, ageS: nonNegative(edit.ageS, `${where}: the age in seconds`) };
     }
+    case "replaceStar": {
+      // worker-v1.6. The catalog Sun or a builder star; the adapter checks the kind's mass limits.
+      const edit = record(value, ["type", "name", "kind"], where);
+      const name = presentBody(edit.name, staged, where);
+      if (name !== staged.primary && !staged.stars.has(name)) {
+        fail(`${where} replaces a body that is not a star.`);
+      }
+      const kind = catalogId(edit.kind, STAR_KIND_COUNT, `${where}: the star kind`);
+      const renamed = kind === BLACK_HOLE_KIND ? blackHoleName(name) : name;
+      if (renamed !== name && staged.bodies.has(renamed)) {
+        fail(`${where} would give two bodies the name ${quote(renamed)}.`);
+      }
+      staged.bodies.delete(name);
+      staged.builder.delete(name);
+      staged.stars.delete(name);
+      staged.bodies.add(renamed);
+      staged.builder.add(renamed);
+      staged.stars.add(renamed);
+      if (staged.primary === name) staged.primary = renamed;
+      return { type, name, kind };
+    }
     default:
       fail(
         `${where} has an unknown type. Use setMass, addPlanet, removeBody, addStar, ` +
-          "addCompanion, addBody, setState or setStarAge.",
+          "addCompanion, addBody, setState, setStarAge or replaceStar.",
       );
   }
 }
@@ -460,6 +491,7 @@ export function requireScenario(value: unknown): Scenario {
     bodies: new Set<string>(PRESET_BODIES[preset]),
     builder: new Set<string>(),
     stars: new Set<string>(),
+    primary: preset === EMPTY_PRESET ? null : "Sun",
   };
   const scenario: Scenario = {
     schema: SCENARIO_SCHEMA,

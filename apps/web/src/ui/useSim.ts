@@ -36,7 +36,9 @@ export type EditKind =
   | "addBody"
   | "setState"
   // worker-v1.5 (TASK-0038)
-  | "setStarAge";
+  | "setStarAge"
+  // worker-v1.6 (TASK-0044)
+  | "replaceStar";
 /** Builder edits that append one body; it is the last body of their rebuilt snapshot. */
 const APPENDS: ReadonlySet<EditKind> = new Set(["addStar", "addCompanion", "addBody"]);
 export type EditResult = { ok: true } | { ok: false; code: FailureCode; message: string };
@@ -181,6 +183,8 @@ function baseSuccessText(edit: PendingEdit, added: string): string {
       return `${edit.subject} placed. Run restarted at day 0, paused.`;
     case "setStarAge":
       return `${edit.subject}'s age applied. Run restarted at day 0, paused.`;
+    case "replaceStar":
+      return `${edit.subject} replaced. Run restarted at day 0, paused.`;
   }
 }
 
@@ -595,6 +599,18 @@ export function useSim() {
         edit("setStarAge", name, (id) => ({ type: "setStarAge", id, index, ageS }), {
           quiet,
           record: { type: "setStarAge", name, ageS },
+        }),
+      [edit],
+    ),
+    /**
+     * worker-v1.6: turns a star into star kind `kind` with the same mass, position and velocity.
+     * Kind 5 makes a black hole named "<name> (black hole)". Rebuilds the run from day 0.
+     */
+    replaceStar: useCallback(
+      (index: number, name: string, kind: number, quiet = false) =>
+        edit("replaceStar", name, (id) => ({ type: "replaceStar", id, index, kind }), {
+          quiet,
+          record: { type: "replaceStar", name, kind },
         }),
       [edit],
     ),

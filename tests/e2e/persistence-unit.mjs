@@ -684,6 +684,44 @@ test("setStarAge (worker-v1.5) names a builder star and a non-negative age", () 
   invalid({ ...base, version: 1, edits: [age("Sun", 1e17)] }, /version 1/);
 });
 
+test("replaceStar (worker-v1.6) renames a black hole and keeps later edits consistent", () => {
+  const swap = (name, kind) => ({ type: "replaceStar", name, kind });
+  const hole = { ...base, preset: 1, edits: [swap("Sun", 5), mass] };
+  assert.deepEqual(parseScenario(hole), { ok: true, value: hole });
+  // The renamed body is the new name for later edits, a builder star, and still cannot go.
+  assert.ok(
+    parseScenario({ ...base, edits: [swap("Sun", 5), { ...mass, name: "Sun (black hole)" }] }).ok,
+  );
+  assert.ok(
+    parseScenario({
+      ...base,
+      edits: [
+        swap("Sun", 5),
+        { type: "addCompanion", kind: 0, host: "Sun (black hole)", separationM: 3e12 },
+      ],
+    }).ok,
+  );
+  invalid({ ...base, edits: [swap("Sun", 5), { ...mass, name: "Sun" }] }, /"Sun", which is not/);
+  invalid({ ...base, edits: [swap("Sun", 5), remove("Sun (black hole)")] }, /must stay/);
+  // Another kind keeps the name; non-stars, unknown kinds and v1 files are refused.
+  assert.ok(parseScenario({ ...base, edits: [swap("Sun", 1), remove("Mars"), swap("Sun", 0)] }).ok);
+  invalid({ ...base, edits: [swap("Earth", 5)] }, /not a star/);
+  invalid({ ...base, edits: [swap("Sun", 6)] }, /star kind/);
+  invalid({ ...base, edits: [swap("Sun", 5), swap("Sun", 5)] }, /"Sun", which is not/);
+  invalid({ ...base, version: 1, edits: [swap("Sun", 5)] }, /version 1/);
+  invalid(
+    { ...empty, edits: [star(1), swap("Star 1", 5), star(1), swap("Star 1", 5)] },
+    /two bodies/,
+  );
+  // A builder star can be replaced too; the edit log round-trips.
+  const built = S.recipeFromHistory({ ...base, preset: 0 }, [
+    { type: "loadPreset", preset: 1 },
+    swap("Sun", 5),
+  ]);
+  assert.ok(built.ok);
+  assert.deepEqual(built.value.edits, [swap("Sun", 5)]);
+});
+
 // ---------- store ----------
 
 async function rejectsWith(promise, code, pattern = /\.$/) {

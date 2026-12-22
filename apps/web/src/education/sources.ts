@@ -213,3 +213,27 @@ export const doherty2015: Source = {
   publisher: "arXiv (1410.5431)",
   url: "https://arxiv.org/abs/1410.5431",
 };
+
+// TASK-0044 "What if?" experiments. Checked 2026-12-22.
+export const jupiterFriendOrFoe: Source = {
+  title:
+    "Jupiter – friend or foe? I: the asteroids (Horner & Jones 2008, Int. J. Astrobiology 7, 251)",
+  publisher: "arXiv",
+  url: "https://arxiv.org/abs/0806.2795",
+  accessed: "2026-12-22",
+};
+
+export const closestFlyby: Source = {
+  title:
+    "The Closest Known Flyby of a Star to the Solar System (Mamajek et al. 2015, ApJL 800, L17)",
+  publisher: "arXiv",
+  url: "https://arxiv.org/abs/1502.04655",
+  accessed: "2026-12-22",
+};
+
+export const exoplanets: Source = {
+  title: "Exoplanets",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/exoplanets/",
+  accessed: "2026-12-22",
+};

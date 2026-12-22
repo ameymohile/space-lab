@@ -45,6 +45,7 @@ export type ReplayOps = {
     opts: EditOpts,
   ) => Promise<EditResult>;
   setStarAge: (index: number, name: string, ageS: number, quiet: boolean) => Promise<EditResult>;
+  replaceStar: (index: number, name: string, kind: number, quiet: boolean) => Promise<EditResult>;
 };
 
 export type ReplayOutcome =
@@ -73,6 +74,8 @@ export function describeEdit(edit: ScenarioEdit): string {
       return `place ${edit.name}`;
     case "setStarAge":
       return `set ${edit.name}'s age`;
+    case "replaceStar":
+      return `replace ${edit.name}`;
   }
 }
 
@@ -119,6 +122,8 @@ async function runEdit(ops: ReplayOps, edit: ScenarioEdit): Promise<EditResult> 
       return ops.setState(index, edit.name, edit.positionM, edit.velocityMS, quiet);
     case "setStarAge":
       return ops.setStarAge(index, edit.name, edit.ageS, true);
+    case "replaceStar":
+      return ops.replaceStar(index, edit.name, edit.kind, true);
   }
 }
 

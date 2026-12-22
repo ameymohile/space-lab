@@ -80,6 +80,8 @@ export type LabExports = Readonly<{
   lab_set_star_age: (index: number, ageS: number) => number;
   lab_star_age_clamped: () => number;
   lab_end_state: (index: number) => number;
+  // wasm-v1.9 replace a star
+  lab_replace_star: (index: number, kind: number) => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -132,6 +134,7 @@ const FUNCTION_EXPORTS = [
   "lab_set_star_age",
   "lab_star_age_clamped",
   "lab_end_state",
+  "lab_replace_star",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -155,6 +158,7 @@ export type Operation =
   | "addBody"
   | "setState"
   | "setStarAge"
+  | "replaceStar"
   | "step";
 
 export type Outcome = { ok: true } | { ok: false; code: FailureCode; message: string };
@@ -178,6 +182,8 @@ const INVALID_MESSAGES: Record<Operation, string> = {
     "That body's starting position or velocity cannot be changed. Only bodies you added can be moved, and not in the JPL Horizons system. The run is unchanged.",
   setStarAge:
     "Only generated main-sequence stars can be aged, from 0 up to their main-sequence lifetime. The run is unchanged.",
+  replaceStar:
+    "That star cannot be replaced. Only a star can be swapped, and its mass must be within the new star type's limits. The run is unchanged.",
   step: "The simulation refused the step request. Pause and reset to start again.",
 };
 
@@ -321,6 +327,11 @@ export type Lab = Readonly<{
    * gets a reason read from the body (not a builder star, past t_MS, outside the mass range).
    */
   setStarAge: (index: number, ageS: number) => Outcome;
+  /**
+   * worker-v1.6: turns star `index` into star kind `kind` (0-5) with the same mass, position and
+   * velocity, and rebuilds from t = 0 (wasm-v1.9). INVALID gets a reason read from the body.
+   */
+  replaceStar: (index: number, kind: number) => Outcome;
   /** What the last committed edit or step did to an aged star's age; null when kept. */
   ageClamped: () => AgeClamped | null;
   /** Substep statistics of the most recent step call (wasm-v1.4). */
@@ -455,6 +466,25 @@ export function createLab(x: LabExports): Lab {
       return `Older than this star's main-sequence lifetime (${gyrText(lifetime)} Gyr). Choose an age from 0 to ${gyrText(lifetime)} Gyr. ${unchanged}`;
     }
     return INVALID_MESSAGES.setStarAge;
+  };
+
+  /** Why lab_replace_star said INVALID (wasm-v1.9): not a star, or outside the kind's limits. */
+  const replaceRefusal = (index: number, kind: number): string => {
+    const unchanged = "The run is unchanged.";
+    if (index >= x.lab_body_count()) return notInteger.message;
+    const bodyKind = KINDS[x.lab_body(index, FIELD.kind)];
+    if (bodyKind !== "star" && bodyKind !== "blackHole") {
+      return `Only a star can be replaced, and ${name(index) || "that body"} is not one. ${unchanged}`;
+    }
+    if (kind >= x.lab_star_kind_count()) return `That star type does not exist. ${unchanged}`;
+    const mass = x.lab_body(index, FIELD.mass);
+    const min = x.lab_star_kind_limit(kind, 0);
+    const max = x.lab_star_kind_limit(kind, 1);
+    if (Number.isFinite(min) && Number.isFinite(max) && (mass < min || mass > max)) {
+      const kindName = text(x.lab_star_kind_name_ptr(kind), x.lab_star_kind_name_len(kind));
+      return `This star's mass is outside the ${kindName || "new type"}'s limits. ${unchanged}`;
+    }
+    return INVALID_MESSAGES.replaceStar;
   };
 
   const merges = (): Merge[] => {
@@ -649,6 +679,13 @@ export function createLab(x: LabExports): Lab {
       const result = outcome(x.lab_set_star_age(index, ageS), "setStarAge");
       if (result.ok || result.code !== "invalid") return result;
       return { ...result, message: starAgeRefusal(index, ageS) };
+    },
+    replaceStar: (index, kind) => {
+      if (!isIndex(index)) return notInteger;
+      if (!isIndex(kind)) return outcome(Status.invalid, "replaceStar");
+      const result = outcome(x.lab_replace_star(index, kind), "replaceStar");
+      if (result.ok || result.code !== "invalid") return result;
+      return { ...result, message: replaceRefusal(index, kind) };
     },
     ageClamped: () => {
       const code = x.lab_star_age_clamped();

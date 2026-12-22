@@ -2,11 +2,15 @@
 //! for assumptions, sources, and the distinction between zero age and today.
 #![forbid(unsafe_code)]
 
+mod evolution;
 mod planet;
 mod star;
+mod tides;
 
+pub use evolution::*;
 pub use planet::*;
 pub use star::*;
+pub use tides::*;
 
 // Match simulation-core and the DE440 catalog without a crate dependency.
 const G: f64 = 6.67430e-11;

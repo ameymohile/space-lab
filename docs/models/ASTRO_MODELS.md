@@ -25,11 +25,19 @@ IAU 2015 Resolution B3 nominal values: R☉ = 6.957e8 m, L☉ = 3.828e26 W. M☉
 | `escape_speed_m_s` | √(2GM/R) | M, R > 0 | EstablishedTheory |
 | `bulk_density_kg_m3` | M / (4/3 πR³) | M, R > 0 | EstablishedTheory |
 | `surface_gravity_m_s2` | GM/R² | M, R > 0 | EstablishedTheory |
+| `main_sequence_star(M, Z, t)` L, R | Hurley, Pols & Tout (2000) §5.1.1, eqs. 8–24, from the Tout ZAMS | 0.1–100 M☉, Z 0.0001–0.03, 0 ≤ t ≤ t_MS | EmpiricalFit for 0.5–50 M☉, else Approximation |
+| `MainSequenceStar::effective_temperature_k` | L = 4πR²σT⁴ | as above | EstablishedTheory |
+| `MainSequenceStar::fractional_age`, `main_sequence_lifetime_s` | τ = t/t_MS, eqs. 4–7 | as above | Approximation |
+| `end_state(M)` | Literature ranges for the WD/NS and NS/BH transitions (single star, ~solar Z) | 0.1–100 M☉ | Approximation |
+| `tidal_acceleration_m_s2` | 2GMR/d³ | R < d | Approximation |
+| `roche_limit_fluid_m` | 2.44 R_M (ρ_M/ρ_m)^⅓ (Roche) | R, ρ > 0 | Approximation |
+| `roche_limit_rigid_m` | R_M (2ρ_M/ρ_m)^⅓ = 1.26 R_M (ρ_M/ρ_m)^⅓ | R, ρ > 0 | Approximation |
+| `hill_radius_m` | d (m/3M)^⅓ | 0 < m < M | Approximation |
 
 `Preset::{RedDwarf, SunLike, FType, BlueB}` are 0.2, 1.0, 1.4 and 8.0 M☉ at Z = 0.02, passed through `zero_age_star`. Nothing but the mass is hard-coded. They come out as M (3300 K), G (5597 K), F (6689 K) and B (22 343 K).
 
 ## Zero age is not today
-The Tout fits give zero-age main-sequence (ZAMS) values. At 1 M☉ and Z = 0.02 they give L = 0.698 L☉ and R = 0.888 R☉, which is the young Sun, not today's. The test compares them with the standard solar model of Bahcall, Pinsonneault & Basu (2001, ApJ 555, 990), Tables 1–2, age 0: L = 0.677 L☉, R = 0.869 R☉. The differences are +3.06% and +2.21%. The budgets are 5.5% for L (Tout's 3% fit error at Z = 0.02 plus the 2.5% ZAMS spread between BP2000 models) and 2.7% for R (Tout's 1.2% plus the 1.5% radius change over the first 0.2 Gyr in BP2000, since the two grids define the ZAMS point differently). The Tout grid uses X = 0.76 − 3Z, Y = 0.24 + 2Z. Main-sequence brightening is not modelled. A star of age t needs an evolutionary model, which is out of scope.
+The Tout fits give zero-age main-sequence (ZAMS) values. At 1 M☉ and Z = 0.02 they give L = 0.698 L☉ and R = 0.888 R☉, which is the young Sun, not today's. The test compares them with the standard solar model of Bahcall, Pinsonneault & Basu (2001, ApJ 555, 990), Tables 1–2, age 0: L = 0.677 L☉, R = 0.869 R☉. The differences are +3.06% and +2.21%. The budgets are 5.5% for L (Tout's 3% fit error at Z = 0.02 plus the 2.5% ZAMS spread between BP2000 models) and 2.7% for R (Tout's 1.2% plus the 1.5% radius change over the first 0.2 Gyr in BP2000, since the two grids define the ZAMS point differently). The Tout grid uses X = 0.76 − 3Z, Y = 0.24 + 2Z. Main-sequence brightening is modelled separately by `main_sequence_star` (below), which starts from exactly these ZAMS values.
 
 ## Assumptions and limits
 - **Tout fits.** The paper reports errors under 7.5% in L and 5% in R over the whole domain (14% at 0.1 M☉, Z = 0.0003), and under 3% and 1.2% at Z = 0.02. It warns against extrapolating in Z because the coefficients can go negative, so Z outside 0.0001–0.03 is refused, as is mass outside 0.1–100 M☉.
@@ -47,8 +55,54 @@ The Tout fits give zero-age main-sequence (ZAMS) values. At 1 M☉ and Z = 0.02 
 | Kopparapu et al. 2014 Table 1, 1 M⊕ runaway greenhouse and maximum greenhouse, eqs. 4–5 | arXiv:1404.5292 (ApJL 787, L29) text of Table 1 | none | Verified |
 | Kopparapu et al. 2013 coefficients | arXiv:1301.6674v2 is the pre-erratum text | none | Not used, not verified |
 | Spectral bins | OpenStax Astronomy 2e, Table 17.2 (web) | none | Verified |
+| Hurley et al. 2000 a11–a81 (L_TMS, R_TMS, ΔL, ΔR, α_L, β_L, α_R, β_R, γ), eqs. 1, 8–24 (TASK-0029) | arXiv:astro-ph/0001295 Appendix A text, all 229 tabulated values compared by script with the Rust literals | SSE `zdata.h` `xl(1..72)`, `xr(1..119)`: all 191 Rust literals equal by script. Clamp formulas checked by hand against the Appendix and `zcnsts.f`. Tracks agree with an independent Python port of `zcnsts.f`/`zfuncs.f`/`hrdiag.f` to ≤4e-9 at 2548 points (7 Z × 28 M × 13 τ), and to ≤1e-10 once eq. 6 uses log10 2 | Verified, with the SSE-versus-paper choices listed above |
+| End-state boundaries (TASK-0029) | Heger et al. 2003, Smartt 2009, Doherty et al. 2015, Sukhbold et al. 2016, arXiv full texts | none | Verified as ranges. The choice of the 7–10 and 15–25 M☉ envelopes is this crate's synthesis of those sources |
+| Roche coefficients 2.44 and 2^⅓, Hill radius (TASK-0029) | Wikipedia "Roche limit", "Hill sphere" | NSSDCA Earth and Moon fact sheets for the test inputs | Verified. A primary textbook (e.g. Murray & Dermott) was not consulted |
 
 The numeric regression values in `stellar_fits_use_metallicity_and_cover_both_mass_limits` come from an independent Python evaluation of the formulae with coefficients parsed straight from `zdata.h`. They agree to rounding.
+
+## Main-sequence evolution (TASK-0029)
+`main_sequence_star(mass_kg, Z, age_s)` returns L, R, T_eff, τ = t/t_MS and t_MS. It follows Hurley, Pols & Tout (2000) §5.1.1: log(L/L_ZAMS) = α_L τ + β_L τ^η + (log(L_TMS/L_ZAMS) − α_L − β_L) τ² − ΔL (τ1² − τ2²) (eq. 12), and log(R/R_ZAMS) = α_R τ + β_R τ¹⁰ + γ τ⁴⁰ + (log(R_TMS/R_ZAMS) − α_R − β_R − γ) τ³ − ΔR (τ1³ − τ2³) (eq. 13), with L_TMS (eq. 8), R_TMS (eqs. 9, 9a), the hook terms ΔL, ΔR (eqs. 14–17, ε = 0.01, t_hook = µ t_BGB), η (eq. 18), α_L, β_L, α_R, β_R, γ (eqs. 19–23), M_hook (eq. 1) and the degenerate radius floor 0.0258 (1 + X)^{5/3} M^{−1/3} (eq. 24, X = 0.76 − 3Z). t_MS is the same eqs. 4–7 value as `zero_age_star`, so the two agree at t = 0.
+- **Refusal.** Ages over t_MS give `EvolutionError::LeftMainSequence { main_sequence_lifetime_s }`. The comparison is made in seconds, so passing back the returned t_MS is accepted (τ = 1). Negative or non-finite ages, and mass or Z outside the `zero_age_star` domain, give `EvolutionError::InvalidInput`. `EvolutionError` is a separate type because adding a variant to `Error` would break the exhaustive match in simulation-wasm, which this task may not edit; `From<Error>` converts.
+- **Accuracy.** The paper states that the formulae are accurate to within 5% of the detailed models (abstract) and aims for RMS errors under 5%, preferably with no individual error over 5% (section 4). The Sun test (1 M☉, Z = 0.02, 4.57 Gyr) therefore allows 5% against L☉ and R☉. Actual: L = 0.9560 L☉ (−4.40%), R = 0.9847 R☉ (−1.53%), τ = 0.415, t_MS = 11.0 Gyr.
+- **Classification.** L and R are `EmpiricalFit` for 0.5–50 M☉, the mass range of the detailed tracks they fit, and `Approximation` outside it, where SSE also extrapolates. Constant mass: no winds, rotation or transfer.
+- **Continuity at t = 0.** L(0) = L_ZAMS and R(0) = R_ZAMS exactly, except below about 0.12 M☉, where the eq. 24 floor exceeds the Tout radius and R(0) is the floor (0.1346 vs 0.1305 R☉ at 0.1 M☉, Z = 0.02).
+- **Monotonicity.** L(t) rises monotonically for 0.3 M☉ ≤ M ≤ M_hook, tested at 0.5–0.9 M☉ and Z 0.0001–0.03. Above M_hook (≈1.02 M☉ at Z = 0.02) the hook term makes L dip briefly near t_hook, as the detailed models do (paper Figs. 7–8). Below about 0.3 M☉, where the fits are extrapolated far beyond the grid and t_MS exceeds 10¹² yr, L(t) is not monotonic (at 0.1 M☉, Z = 0.02 it falls between τ ≈ 0.17 and 0.8). That is an artefact of extrapolation, and it is one reason those masses are labelled `Approximation`.
+
+### Paper versus SSE code
+The coefficients and functional forms follow the authors' SSE code wherever the arXiv text and the code differ:
+| Item | arXiv:astro-ph/0001295 text | SSE (zcnsts.f/zfuncs.f/hrdiag.f) | Used | Effect |
+|---|---|---|---|---|
+| Eq. 21, α_R | a58 M^a60 / (a59 M^a61) | a58 M^a60 / (a59 + M^a61) | SSE | The coefficients were fitted with the SSE form |
+| Eq. 22a, β′_R slope | (a72 − 1.06)(M − 1)/(a74 − 1.06) | …/(a74 − 1.0) | SSE | Only SSE is continuous at M = a74 |
+| Eq. 23, γ for M ≤ 1 | a77 (M − a78)^a79 | a77 \|M − a78\|^a79 | SSE | The printed form is undefined for M < a78 |
+| R_TMS ≥ 1.5 R_ZAMS guard | M < 0.5 | M ≤ a17 | Paper | Identical: on a 0.01 M☉ grid at five Z it binds only below 0.33 M☉ |
+| Eq. 24 degenerate floor | "below about 0.1 M☉" | M < M_hook − 0.3 | SSE | It binds only at or below 0.12 M☉ |
+| Eq. 6, x | 0.30103 | n/a (SSE uses another x) | log10 2 | Relative change in t_MS ~1e-10 |
+
+## End states (TASK-0029)
+`end_state(initial_mass_kg)` gives the possible remnant of a single, non-rotating star of roughly solar metallicity, and returns both literature ranges with it. The result is always `Approximation`: the boundaries depend on metallicity, rotation, binarity, mass loss and the explosion mechanism. No single threshold mass is claimed.
+| Initial mass | `Remnant` |
+|---|---|
+| < 7 M☉ | `WhiteDwarf` |
+| 7–10 M☉ (WD/NS transition range) | `WhiteDwarfOrNeutronStar` |
+| > 10 and < 15 M☉ | `NeutronStar` |
+| ≥ 15 M☉ (black holes start in 15–25 M☉; no upper boundary) | `NeutronStarOrBlackHole` |
+
+Sources, read in the full texts (arXiv PDFs):
+- WD/NS, 7–10 M☉. Smartt (2009) abstract: "The minimum initial mass that can produce a supernova has converged to 8 ± 1 solar masses." Heger et al. (2003), describing their Fig. 1: stars "below ∼ 9 M⊙ … end their lives as white dwarfs. Just above this mass lies a narrow range, ∼ 9 − 10 M⊙, where degenerate oxygen-neon cores are formed that either collapse … and make a neutron star or lose their envelopes and make white dwarfs", and in §4.1 estimates "range from 6 to 11 M⊙". Doherty et al. (2015) Table 3, Z = 0.02: M_up = 8.0, M_n = 9.8, M_mass = 9.9 M☉.
+- NS/BH onset, 15–25 M☉. Sukhbold et al. (2016): "stars below 15 M⊙ always explode easily, while those from 22 - 25 and 27 - 30 M⊙ rarely explode. The outcome for other masses is either variable (15 - 22 M⊙ and 25 - 27 M⊙), or sensitive to the treatment of mass loss (M > 30 M⊙)" and "There was no single mass below which all stars exploded and above which black holes formed, but rather there were islands of 'explodability'." Heger et al. (2003), citing Fryer (1999): fallback black holes from a helium core of about 8 M⊙ ("a ≲ 25 M⊙ main sequence star"), with direct collapse above about 40 M⊙ without mass loss. Smartt (2009) abstract: "the majority of massive stars above ~20 solar masses may collapse quietly to black-holes".
+- Why there is no upper bound for neutron stars. Heger et al. (2003): "at higher metallicities black holes of smaller mass are produced by fall back until, ultimately, only neutron stars are made." Sukhbold et al. (2016) §6.3: some stars of 60 M⊙ and above explode because winds have stripped them.
+
+Domain 0.1–100 M☉. Pair-instability regimes (≳100 M☉ without mass loss) are not covered. Metallicity is not an argument.
+
+## Tides and Roche limits (TASK-0029)
+- `tidal_acceleration_m_s2(M, R, d)` = 2GMR/d³: the difference in Newtonian pull across radius R along the line of centres, to first order in R/d. The exact near-side difference is larger by about 3R/(2d). R < d is required. Moon on Earth: 1.100e-6 m/s². The solar value is 0.459 of the lunar one.
+- `roche_limit_fluid_m` = 2.44 R_M (ρ_M/ρ_m)^⅓, Roche's approximate solution for a strengthless fluid satellite (Wikipedia "Roche limit", "Fluid satellites"). More detailed treatments with oblateness corrections give slightly different coefficients. They are not used.
+- `roche_limit_rigid_m` = R_M (2ρ_M/ρ_m)^⅓ for a rigid sphere held together only by self-gravity (Wikipedia "Roche limit", "Rigid satellites"). The coefficient 2^⅓ ≈ 1.26 is used unrounded.
+- Moon around Earth, with NSSDCA values (R⊕ = 6371.0 km, ρ⊕ = 5513 kg/m³, ρ☾ = 3344 kg/m³): fluid 18 364 km and rigid 9 483 km, both checked against a hand evaluation. The fluid value is the textbook ≈18 000 km. The test allows 3% for the rounding of that figure.
+- `hill_radius_m(M, m, d)` = d (m/3M)^⅓, the same rule the adapter uses (circular orbit, m ≪ M; m ≥ M refused). Earth with the Wikipedia "Hill sphere" inputs: 1.496e6 km ("about 1.5 million km"). Variants that use M + m in place of M, or a(1 − e), are not exposed.
+- All four are labelled `Approximation`, because each is a leading-order or idealised result with stated assumptions.
 
 ## Adapter diagnostics (`lab_derived`, wasm-v1.3/v1.5, TASK-0021)
 Display-only values the Wasm adapter computes from the current state with these relations. Sources and tests: docs/DATA_SOURCES.md "Builder (wasm-v1.3, TASK-0021)".
@@ -68,4 +122,11 @@ Display-only values the Wasm adapter computes from the current state with these 
 - Kopparapu R. K. et al., 2013, ApJ 765, 131. Kopparapu R. K. et al., 2014, ApJL 787, L29 (arXiv:1404.5292).
 - Bahcall J. N., Pinsonneault M. H., Basu S., 2001, ApJ 555, 990 (arXiv:astro-ph/0010346).
 - Fraknoi A., Morrison D., Wolff S., Astronomy 2e, OpenStax, Table 17.2.
+- Heger A., Fryer C. L., Woosley S. E., Langer N., Hartmann D. H., 2003, ApJ 591, 288 (arXiv:astro-ph/0212469).
+- Smartt S. J., 2009, ARA&A 47, 63 (arXiv:0908.0700).
+- Doherty C. L., Gil-Pons P., Siess L., Lattanzio J. C., Lau H. H. B., 2015, MNRAS 446, 2599 (arXiv:1410.5431).
+- Sukhbold T., Ertl T., Woosley S. E., Brown J. M., Janka H.-T., 2016, ApJ 821, 38 (arXiv:1510.04643).
+- Pols O. R., Schröder K.-P., Hurley J. R., Tout C. A., Eggleton P. P., 1998, MNRAS 298, 525 (the tracks fitted by Hurley et al.).
+- Wikipedia, "Roche limit" and "Hill sphere" (accessed 2026-12-22).
+- NASA NSSDCA Moon fact sheet (Earth/Moon bulk parameters).
 - NASA NSSDCA Earth fact sheet (black-body temperature 254.0 K at 1361.0 W/m²).

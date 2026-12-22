@@ -5,8 +5,8 @@ use crate::{
 use std::f64::consts::PI;
 
 const SIGMA: f64 = 5.670_374_419e-8; // W m⁻² K⁻⁴
-const MYR_S: f64 = 1e6 * 365.25 * 86400.0;
-const REFERENCE_Z: f64 = 0.02;
+pub(crate) const MYR_S: f64 = 1e6 * 365.25 * 86400.0;
+pub(crate) const REFERENCE_Z: f64 = 0.02;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
@@ -122,7 +122,7 @@ const L_COEFFICIENTS: [[f64; 5]; 7] = [
     [0.00586685,  -0.01704237,  0.03872348,  0.02570041, 0.00383376],
 ];
 
-fn luminosity(m: f64, z: f64) -> f64 {
+pub(crate) fn luminosity(m: f64, z: f64) -> f64 {
     let [alpha, beta, gamma, delta, epsilon, zeta, eta] =
         L_COEFFICIENTS.map(|row| polynomial(z, row));
     (alpha * m.powf(5.5) + beta * m.powi(11))
@@ -149,7 +149,7 @@ const R_COEFFICIENTS: [[f64; 5]; 9] = [
     [ 0.00022582, -0.00186899,   0.00388783,   0.00142402, -0.00007671],
 ];
 
-fn radius(m: f64, z: f64) -> f64 {
+pub(crate) fn radius(m: f64, z: f64) -> f64 {
     let [theta, iota, kappa, lambda, mu, nu, xi, omicron, pi] =
         R_COEFFICIENTS.map(|row| polynomial(z, row));
     (theta * m.powf(2.5)
@@ -164,6 +164,13 @@ fn radius(m: f64, z: f64) -> f64 {
 // Checked against arXiv:astro-ph/0001295 and SSE zdata.h. Equation 6 is used
 // as printed; the later SSE code replaces it with a Z-linear form.
 fn lifetime_myr(m: f64, z: f64) -> f64 {
+    let (t_bgb, mu, x) = lifetime_parts(m, z);
+    t_bgb * mu.max(x)
+}
+
+/// t_BGB (Myr), µ and x of Hurley et al. (2000) eqs. 4, 6 and 7, so that
+/// t_hook = µ t_BGB and t_MS = max(µ, x) t_BGB. z = log10(Z / 0.02).
+pub(crate) fn lifetime_parts(m: f64, z: f64) -> (f64, f64, f64) {
     let a1 = polynomial(z, [1593.890, 2053.038, 1231.226, 232.7785, 0.0]);
     let a2 = polynomial(z, [2706.708, 1483.131, 577.2723, 74.11230, 0.0]);
     let a3 = polynomial(z, [146.6143, -104.8442, -67.95374, -13.91127, 0.0]);
@@ -178,5 +185,5 @@ fn lifetime_myr(m: f64, z: f64) -> f64 {
         (a1 + a2 * m.powi(4) + a3 * m.powf(5.5) + m.powi(7)) / (a4 * m.powi(2) + a5 * m.powi(7));
     let x = (0.95 - 0.03 * (z + std::f64::consts::LOG10_2)).clamp(0.95, 0.99);
     let mu = (1.0 - 0.01 * (a6 / m.powf(a7)).max(a8 + a9 / m.powf(a10))).max(0.5);
-    t_bgb * mu.max(x)
+    (t_bgb, mu, x)
 }

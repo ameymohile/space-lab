@@ -493,13 +493,28 @@ test("CODEX-0068 M2: cascade reports the same interval ends across call boundari
     batch.map((m) => m.survivor),
     ["Star 3", "Star 3"],
   );
-  const notices = ["Star 2 merged by 120 s.", "Star 1 merged by 240 s."];
-  assert.deepEqual(batch.map(mergeText), notices);
-  assert.deepEqual(split.map(mergeText), notices);
-  assert.deepEqual(cascade(240, [1]).map(mergeText), [
-    "Star 2 merged by 240 s.",
-    "Star 1 merged by 240 s.",
+  // The interval ends match across call boundaries (the notice text now rounds them to days).
+  assert.deepEqual(
+    batch.map((m) => m.timeS),
+    [120, 240],
+  );
+  assert.deepEqual(
+    split.map((m) => m.timeS),
+    [120, 240],
+  );
+  // TASK-0102: notices name the survivor and give the step end in days, rounded up (never down).
+  assert.deepEqual(batch.map(mergeText), [
+    "By day 0.1: Star 2 hit Star 3 and merged into it.",
+    "By day 0.1: Star 1 hit Star 3 and merged into it.",
   ]);
+  assert.deepEqual(split.map(mergeText), [
+    "By day 0.1: Star 2 hit Star 1 and merged into it.",
+    "By day 0.1: Star 1 hit Star 3 and merged into it.",
+  ]);
+  assert.deepEqual(
+    cascade(240, [1]).map((m) => m.timeS),
+    [240, 240],
+  );
 });
 
 test("worker-v1.3 on the real engine: merged event, then a paused snapshot and a notice", async () => {

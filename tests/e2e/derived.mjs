@@ -212,7 +212,10 @@ export async function runDerivedTests({ browser, url, step }) {
       const merges = [{ survivor: "Earth", absorbed: "Moon", timeS: 86_400 * 12 }];
       let s = reducer(initialState, { type: "event", event: { type: "merged", merges } });
       assert(s.merges.list.length === 1 && s.merges.seq === 1, "merge not kept");
-      assert(s.announcement.text === "Moon merged by day 12.0.", s.announcement.text);
+      assert(
+        s.announcement.text === "By day 12.0: the Moon hit Earth and merged into it.",
+        s.announcement.text,
+      );
       const seq = s.announcement.seq;
       s = reducer(s, { type: "event", event: { type: "merged", merges: [] } });
       assert(s.announcement.seq === seq && s.merges.seq === 1, "empty merge event changed state");

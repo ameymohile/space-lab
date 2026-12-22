@@ -39,6 +39,11 @@ type Props = {
   bodies?: readonly Body[];
   /** TASK-0047: achieved rate and its limit from the running clock (worker-v1.7). */
   rateStatus?: RateStatus | undefined;
+  /**
+   * TASK-0102 (WALKTHROUGH-0100 L7): the clock's note when there is no calendar date. Defaults to
+   * the idealized presets' wording; a built system passes its own.
+   */
+  undatedText?: string | undefined;
 };
 
 const RESET_HINTS = [
@@ -73,6 +78,7 @@ export function Transport({
   selected,
   bodies = [],
   rateStatus,
+  undatedText = "No calendar date (synthetic starting phases)",
 }: Props) {
   const running = phase === "running";
   const ready = phase === "paused" || phase === "running";
@@ -129,7 +135,7 @@ export function Transport({
             <span className="num">{daysText(elapsedDays(elapsedS))}</span> simulated days
             <span className="sub clock-date">
               {epochJdTdb === null ? (
-                "No calendar date (synthetic starting phases)"
+                undatedText
               ) : (
                 <>
                   Date <span className="num">{tdbCalendar(runDateJd(epochJdTdb, elapsedS))}</span>

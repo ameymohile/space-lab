@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ViewportProps } from "../model";
-import { type Camera, createPlate } from "./plate";
+import { type Camera, createPlate, type Layers } from "./plate";
 import "./scene.css";
 
-const initial = { tilt: 50, zoom: 1 };
+const initial: Camera = { tilt: 50, zoom: 1, follow: false };
 // A touch or click that travels further than this is a pan or pinch, not a pick.
 const TAP_SLOP_PX = 10;
 
@@ -19,11 +19,13 @@ export function Viewport(props: ViewportProps) {
   const [camera, setCamera] = useState<Camera>(initial);
   const [status, setStatus] = useState<Status>("ok");
   const [generation, setGeneration] = useState(0);
-  const latest = useRef({ props, camera });
+  const [trails, setTrails] = useState(true);
+  const layers: Layers = { trails };
+  const latest = useRef({ props, camera, layers });
   useLayoutEffect(() => {
-    latest.current = { props, camera };
-    plate.current?.draw(props, camera);
-  }, [props, camera]);
+    latest.current = { props, camera, layers: { trails } };
+    plate.current?.draw(props, camera, { trails });
+  }, [props, camera, trails]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: generation remounts the canvases.
   useEffect(() => {
@@ -31,7 +33,7 @@ export function Viewport(props: ViewportProps) {
     const names = overlay.current;
     if (!view || !names) return;
     function redraw() {
-      plate.current?.draw(latest.current.props, latest.current.camera);
+      plate.current?.draw(latest.current.props, latest.current.camera, latest.current.layers);
     }
     function lost(e: Event) {
       // preventDefault tells the browser we will handle webglcontextrestored.
@@ -112,14 +114,18 @@ export function Viewport(props: ViewportProps) {
       </div>
     );
 
-  const { tilt, zoom } = camera;
-  const { snapshot, trueScale, guides } = props;
+  const { tilt, zoom, follow } = camera;
+  const { snapshot, selected, trueScale, guides } = props;
   const empty = snapshot.bodies.length === 0;
   const hasGenerated = snapshot.bodies.some((b) => b.generated);
   // Fail visibly: bodies the plate skips for non-finite values are named here.
   const invalid = snapshot.bodies
     .filter((b) => !b.positionM.every(Number.isFinite) || !Number.isFinite(b.radiusM))
     .map((b) => b.name);
+  // Follow falls back to the Sun when the selection is the Sun, missing or not drawable.
+  const target = selected > 0 ? snapshot.bodies[selected] : undefined;
+  const sunOk = snapshot.bodies[0]?.positionM.every(Number.isFinite) ?? false;
+  const centred = follow && sunOk && target?.positionM.every(Number.isFinite) ? target : undefined;
   return (
     <div className="orbit-plate" key={generation}>
       <div aria-hidden="true">
@@ -136,6 +142,19 @@ export function Viewport(props: ViewportProps) {
           <li>
             <span className="legend-ring" aria-hidden="true" /> Initial reference circles (not
             measured orbits)
+          </li>
+        )}
+        {trails && !empty && (
+          <li>
+            <span className="legend-trail" aria-hidden="true" /> Sampled simulated history (this
+            run)
+          </li>
+        )}
+        {follow && (
+          <li>
+            {centred
+              ? `Centered on ${centred.name}; scale unchanged`
+              : "Centered on the Sun (select a planet to follow it)"}
           </li>
         )}
         {hasGenerated && (
@@ -163,53 +182,76 @@ export function Viewport(props: ViewportProps) {
           </button>
         </div>
       )}
-      <fieldset className="plate-tools" aria-label="Camera">
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title="Zoom out"
-          disabled={zoom <= 0.5}
-          onClick={() => setCamera({ tilt, zoom: zoom - 0.25 })}
-        >
-          −
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title="Zoom in"
-          disabled={zoom >= 3}
-          onClick={() => setCamera({ tilt, zoom: zoom + 0.25 })}
-        >
-          +
-        </button>
-        <button
-          type="button"
-          aria-label="Decrease tilt"
-          title="Decrease tilt"
-          disabled={tilt <= 0}
-          onClick={() => setCamera({ tilt: tilt - 10, zoom })}
-        >
-          ⌃
-        </button>
-        <span>Tilt {tilt}°</span>
-        <button
-          type="button"
-          aria-label="Increase tilt"
-          title="Increase tilt"
-          disabled={tilt >= 70}
-          onClick={() => setCamera({ tilt: tilt + 10, zoom })}
-        >
-          ⌄
-        </button>
-        <button
-          type="button"
-          aria-label="Reset camera"
-          title="Reset camera"
-          onClick={() => setCamera(initial)}
-        >
-          ⟲
-        </button>
-      </fieldset>
+      <div className="plate-dock">
+        <fieldset className="plate-tools plate-camera" aria-label="Camera">
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            disabled={zoom <= 0.5}
+            onClick={() => setCamera({ ...camera, zoom: zoom - 0.25 })}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            disabled={zoom >= 3}
+            onClick={() => setCamera({ ...camera, zoom: zoom + 0.25 })}
+          >
+            +
+          </button>
+          <button
+            type="button"
+            aria-label="Decrease tilt"
+            title="Decrease tilt"
+            disabled={tilt <= 0}
+            onClick={() => setCamera({ ...camera, tilt: tilt - 10 })}
+          >
+            ⌃
+          </button>
+          <span>Tilt {tilt}°</span>
+          <button
+            type="button"
+            aria-label="Increase tilt"
+            title="Increase tilt"
+            disabled={tilt >= 70}
+            onClick={() => setCamera({ ...camera, tilt: tilt + 10 })}
+          >
+            ⌄
+          </button>
+          <button
+            type="button"
+            aria-label="Reset camera"
+            title="Reset camera"
+            onClick={() => setCamera(initial)}
+          >
+            ⟲
+          </button>
+        </fieldset>
+        <fieldset className="plate-tools plate-options" aria-label="View">
+          <span className="option-label">Center</span>
+          <button
+            type="button"
+            aria-pressed={!follow}
+            onClick={() => setCamera({ ...camera, follow: false })}
+          >
+            Sun
+          </button>
+          <button
+            type="button"
+            aria-pressed={follow}
+            title="Keep the selected body in the centre without changing scale"
+            onClick={() => setCamera({ ...camera, follow: true })}
+          >
+            Selected
+          </button>
+          <button type="button" aria-pressed={trails} onClick={() => setTrails(!trails)}>
+            Trails <span aria-hidden="true">{trails ? "on" : "off"}</span>
+          </button>
+        </fieldset>
+      </div>
     </div>
   );
 }

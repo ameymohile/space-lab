@@ -1,5 +1,6 @@
 import {
   BufferGeometry,
+  Color,
   LineBasicMaterial,
   LineDashedMaterial,
   LineLoop,
@@ -12,21 +13,29 @@ import {
   WebGLRenderer,
 } from "three";
 import type { Body, ViewportProps } from "../model";
-import { corona, generatedStyle, type Look, lookOf, starField, surface } from "./art";
+import { corona, generatedStyle, type Look, lookOf, starField, surface, trailTint } from "./art";
 import { annotate, type Marker } from "./labels";
+import { History, Ribbon } from "./trails";
 
-export type Camera = { tilt: number; zoom: number };
+/** View-only state. `follow` centres the view on the selected body; it never changes scale. */
+export type Camera = { tilt: number; zoom: number; follow: boolean };
+export type Layers = { trails: boolean };
 
 // Enhanced marker radii in CSS px. Illustrative sizes only; positions are never exaggerated.
 const sizes: Record<string, number> = { Mercury: 7, Venus: 13, Earth: 16, Mars: 10 };
 const starSize = 32;
 const defaultSize = 11;
 const AU = 1.495978707e11;
+// Parsed once: Color.set(string) runs a regex, which allocates, so draws only copy these.
+const amber = new Color("#ffc36b");
+const guideBlue = new Color("#99b4da");
 
 type Model = {
   look: Look;
   globe: Mesh<SphereGeometry, ReturnType<typeof surface>>;
   guide: LineLoop<BufferGeometry, LineBasicMaterial>;
+  ribbon: Ribbon;
+  tint: Color;
   seen: number;
 };
 
@@ -49,10 +58,12 @@ function makeBody(name: string, look: Look): Model {
       : new LineBasicMaterial({ transparent: true, depthWrite: false });
   const guide = new LineLoop(path, material);
   if (look === "generated") guide.computeLineDistances();
-  return { look, globe, guide, seen: 0 };
+  const tint = new Color().setRGB(...trailTint(name, look));
+  return { look, globe, guide, ribbon: new Ribbon(), tint, seen: 0 };
 }
 
-function disposeModel({ globe, guide }: Model) {
+function disposeModel({ globe, guide, ribbon }: Model) {
+  ribbon.dispose();
   globe.removeFromParent();
   guide.removeFromParent();
   globe.geometry.dispose();
@@ -84,6 +95,8 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
   const models = new Map<string, Model>();
   const markers: Marker[] = [];
   const projected = new Vector3();
+  const sunAt = new Vector3();
+  const history = new History();
   const warned = new Set<string>();
   let frame = 0;
   let pick: (x: number, y: number) => number | undefined = () => undefined;
@@ -106,7 +119,11 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
     return m;
   }
 
-  function draw({ snapshot, selected, trueScale, guides }: ViewportProps, { tilt, zoom }: Camera) {
+  function draw(
+    { snapshot, selected, trueScale, guides }: ViewportProps,
+    { tilt, zoom, follow }: Camera,
+    { trails }: Layers,
+  ) {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     if (!w || !h) return;
@@ -124,11 +141,26 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
     }
 
     const { bodies } = snapshot;
+    // Sampling is gated by simulated time, so redraws for camera or resize add nothing.
+    history.sample(snapshot);
     const sun = bodies[0];
     const sunOk = sun !== undefined && finite3(sun.positionM);
     if (sun && !sunOk)
       warnOnce("sun", "Space Lab view: the Sun position is not finite; skipping the frame.");
-    const [sx, sy, sz] = sunOk ? sun.positionM : [0, 0, 0];
+    const sx = sunOk ? sun.positionM[0] : 0;
+    const sy = sunOk ? sun.positionM[1] : 0;
+    const sz = sunOk ? sun.positionM[2] : 0;
+    // Follow centre: the selected body's Sun-relative position, in f64 metres. The view is
+    // translated by it; the scale (extent, zoom) is untouched. Falls back to the Sun.
+    let cx = 0;
+    let cy = 0;
+    let cz = 0;
+    const target = follow && selected > 0 ? bodies[selected] : undefined;
+    if (sunOk && target && finite3(target.positionM)) {
+      cx = target.positionM[0] - sx;
+      cy = target.positionM[1] - sy;
+      cz = target.positionM[2] - sz;
+    }
 
     // Common extent: the widest initial orbit, so the plate keeps one scale during a run.
     let extent = 0;
@@ -160,7 +192,7 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
         if (!model) {
           model = makeBody(body.name, look);
           models.set(body.name, model);
-          world.add(model.globe, model.guide);
+          world.add(model.globe, model.guide, model.ribbon.mesh);
         }
         model.seen = frame;
         const { globe, guide } = model;
@@ -175,11 +207,14 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
           );
           globe.visible = false;
           guide.visible = false;
+          model.ribbon.mesh.visible = false;
           continue;
         }
-        const [x, y, z] = body.positionM;
+        const rx = body.positionM[0] - sx;
+        const ry = body.positionM[1] - sy;
+        const rz = body.positionM[2] - sz;
         globe.visible = true;
-        globe.position.set((x - sx) / extent, (y - sy) / extent, (z - sz) / extent);
+        globe.position.set((rx - cx) / extent, (ry - cy) / extent, (rz - cz) / extent);
         globe.scale.setScalar(Math.max(radius, 1e-6) / px);
         if (index === 0) {
           glow.visible = !trueScale;
@@ -187,16 +222,28 @@ export function createPlate(canvas: HTMLCanvasElement, overlay: HTMLCanvasElemen
           glow.scale.copy(globe.scale);
           glow.quaternion.copy(camera.quaternion);
           guide.visible = false;
+          model.ribbon.mesh.visible = false;
         } else {
-          globe.material.uniforms.toSun?.value.copy(globe.position).normalize().negate();
+          sunAt.set(-cx / extent, -cy / extent, -cz / extent);
+          globe.material.uniforms.toSun?.value.copy(sunAt).sub(globe.position).normalize();
           // Initial reference circle: radius orbitM (starting distance), centered on the
-          // current Sun position, which is the origin of this Sun-centred frame.
+          // current Sun position (the origin of the Sun-centred frame, minus the follow centre).
           const ring = Number.isFinite(body.orbitM) && body.orbitM > 0;
           guide.visible = guides && ring;
-          guide.position.set(0, 0, 0);
+          guide.position.copy(sunAt);
           if (ring) guide.scale.setScalar(body.orbitM / extent);
-          guide.material.color.set(index === selected ? "#ffc36b" : "#99b4da");
+          guide.material.color.copy(index === selected ? amber : guideBlue);
           guide.material.opacity = index === selected ? 0.72 : 0.38;
+          const { ribbon } = model;
+          if (trails && ribbon.update(history.ring(index), rx, ry, rz, cx, cy, cz, extent))
+            ribbon.style(
+              index === selected ? amber : model.tint,
+              index === selected ? 0.95 : 0.75,
+              w,
+              h,
+              ratio,
+            );
+          else ribbon.mesh.visible = false;
         }
         projected.copy(globe.position).project(camera);
         const m = marker(count++);

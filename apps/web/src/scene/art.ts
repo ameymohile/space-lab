@@ -22,6 +22,12 @@ export const generatedStyle = { dashSize: 0.045, gapSize: 0.035, marker: "diamon
 const generic: [number, number, number] = [0.72, 0.62, 0.95];
 const fallback: [number, number, number] = [0.56, 0.87, 0.78];
 
+/** Trail tint: the surface pigment mixed toward white so a thin line stays legible. Art. */
+export function trailTint(name: string, look: Look): [number, number, number] {
+  const pigment = look === "generated" ? generic : (surfaces[name] ?? fallback);
+  return [0.45 + 0.55 * pigment[0], 0.45 + 0.55 * pigment[1], 0.45 + 0.55 * pigment[2]];
+}
+
 export function surface(name: string, look: Look) {
   const pigment = look === "generated" ? generic : (surfaces[name] ?? fallback);
   const kind =

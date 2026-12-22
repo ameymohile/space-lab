@@ -179,3 +179,11 @@ test("every key and topic id the UI references exists", async () => {
   for (const k of used) assert.ok(Object.hasOwn(fieldHelp, k), `UI uses missing fieldHelp.${k}`);
   assert.ok(topics > 0, "no topic ids found; the scan pattern is stale");
 });
+
+// TASK-0106 (TASK-0101 open issue): the inspector shows this help next to "Distance from <host>",
+// and the host is not always the Sun (a builder star, or the black hole that replaced it).
+test("distanceFromSun help names the reference body generically", () => {
+  const help = fieldHelp.distanceFromSun;
+  assert.doesNotMatch(help, /Sun/, help);
+  assert.match(help, /quarter/, help);
+});

@@ -35,12 +35,6 @@ export function Readout({
 }: {
   body: Body;
   bodies: readonly Body[];
-  /**
-   * TASK-0101: unused. The Earth- and solar-mass units are fixed constants (format.ts), not the
-   * catalog masses of bodies that may be absent. Kept so App's call stays valid.
-   */
-  earthKg?: number | null;
-  sunKg?: number | null;
   /** True for an epoch preset (observed initial vectors), false for idealized starts. */
   epoch: boolean;
 }) {

@@ -221,6 +221,29 @@ export async function runNavTests({ browser, url, step, axeSource }) {
   );
 
   await step(
+    "TASK-0105 (WALKTHROUGH-0100 L4): back from another lab, a visible note says the run paused",
+    async () => {
+      const { context, page, errors } = await open({ width: 1440, height: 900 });
+      try {
+        const note = page.getByText(/^Paused while you were on another lab\./);
+        await page.locator("#play-button").click();
+        await page.getByRole("button", { name: /^\W*pause$/i }).waitFor();
+        await nav(page).getByRole("link", { name: LABS.stellar.label, exact: true }).click();
+        await arrived(page, "stellar");
+        await nav(page).getByRole("link", { name: LABS.solar.label, exact: true }).click();
+        await arrived(page, "solar");
+        await note.waitFor();
+        assert(await note.isVisible(), "the note is not visible");
+        await page.locator("#play-button").click();
+        await note.waitFor({ state: "detached" });
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
     "TASK-0052: 320 px Labs disclosure (Escape returns to summary), N9 budget, axe",
     async () => {
       const { context, page } = await open(

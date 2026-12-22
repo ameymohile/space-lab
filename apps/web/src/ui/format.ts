@@ -97,12 +97,6 @@ export function daysText(days: number | null | undefined): string {
   return fixed(days, 1);
 }
 
-/** Catalog mass of the named body: the single source of truth for relative mass units. */
-export function catalogMass(bodies: readonly Body[], name: string): number | null {
-  const kg = bodies.find((b) => b.name === name)?.catalogMassKg;
-  return isNum(kg) && kg > 0 ? kg : null;
-}
-
 /** Longest accepted numeric draft. Bounded in the field (maxLength) and in the parser. */
 export const MAX_NUMBER_INPUT = 32;
 

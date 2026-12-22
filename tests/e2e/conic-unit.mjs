@@ -223,3 +223,12 @@ test("L8: outbound or missing orbits do not claim an impact", () => {
   assert.equal(timeToHitS(circle), null);
   assert.match(previewOrbitText(circle), /^circle, e 0\.000/);
 });
+
+// TASK-0106 (WALKTHROUGH-0100 L5, patch from TASK-0101): the builder's default-mass hint is
+// singular for exactly one Earth mass.
+test("massHint says “1 Earth mass”, plural otherwise", async () => {
+  const { massHint, EARTH_KG } = await import("../../apps/web/src/ui/builderFlow.ts");
+  assert.equal(massHint(EARTH_KG), "1 Earth mass");
+  assert.equal(massHint(2 * EARTH_KG), "2 Earth masses");
+  assert.equal(massHint(0.5 * EARTH_KG), "0.5 Earth masses");
+});

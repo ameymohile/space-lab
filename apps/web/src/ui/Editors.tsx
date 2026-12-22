@@ -318,8 +318,6 @@ export function NovaPanel({
   epoch: boolean;
   bodies: readonly Body[];
   limits: Limits;
-  /** TASK-0101: unused (fixed unit). Kept so App's call stays valid. */
-  earthKg?: number | null;
   gate: Gate;
   onAdd: (orbitM: number, massKg: number) => Promise<EditResult>;
   onSelectNova: () => void;

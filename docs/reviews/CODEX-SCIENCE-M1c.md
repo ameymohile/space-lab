@@ -1,6 +1,6 @@
 # TASK-0053 science and Rust cross-review (M1c, overnight work)
 Reviewer: Claude "codex-sci", covering for Codex (usage limit). Branch review/0053-codex-sci at 77601b9. Read-only for product code.
-Status: H1, M1, L1, L2 fixed in TASK-0064 (branch task/0064-science-fixes); L3 open (contract text, orchestrator).
+Status: H1, M1, L1, L2 fixed in TASK-0064 (branch task/0064-science-fixes); L3 fixed by the orchestrator (wasm-v1.md review clarifications, RELATIVITY.md adapter line).
 Scope: commits since 928395b touching crates/**, docs/models/**, docs/SCIENCE.md, docs/DATA_SOURCES.md: astro-models evolution and tides (0029), adapter v1.3–v1.13 (0021, 0032, 0034, 0041, 0043, 0047, 0048, 0057, 0059) and the relativity crate (0036, 0059).
 
 ## Gates (run here, 2026-12-22)

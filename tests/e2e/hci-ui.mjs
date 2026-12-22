@@ -143,7 +143,7 @@ export async function runHciUiTests({ browser, url, step }) {
         await injectMerge(page);
         await page.getByRole("heading", { name: "A merge happened in this run" }).waitFor();
         const notice = await page.locator(".merges li").innerText();
-        assert(notice === "Mercury merged by day 12.5.", notice);
+        assert(notice === "By day 12.5: Mercury hit Venus and merged into it.", notice);
         const withNotice = await playTop(page);
         assert(
           Math.abs(withNotice - before) < 0.5,

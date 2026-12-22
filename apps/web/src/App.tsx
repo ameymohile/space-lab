@@ -286,9 +286,25 @@ const SectionIndex = memo(function SectionIndex({ hasBody }: { hasBody: boolean 
   );
 });
 
-/** Body names and the Generated flag, as one string: equal strings mean an equal picker. */
-const pickKey = (bodies: readonly { name: string; generated: boolean }[]) =>
-  bodies.map((b) => `${b.name}\u0000${b.generated ? 1 : 0}`).join("\u0001");
+/** Builder templates below this id start from a catalog body's measured mass and radius. */
+const MEASURED_TEMPLATES = 10;
+/**
+ * TASK-0102 (WALKTHROUGH-0100 L7): the Bodies list tags generated data. A builder body made from
+ * a measured template (Earth, Jupiter, the Moon...) keeps that body's catalog values, so it is not
+ * tagged; zero-age stars, archetypes and Nova are.
+ */
+const generatedData = (b: Body) =>
+  b.generated &&
+  !(
+    b.kind !== "star" &&
+    b.kind !== "blackHole" &&
+    b.originId !== null &&
+    b.originId < MEASURED_TEMPLATES
+  );
+
+/** Body names and the Generated tag, as one string: equal strings mean an equal picker. */
+const pickKey = (bodies: readonly Body[]) =>
+  bodies.map((b) => `${b.name}\u0000${generatedData(b) ? 1 : 0}`).join("\u0001");
 
 export function App() {
   const sim = useSim();
@@ -335,7 +351,7 @@ export function App() {
   const key = pickKey(bodies);
   // biome-ignore lint/correctness/useExhaustiveDependencies: key is the content of the list
   const picks = useMemo<readonly BodyPick[]>(
-    () => bodiesRef.current.map((b) => ({ name: b.name, generated: b.generated })),
+    () => bodiesRef.current.map((b) => ({ name: b.name, generated: generatedData(b) })),
     [key],
   );
   const found = bodies.findIndex((b) => b.name === selectedName);
@@ -782,6 +798,15 @@ export function App() {
                 <p className="loading">Loading the simulation engine…</p>
               </div>
             )}
+            {/* TASK-0102 (WALKTHROUGH-0100 H3): over the view, so a merge never moves the layout. */}
+            <Merges
+              merges={sim.state.merges.list}
+              onDismiss={() => {
+                sim.dismissMerges();
+                // HCI-M1b N5: the notice (and its button) unmount; land on the next frequent target.
+                setFocusTarget(PLAY_BUTTON_ID);
+              }}
+            />
           </div>
           {snapshot && (
             <p className="frame-caption">
@@ -789,15 +814,6 @@ export function App() {
               history. Size mode never changes the simulated values.
             </p>
           )}
-
-          <Merges
-            merges={sim.state.merges.list}
-            onDismiss={() => {
-              sim.dismissMerges();
-              // HCI-M1b N5: the notice (and its button) unmount; land on the next frequent target.
-              setFocusTarget(PLAY_BUTTON_ID);
-            }}
-          />
 
           {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
           {snapshot && phase === "load-failed" && (
@@ -876,6 +892,7 @@ export function App() {
             selected={body}
             bodies={bodies}
             rateStatus={sim.state.rateStatus}
+            undatedText={built ? "No calendar date (bodies you built)" : undefined}
           />
           {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
         </main>

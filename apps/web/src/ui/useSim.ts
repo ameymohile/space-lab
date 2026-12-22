@@ -334,13 +334,18 @@ function baseSuccessText(edit: PendingEdit, added: string): string {
   }
 }
 
-/** A later survivor may never have touched this body. Never round the upper bound down. */
+/** "the Sun", "the Moon", "the Sun (black hole)"; other names stand alone. */
+const bodyName = (name: string) => (/^(Sun|Moon)\b/.test(name) ? `the ${name}` : name);
+
+/**
+ * TASK-0102 (WALKTHROUGH-0100 H3): what hit what, and by which day. The time is the end of the
+ * step that merged them (a later survivor may never have touched this body), so it is an upper
+ * bound: rounded up to the next tenth of a day, never down. The exact seconds are in the merge
+ * notice's "Why?" disclosure.
+ */
 export function mergeText(m: Merge): string {
-  const end =
-    m.timeS % (SECONDS_PER_DAY / 10) === 0
-      ? `day ${daysText(elapsedDays(m.timeS))}`
-      : `${m.timeS} s`;
-  return `${m.absorbed} merged by ${end}.`;
+  const tenths = Math.ceil((m.timeS * 10) / SECONDS_PER_DAY - 1e-9);
+  return `By day ${daysText(tenths / 10)}: ${bodyName(m.absorbed)} hit ${bodyName(m.survivor)} and merged into it.`;
 }
 
 const clearMerges = (state: SimState): SimState["merges"] =>

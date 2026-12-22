@@ -20,6 +20,7 @@ import { runGraphsTests } from "./graphs.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runKerrTests } from "./kerr.mjs";
+import { runLayoutTests } from "./layout.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
@@ -305,6 +306,7 @@ try {
   if (ready) await runUiPerfTests({ browser, url, step }); // TASK-0062 render cost, scroll, focus
   if (ready) await runReviewAppFixTests({ browser, url, step }); // CODEX-APP-M1c #1, #2, #4
   if (ready) await runUndoTests({ browser, url, step, axeSource }); // TASK-0074 undo and redo
+  if (ready) await runLayoutTests({ browser, url, step }); // TASK-0102 merge notice and layout
   // TASK-0090: SECURITY-0087 fixes; last, so its CSP check covers the whole run.
   if (ready) await runSecurityTests({ browser, url, step, csp });
 } finally {

@@ -40,6 +40,7 @@ import {
   fitAll,
   fitInner,
   fitSelected,
+  type Insets,
   kindOf,
   originOf,
   primariesOf,
@@ -47,6 +48,26 @@ import {
   step,
 } from "./scale";
 import "./scene.css";
+
+// TASK-0102 (WALKTHROUGH-0100 M1): the legend can be collapsed, and the choice is remembered.
+const LEGEND_KEY = "space-lab.legend";
+function readLegendOpen(): boolean {
+  try {
+    return window.localStorage.getItem(LEGEND_KEY) !== "closed";
+  } catch {
+    return true;
+  }
+}
+function storeLegendOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(LEGEND_KEY, open ? "open" : "closed");
+  } catch {
+    // Storage blocked or full: the choice lasts for this page only.
+  }
+}
+// What can be drawn over the canvas: the plate's own legend, control bars and placement panel,
+// and anything the app marks with data-over-view in the frame (the merge notice).
+const OVER_VIEW = ".plate-legend, .plate-dock > *, .plate-place, [data-over-view]";
 
 const initial: Camera = { tilt: 50, span: null, follow: false };
 // A touch or click that travels further than this is a pan or pinch, not a pick.
@@ -152,6 +173,8 @@ export function Viewport(props: ViewportProps) {
   }, []);
   useEffect(() => () => clearTimeout(quiet.current.timer), []);
   const tiltId = useId();
+  const legendId = useId();
+  const [legendOpen, setLegendOpen] = useState(readLegendOpen);
   const panel = useRef<HTMLDivElement>(null);
   // Placement panel position: its home corner, or the other one when the placement cursor or
   // the selected body is under it ("flipped"). Compact: a bar, details on request.
@@ -498,6 +521,22 @@ export function Viewport(props: ViewportProps) {
   const centred = follow && sunOk && target?.positionM.every(Number.isFinite) ? target : undefined;
   // Science overlays (worker-v1.4): what is drawn, with a textual alternative in the legend.
   const shown = visibleOverlays(overlaysOf(snapshot), selected, overlayLayers);
+  // TASK-0102: what covers the canvas now, for the Fit buttons (in-flow bars do not overlap it).
+  const insetsOf = (): Insets | undefined => {
+    const c = canvas.current?.getBoundingClientRect();
+    const frame = canvas.current?.closest(".orbit-plate")?.parentElement;
+    if (!c || !frame || !(c.width > 0 && c.height > 0)) return undefined;
+    const covered = [];
+    for (const el of frame.querySelectorAll(OVER_VIEW)) {
+      const r = el.getBoundingClientRect();
+      const left = Math.max(r.left, c.left) - c.left;
+      const right = Math.min(r.right, c.right) - c.left;
+      const top = Math.max(r.top, c.top) - c.top;
+      const bottom = Math.min(r.bottom, c.bottom) - c.top;
+      if (right > left && bottom > top) covered.push({ left, right, top, bottom });
+    }
+    return { width: c.width, height: c.height, tilt, covered };
+  };
   const nameOf = (i: number) => snapshot.bodies[i]?.name ?? `Body ${i + 1}`;
   const selectedName = snapshot.bodies[selected]?.name ?? "the selected body";
   return (
@@ -510,112 +549,126 @@ export function Viewport(props: ViewportProps) {
         <canvas ref={canvas} />
         <canvas ref={overlay} />
       </div>
-      <ul className="plate-legend" aria-label="View legend">
-        <li>
-          {trueScale
-            ? "True scale: sizes and distances share one scale; locator dots mark sub-pixel bodies"
-            : "Enhanced marker sizes, not to scale (positions are to scale)"}
-        </li>
-        {guides && !empty && (
-          <li>
-            <span className="legend-ring" aria-hidden="true" />
-            {multiStar
-              ? " Initial reference circles around each host star (not measured orbits)"
-              : " Initial reference circles (not measured orbits)"}
-          </li>
-        )}
-        {trails && !empty && (
-          <li>
-            <span className="legend-trail" aria-hidden="true" /> Sampled simulated history (this
-            run)
-          </li>
-        )}
-        {follow && (
-          <li>
-            {centred
-              ? `Centered on ${centred.name}`
-              : `Centered on ${originName} (select another body to follow it)`}
-          </li>
-        )}
-        {merged && !empty && (
-          <li>Merged labels mark bodies drawn on top of each other; zoom in or use Fit selected</li>
-        )}
-        {starColours && (
-          <li>
-            <span className="legend-star" aria-hidden="true" /> Star colours: approximate perceived
-            colour from T_eff (blackbody, CIE 1931); glow is art
-          </li>
-        )}
-        {blackHoles && (
-          <li>
-            <span className="legend-hole" aria-hidden="true" />
-            {trueScale
-              ? ` Black hole: illustration; disc at the shadow radius, ${SHADOW_RS.toFixed(1)} R_s (Bardeen 1973); lensing not simulated`
-              : " Black hole: illustration, lensing not simulated"}
-          </li>
-        )}
-        {everyGenerated ? (
-          <li>All bodies generated (builder)</li>
-        ) : (
-          hasGenerated && (
+      <ul
+        className="plate-legend"
+        id={legendId}
+        aria-label="View legend"
+        hidden={!legendOpen && invalid.length === 0}
+      >
+        {legendOpen && (
+          <>
             <li>
-              <span className="legend-diamond" aria-hidden="true" /> Generated body, dashed circle
-              (not catalog data)
+              {trueScale
+                ? "True scale: sizes and distances share one scale; locator dots mark sub-pixel bodies"
+                : "Enhanced marker sizes, not to scale (positions are to scale)"}
             </li>
-          )
+            {guides && !empty && (
+              <li>
+                <span className="legend-ring" aria-hidden="true" />
+                {multiStar
+                  ? " Initial reference circles around each host star (not measured orbits)"
+                  : " Initial reference circles (not measured orbits)"}
+              </li>
+            )}
+            {trails && !empty && (
+              <li>
+                <span className="legend-trail" aria-hidden="true" /> Sampled simulated history (this
+                run)
+              </li>
+            )}
+            {follow && (
+              <li>
+                {centred
+                  ? `Centered on ${centred.name}`
+                  : `Centered on ${originName} (select another body to follow it)`}
+              </li>
+            )}
+            {merged && !empty && (
+              <li>
+                Merged labels mark bodies drawn on top of each other; zoom in or use Fit selected
+              </li>
+            )}
+            {starColours && (
+              <li>
+                <span className="legend-star" aria-hidden="true" /> Star colours: approximate
+                perceived colour from T_eff (blackbody, CIE 1931); glow is art
+              </li>
+            )}
+            {blackHoles && (
+              <li>
+                <span className="legend-hole" aria-hidden="true" />
+                {trueScale
+                  ? ` Black hole: illustration; disc at the shadow radius, ${SHADOW_RS.toFixed(1)} R_s (Bardeen 1973); lensing not simulated`
+                  : " Black hole: illustration, lensing not simulated"}
+              </li>
+            )}
+            {everyGenerated ? (
+              <li>All bodies generated (builder)</li>
+            ) : (
+              hasGenerated && (
+                <li>
+                  <span className="legend-diamond" aria-hidden="true" /> Generated body, dashed
+                  circle (not catalog data)
+                </li>
+              )
+            )}
+            {overlayLayers.hz && !empty && (
+              <li className="legend-overlay">
+                <span className="legend-hz" aria-hidden="true" />
+                <span>
+                  {LABELS.hz}
+                  {trueScale ? "" : "; schematic: markers enlarged, band distances to scale"}
+                  {shown.hz.length > 0
+                    ? `: ${shown.hz
+                        .map(
+                          (z) =>
+                            `${nameOf(z.star)} ${distanceText(z.innerM)} to ${distanceText(z.outerM)}`,
+                        )
+                        .join("; ")}`
+                    : ": no star here has an estimate (needs 2600 to 7200 K)"}
+                </span>
+              </li>
+            )}
+            {overlayLayers.roche && !empty && (
+              <li className="legend-overlay">
+                <span className="legend-roche" aria-hidden="true" />
+                <span>
+                  {LABELS.roche}, dashed; {LABELS.rigid}
+                  {shown.roche.length > 0
+                    ? `: ${shown.roche
+                        .map(
+                          (r) =>
+                            `${nameOf(r.satellite)} about ${nameOf(r.primary)}, fluid ${distanceText(r.fluidM)}, rigid ${distanceText(r.rigidM)}`,
+                        )
+                        .join("; ")}`
+                    : `: none for ${selectedName} (select a planet or moon)`}
+                  {shown.roche.length > 0 && rocheHidden && !trueScale
+                    ? `; ${LABELS.rocheHidden}`
+                    : ""}
+                </span>
+              </li>
+            )}
+            {overlayLayers.lagrange && !empty && (
+              <li className="legend-overlay">
+                <span className="legend-lagrange" aria-hidden="true">
+                  ×◇
+                </span>
+                <span>
+                  {LABELS.lagrange}
+                  {shown.lagrange.length > 0
+                    ? `: ${shown.lagrange
+                        .map(
+                          (l) =>
+                            `${nameOf(l.secondary)} and ${nameOf(l.primary)}; L4 and L5 ${l.stable ? "filled, linearly stable" : `hollow, ${LABELS.unstable}`}`,
+                        )
+                        .join("; ")}`
+                    : `: none for ${selectedName} (select a body at most a tenth of its host's mass)`}
+                </span>
+              </li>
+            )}
+          </>
         )}
-        {overlayLayers.hz && !empty && (
-          <li className="legend-overlay">
-            <span className="legend-hz" aria-hidden="true" />
-            <span>
-              {LABELS.hz}
-              {trueScale ? "" : "; schematic: markers enlarged, band distances to scale"}
-              {shown.hz.length > 0
-                ? `: ${shown.hz
-                    .map(
-                      (z) =>
-                        `${nameOf(z.star)} ${distanceText(z.innerM)} to ${distanceText(z.outerM)}`,
-                    )
-                    .join("; ")}`
-                : ": no star here has an estimate (needs 2600 to 7200 K)"}
-            </span>
-          </li>
-        )}
-        {overlayLayers.roche && !empty && (
-          <li className="legend-overlay">
-            <span className="legend-roche" aria-hidden="true" />
-            <span>
-              {LABELS.roche}, dashed; {LABELS.rigid}
-              {shown.roche.length > 0
-                ? `: ${shown.roche
-                    .map(
-                      (r) =>
-                        `${nameOf(r.satellite)} about ${nameOf(r.primary)}, fluid ${distanceText(r.fluidM)}, rigid ${distanceText(r.rigidM)}`,
-                    )
-                    .join("; ")}`
-                : `: none for ${selectedName} (select a planet or moon)`}
-              {shown.roche.length > 0 && rocheHidden && !trueScale ? `; ${LABELS.rocheHidden}` : ""}
-            </span>
-          </li>
-        )}
-        {overlayLayers.lagrange && !empty && (
-          <li className="legend-overlay">
-            <span className="legend-lagrange" aria-hidden="true">
-              ×◇
-            </span>
-            <span>
-              {LABELS.lagrange}
-              {shown.lagrange.length > 0
-                ? `: ${shown.lagrange
-                    .map(
-                      (l) =>
-                        `${nameOf(l.secondary)} and ${nameOf(l.primary)}; L4 and L5 ${l.stable ? "filled, linearly stable" : `hollow, ${LABELS.unstable}`}`,
-                    )
-                    .join("; ")}`
-                : `: none for ${selectedName} (select a body at most a tenth of its host's mass)`}
-            </span>
-          </li>
-        )}
+        {/* Fail visibly: shown even with the legend collapsed. */}
         {invalid.length > 0 && (
           <li className="legend-error">
             Not drawn, invalid position or radius: {invalid.join(", ")}
@@ -808,6 +861,18 @@ export function Viewport(props: ViewportProps) {
           <button type="button" aria-pressed={trails} onClick={() => setTrails(!trails)}>
             Trails <span aria-hidden="true">{trails ? "on" : "off"}</span>
           </button>
+          <button
+            type="button"
+            className="legend-toggle"
+            aria-expanded={legendOpen}
+            aria-controls={legendId}
+            onClick={() => {
+              storeLegendOpen(!legendOpen);
+              setLegendOpen(!legendOpen);
+            }}
+          >
+            Legend
+          </button>
         </fieldset>
         <fieldset className="plate-tools plate-overlays">
           <legend>Overlays</legend>
@@ -823,7 +888,9 @@ export function Viewport(props: ViewportProps) {
             type="button"
             title={`Centre on ${originName} and show every body and star`}
             disabled={empty}
-            onClick={() => setCamera({ ...camera, follow: false, span: fitAll(snapshot.bodies) })}
+            onClick={() =>
+              setCamera({ ...camera, follow: false, span: fitAll(snapshot.bodies, insetsOf()) })
+            }
           >
             Fit all
           </button>
@@ -831,7 +898,9 @@ export function Viewport(props: ViewportProps) {
             type="button"
             title={`Centre on ${originName} and show the bodies that started within 2.5 au`}
             disabled={empty}
-            onClick={() => setCamera({ ...camera, follow: false, span: fitInner(snapshot.bodies) })}
+            onClick={() =>
+              setCamera({ ...camera, follow: false, span: fitInner(snapshot.bodies, insetsOf()) })
+            }
           >
             Fit inner
           </button>

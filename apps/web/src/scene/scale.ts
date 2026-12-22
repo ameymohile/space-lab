@@ -252,20 +252,88 @@ function reach(bodies: readonly Body[], keep: (b: Body) => boolean) {
   return r;
 }
 
-/** Origin-centred view radius that holds every body (every star included) and every circle. */
-export function fitAll(bodies: readonly Body[]) {
-  return clampSpan(
-    Math.max(
-      extentOf(bodies),
-      reach(bodies, () => true),
-    ),
-  );
+/** A rectangle in canvas CSS px (origin at the canvas's top-left corner). */
+export type Rect = Readonly<{ left: number; top: number; right: number; bottom: number }>;
+
+/**
+ * TASK-0102 (WALKTHROUGH-0100 M1): what covers the plate when a Fit button is pressed. The canvas
+ * size in CSS px, the camera tilt in degrees, and the rectangles of the controls drawn over it
+ * (legend, control bars, placement panel, notices), in canvas CSS px.
+ */
+export type Insets = Readonly<{
+  width: number;
+  height: number;
+  tilt: number;
+  covered: readonly Rect[];
+}>;
+
+// Clearance (CSS px) kept between a body's centre and a covering rectangle: a marker and the
+// start of its label.
+const CLEAR_PX = 16;
+// Fit widens in 5 % steps, at most 8 times wider than the uncovered fit, to clear the controls.
+const WIDEN_STEP = 1.05;
+const MAX_WIDEN = 8;
+
+/**
+ * The smallest view radius from `span` up whose origin-centred view puts no body that passes
+ * `keep` (nor the origin) under a covering rectangle. Screen positions follow plate.ts: x right,
+ * y down, y and z foreshortened by the tilt, `baseOf` px per metre of span. Returns `span` when
+ * nothing is covered, or when no radius up to MAX_WIDEN clears every body (a body behind a
+ * control at the view centre).
+ */
+function clearOf(bodies: readonly Body[], span: number, keep: (b: Body) => boolean, at?: Insets) {
+  if (!at || at.covered.length === 0) return span;
+  const base = baseOf(at.width, at.height, at.tilt);
+  const o = bodies[originOf(bodies)]?.positionM;
+  if (!(base > 0) || !o || !finite3(o)) return span;
+  const t = (at.tilt * Math.PI) / 180;
+  const points: [number, number][] = [];
+  for (const b of bodies) {
+    if (!finite3(b.positionM) || !(keep(b) || b.positionM === o)) continue;
+    const dx = b.positionM[0] - o[0];
+    const dy = b.positionM[1] - o[1];
+    const dz = b.positionM[2] - o[2];
+    points.push([dx, -(dy * Math.cos(t) + dz * Math.sin(t))]);
+  }
+  const covered = (view: number) => {
+    const k = base / view;
+    return points.some(([a, b]) => {
+      const x = at.width / 2 + a * k;
+      const y = at.height / 2 + b * k;
+      return at.covered.some(
+        (r) =>
+          x > r.left - CLEAR_PX &&
+          x < r.right + CLEAR_PX &&
+          y > r.top - CLEAR_PX &&
+          y < r.bottom + CLEAR_PX,
+      );
+    });
+  };
+  for (let view = span; view <= span * MAX_WIDEN && view <= MAX_SPAN; view *= WIDEN_STEP)
+    if (!covered(view)) return view;
+  return span;
 }
 
-/** Origin-centred view radius for the bodies that started within 2.5 au; falls back to fitAll. */
-export function fitInner(bodies: readonly Body[]) {
-  const r = reach(bodies, (b) => Number.isFinite(b.orbitM) && b.orbitM <= INNER_LIMIT);
-  return r > 0 ? clampSpan(r) : fitAll(bodies);
+/**
+ * Origin-centred view radius that holds every body (every star included) and every circle,
+ * widened so that no body sits under the controls in `insets` (TASK-0102).
+ */
+export function fitAll(bodies: readonly Body[], insets?: Insets) {
+  const span = Math.max(
+    extentOf(bodies),
+    reach(bodies, () => true),
+  );
+  return clampSpan(clearOf(bodies, clampSpan(span), () => true, insets));
+}
+
+/**
+ * Origin-centred view radius for the bodies that started within 2.5 au, widened so that none of
+ * them sits under the controls in `insets`; falls back to fitAll.
+ */
+export function fitInner(bodies: readonly Body[], insets?: Insets) {
+  const inner = (b: Body) => Number.isFinite(b.orbitM) && b.orbitM <= INNER_LIMIT;
+  const r = reach(bodies, inner);
+  return r > 0 ? clampSpan(clearOf(bodies, clampSpan(r), inner, insets)) : fitAll(bodies, insets);
 }
 
 /**

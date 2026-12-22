@@ -178,7 +178,7 @@ export type KerrExports = Readonly<{
    * 1–2 θ∞ and φ∞ (escaped), 3 disk radius in m, 4 redshift g (disk), 5 crossings.
    * diskOutM = 0 means no disk. Reading several fields of one ray in a row traces once.
    */
-  kerr_ray: (
+  kerr_ray?: (
     gm: number,
     spin: number,
     inclinationRad: number,
@@ -203,7 +203,8 @@ const KERR_EXPORTS = [
   "kerr_orbital_omega",
   "kerr_frame_dragging",
   "kerr_shadow",
-  "kerr_ray",
+  // kerr_ray (v1.15) is optional here: an older lab.wasm still serves the v1.14 readouts, and the
+  // relativity worker checks kerr_ray itself so only the ray-traced image fails (TASK-0082).
 ] as const satisfies readonly (keyof KerrExports)[];
 
 export function asKerrExports(exports: WebAssembly.Exports): KerrExports {

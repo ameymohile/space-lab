@@ -75,13 +75,37 @@ export function originOf(bodies: readonly Body[]) {
   return best;
 }
 
+// worker-v1.3 Body.derived (TASK-0027), read structurally so the plate works before and after
+// model.ts gains the field. Only `host` is used here.
+type Derived = { derived?: { host?: number | null } | null };
+
+/**
+ * The worker's host for body `index` (worker-v1.3 `derived.host`, largest acceleration),
+ * followed up the chain to a star or black hole, since reference circles are drawn about host
+ * stars (a moon's derived host is its planet). Undefined when the field is absent, null, out of
+ * range, or the chain does not reach a primary within a few steps: the caller then falls back
+ * to the view heuristic.
+ */
+function derivedHost(bodies: readonly Body[], index: number): number | undefined {
+  let at = index;
+  for (let hop = 0; hop < 4; hop++) {
+    const h = (bodies[at] as (Body & Derived) | undefined)?.derived?.host;
+    if (typeof h !== "number" || !Number.isInteger(h) || h < 0 || h >= bodies.length || h === at)
+      return undefined;
+    if (h === index) return undefined;
+    if (primary(kindOf(bodies, h))) return finite3((bodies[h] as Body).positionM) ? h : undefined;
+    at = h;
+  }
+  return undefined;
+}
+
 /**
  * Host star of every body (index of a star or black hole), or -1 for the origin and for
- * bodies with no finite host. A view heuristic, Hill-sphere style like fitSelected: each
+ * bodies with no finite host. The worker's `derived.host` (worker-v1.3) wins when present
+ * (see derivedHost). Otherwise a view heuristic, Hill-sphere style like fitSelected: each
  * non-origin star s owns the sphere r_H = d(s, origin) (m_s / 3 M_origin)^(1/3); a body's host
  * is the star with the smallest such sphere that contains it (a star only counts for bodies
- * no heavier than itself), otherwise the origin. Not dynamics: wasm-v1.3 `lab_derived` field 0
- * is the authoritative host.
+ * no heavier than itself), otherwise the origin.
  */
 export function hostsOf(bodies: readonly Body[]) {
   const origin = originOf(bodies);
@@ -104,6 +128,11 @@ export function hostsOf(bodies: readonly Body[]) {
     if (i === origin) continue;
     const b = bodies[i] as Body;
     if (!finite3(b.positionM)) continue;
+    const given = derivedHost(bodies, i);
+    if (given !== undefined) {
+      hosts[i] = given;
+      continue;
+    }
     let host = origin;
     let best = Infinity;
     for (const s of stars) {
@@ -121,21 +150,102 @@ export function hostsOf(bodies: readonly Body[]) {
   return hosts;
 }
 
+const G = 6.6743e-11; // CODATA 2018, m^3 kg^-1 s^-2
+/** Smallest mass ratio (lighter / heavier) for a pair to count as a binary of comparable mass. */
+export const BINARY_MASS_RATIO = 0.1;
+/** A planet circles a binary's barycentre when its orbit exceeds this many separations. */
+export const CIRCUMBINARY_SEPARATIONS = 3;
+
+/**
+ * Bound partner of primary `s`: the nearest other star or black hole with a mass ratio above
+ * BINARY_MASS_RATIO whose two-body orbital energy with s is negative,
+ * |v_s - v_t|^2 / 2 < G (m_s + m_t) / d. Returns -1 when there is none.
+ */
+function partnerOf(bodies: readonly Body[], primaries: readonly number[], s: number) {
+  const a = bodies[s] as Body;
+  if (!finite3(a.positionM) || !finite3(a.velocityMS) || !(a.massKg > 0)) return -1;
+  let best = -1;
+  let near = Infinity;
+  for (const t of primaries) {
+    if (t === s) continue;
+    const b = bodies[t] as Body;
+    if (!finite3(b.positionM) || !finite3(b.velocityMS) || !(b.massKg > 0)) continue;
+    if (Math.min(a.massKg, b.massKg) / Math.max(a.massKg, b.massKg) <= BINARY_MASS_RATIO) continue;
+    const d = distance(a.positionM, b.positionM);
+    const v = distance(a.velocityMS, b.velocityMS);
+    if (!(d > 0) || !(0.5 * v * v < (G * (a.massKg + b.massKg)) / d)) continue;
+    if (d < near) {
+      near = d;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/**
+ * Centre of each body's initial reference circle (absolute snapshot metres), or null when it
+ * has none (the origin, no host). Normally the host star's current position. Circumbinary
+ * rule (a view convention, documented in TASK-0028): when the host is in a bound pair of
+ * comparable mass (partnerOf) and the body's orbit (orbitM, else its current distance from the
+ * host) exceeds CIRCUMBINARY_SEPARATIONS times the pair's separation, the circle is centred on
+ * the pair's barycentre instead, which is what an S-type versus P-type (circumbinary) orbit
+ * goes around.
+ */
+export function guideCentresOf(bodies: readonly Body[], hosts: readonly number[]) {
+  const primaries = primariesOf(bodies);
+  const partners = new Map<number, number>();
+  const out: (Body["positionM"] | null)[] = [];
+  for (let i = 0; i < bodies.length; i++) {
+    const host = hosts[i] ?? -1;
+    const star = bodies[host];
+    if (host < 0 || !star) {
+      out.push(null);
+      continue;
+    }
+    let t = partners.get(host);
+    if (t === undefined) {
+      t = partnerOf(bodies, primaries, host);
+      partners.set(host, t);
+    }
+    const mate = bodies[t];
+    const b = bodies[i] as Body;
+    if (t >= 0 && mate && t !== i) {
+      const sep = distance(star.positionM, mate.positionM);
+      const r =
+        Number.isFinite(b.orbitM) && b.orbitM > 0
+          ? b.orbitM
+          : distance(b.positionM, star.positionM);
+      if (r > CIRCUMBINARY_SEPARATIONS * sep) {
+        const m = star.massKg + mate.massKg;
+        const p = star.positionM;
+        const q = mate.positionM;
+        out.push([
+          (star.massKg * p[0] + mate.massKg * q[0]) / m,
+          (star.massKg * p[1] + mate.massKg * q[1]) / m,
+          (star.massKg * p[2] + mate.massKg * q[2]) / m,
+        ]);
+        continue;
+      }
+    }
+    out.push(star.positionM);
+  }
+  return out;
+}
+
 // Widest extent from the origin over the bodies passing `keep`: the current distance, and the
-// initial reference circle about the body's host star (host distance + orbitM).
+// initial reference circle about its centre (centre distance + orbitM; see guideCentresOf).
 function reach(bodies: readonly Body[], keep: (b: Body) => boolean) {
   const origin = originOf(bodies);
   const o = bodies[origin]?.positionM;
   const ok = o !== undefined && finite3(o);
-  const hosts = hostsOf(bodies);
+  const centres = guideCentresOf(bodies, hostsOf(bodies));
   let r = 0;
   for (let i = 0; i < bodies.length; i++) {
     if (i === origin) continue;
     const b = bodies[i] as Body;
     if (!keep(b)) continue;
-    const host = hosts[i] as number;
-    const offset =
-      ok && host >= 0 && host !== origin ? distance((bodies[host] as Body).positionM, o) : 0;
+    const c = centres[i];
+    const offset = ok && c ? distance(c, o) : 0;
     if (Number.isFinite(b.orbitM)) r = Math.max(r, offset + b.orbitM);
     if (ok && finite3(b.positionM)) r = Math.max(r, distance(b.positionM, o));
   }

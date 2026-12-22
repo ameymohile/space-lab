@@ -29,7 +29,16 @@ import {
 import { blackbodyRgb } from "./blackbody";
 import { annotate, group, type Marker } from "./labels";
 import type { Frame } from "./placement";
-import { AU, baseOf, extentOf, hostsOf, kindOf, originOf, primariesOf } from "./scale";
+import {
+  AU,
+  baseOf,
+  extentOf,
+  guideCentresOf,
+  hostsOf,
+  kindOf,
+  originOf,
+  primariesOf,
+} from "./scale";
 import { History, Ribbon } from "./trails";
 
 /**
@@ -64,6 +73,17 @@ const kindSizes: Record<BodyKind, number> = {
   small: 4,
 };
 const SUN_RADIUS_M = 6.957e8; // IAU 2015 B3 nominal solar radius
+/**
+ * Black-hole shadow radius in units of the Schwarzschild radius R_s (the snapshot radiusM):
+ * the photon-capture radius b_c = 3 sqrt(3) G M / c^2 = (3 sqrt(3) / 2) R_s ~ 2.598 R_s of a
+ * non-rotating hole (Bardeen 1973; Event Horizon Telescope Collaboration 2019, Paper I, ApJL
+ * 875 L1). Spin changes it by a few per cent; the plate ignores spin. True scale only.
+ */
+export const SHADOW_RS = (3 * Math.sqrt(3)) / 2;
+
+/** Every body is generated (a builder system): per-body generated marks carry no information. */
+export const allGenerated = (bodies: readonly Body[]) =>
+  bodies.length > 0 && bodies.every((b) => b.generated);
 // Planet lighting weight for a star without a luminosity: L ~ M^3.5 (art proxy, not data).
 const MASS_LIGHT_EXP = 3.5;
 // Smallest enhanced marker radius in CSS px, so a shrunken marker stays visible.
@@ -342,8 +362,13 @@ export function createPlate(
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
 
-    // Host star of each body (Hill-sphere heuristic, scale.ts) for the reference circles.
+    // Host star of each body (worker derived.host, else the Hill heuristic; scale.ts) and the
+    // centre of its reference circle (the host, or a binary's barycentre for circumbinary orbits).
     const hosts = hostsOf(bodies);
+    const centres = guideCentresOf(bodies, hosts);
+    // In a fully generated system the per-body marks (diamond, suffix, dashed circle) are
+    // dropped; the legend says it once.
+    const uniform = allGenerated(bodies);
     // Light sources for planet shading (ART): every star, weighted by L / d^2 at the planet.
     // L is the snapshot luminosity, or M^3.5 when it is missing; black holes give no light.
     const primaries = primariesOf(bodies);
@@ -371,21 +396,23 @@ export function createPlate(
         const kind = kindOf(bodies, index);
         const look = lookOf(kind, body.generated);
         const colour = look === "star" ? blackbodyRgb(body.teffK) : undefined;
-        const variant = `${look}:${body.generated}:${colour?.join(",") ?? ""}`;
+        const dashed = body.generated && !uniform;
+        const variant = `${look}:${dashed}:${colour?.join(",") ?? ""}`;
         let model = models.get(body.name);
         if (model && model.variant !== variant) {
           disposeModel(model);
           model = undefined;
         }
         if (!model) {
-          model = makeBody(body.name, look, body.generated, variant, colour);
+          model = makeBody(body.name, look, dashed, variant, colour);
           models.set(body.name, model);
           world.add(model.globe, model.guide.line, model.ribbon.mesh);
           if (model.halo) world.add(model.halo);
         }
         model.seen = frame;
         const { globe, guide, halo } = model;
-        const exact = (body.radiusM / extent) * px;
+        // A black hole's true-scale disc is its shadow (SHADOW_RS times R_s = radiusM).
+        const exact = ((look === "blackHole" ? SHADOW_RS : 1) * body.radiusM * px) / extent;
         // Stars with a kind scale gently with their true radius (R^1/4, 0.6x to 1.5x): art.
         const starScale =
           body.kind === "star" && body.radiusM > 0
@@ -450,17 +477,16 @@ export function createPlate(
           }
           globe.material.uniforms.toSun?.value.copy(toLight).normalize();
         }
-        const host = hosts[index] ?? -1;
-        if (index === origin || host < 0) {
+        const centre = centres[index];
+        if (index === origin || !centre) {
           guide.line.visible = false;
           model.ribbon.mesh.visible = false;
         } else {
           // Initial reference circle: radius orbitM, centred on the host star's current
-          // position (origin-relative, minus the follow centre).
-          const star = bodies[host] as Body;
-          const hx = star.positionM[0] - sx - cx;
-          const hy = star.positionM[1] - sy - cy;
-          const hz = star.positionM[2] - sz - cz;
+          // position or the binary barycentre (origin-relative, minus the follow centre).
+          const hx = centre[0] - sx - cx;
+          const hy = centre[1] - sy - cy;
+          const hz = centre[2] - sz - cz;
           const ring = Number.isFinite(body.orbitM) && body.orbitM > 0;
           const line = guide.line;
           line.visible =
@@ -476,7 +502,7 @@ export function createPlate(
               h / (2 * px),
               angle,
               px,
-              body.generated,
+              dashed,
             );
           line.material.color.copy(index === selected ? amber : guideBlue);
           line.material.opacity = index === selected ? 0.72 : 0.38;
@@ -499,7 +525,7 @@ export function createPlate(
         m.y = (h * (1 - projected.y)) / 2;
         m.radius = radius;
         m.massKg = Number.isFinite(body.massKg) ? body.massKg : 0;
-        m.generated = body.generated;
+        m.generated = body.generated && !uniform;
         m.minor = body.kind === "moon" || body.kind === "small";
       }
     }
@@ -540,6 +566,11 @@ export function createPlate(
     draw,
     pick: (x: number, y: number) => pick(x, y),
     frame: () => last,
+    /** Screen CSS px of body `index`'s marker in the last draw, or null when it was not drawn. */
+    where(index: number): [number, number] | null {
+      const m = markers.find((k) => k.index === index);
+      return m ? [m.x, m.y] : null;
+    },
     dispose() {
       for (const model of models.values()) disposeModel(model);
       models.clear();

@@ -30,6 +30,8 @@
   align-items: flex-end;
   gap: 8px;
   pointer-events: none;
+  /* Above the canvas wrapper, which paints later when the legend band reorders the plate. */
+  z-index: 1;
 }
 .plate-tools {
   pointer-events: auto;
@@ -205,6 +207,7 @@
 }
 .plate-notice {
   position: absolute;
+  z-index: 1;
   inset: 50% auto auto 50%;
   transform: translate(-50%, -50%);
   max-width: calc(100% - 32px);
@@ -266,7 +269,8 @@
 }
 .plate-place {
   position: absolute;
-  top: 12px;
+  z-index: 1;
+  top: calc(var(--canvas-top, 0px) + 12px);
   right: 12px;
   box-sizing: border-box;
   width: min(320px, calc(100% - 24px));
@@ -332,4 +336,53 @@
   outline: 3px solid #97deff;
   outline-offset: 3px;
   box-shadow: 0 0 0 3px #080b12;
+}
+/* Placement panel: flips to the top-left corner (and the legend to the right) when the
+   placement cursor or the selected body is under it. */
+.plate-place.flipped:not(.compact) {
+  right: auto;
+  left: 12px;
+}
+.orbit-plate.place-left .plate-legend {
+  left: auto;
+  right: 12px;
+}
+/* Narrow plates: a compact bar above the dock (or at the top when flipped), details on request. */
+.plate-place.compact {
+  top: auto;
+  left: 12px;
+  right: 12px;
+  bottom: calc(var(--dock-h, 0px) + 24px);
+  width: auto;
+  max-height: calc(100% - var(--canvas-top, 0px) - var(--dock-h, 0px) - 36px);
+  gap: 6px;
+  padding: 8px 10px;
+}
+.plate-place.compact.flipped {
+  top: calc(var(--canvas-top, 0px) + 12px);
+  bottom: auto;
+}
+.plate-place.compact .place-cursor {
+  padding: 4px 6px;
+}
+.place-brief {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.place-brief .place-circular {
+  margin: 0 4px 0 0;
+}
+.place-actions {
+  flex-wrap: wrap;
+}
+/* Tilt: worded steps and a state label wide enough for "View tilt 70°". */
+.plate-camera .tilt-step {
+  width: auto;
+  padding: 0 10px;
+  font: 500 0.8125rem / 1 system-ui;
+  white-space: nowrap;
+}
+.plate-tools .tilt-state {
+  width: 92px;
+  white-space: nowrap;
 }

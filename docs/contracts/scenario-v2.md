@@ -120,3 +120,4 @@ Undo and redo add no edit type and change no worker or wasm message. Undo of edi
 
 ## Undo: library load (accepted 2026-12-22, TASK-0098)
 A library load (or import) is one undo step: undoing it restores the previous preset and edit log in one replay, like a change of starting system. Its own edits are no longer undone one by one first. This supersedes the TASK-0079 note that a load's edits undo individually.
+- Compatibility decision (orchestrator, 2026-12-22): keep version 2. No build older than TASK-0108 was ever released, so an older reader's visible refusal of a collision file is acceptable; a version-3 bump is not warranted.

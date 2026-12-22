@@ -1,3 +1,5 @@
+// Shared snapshot and rendering contract (owner: orchestrator). See docs/contracts/.
+// All values are SI copies made by the worker. Nothing here is authoritative state.
 export type Vec3 = readonly [number, number, number];
 export type Body = Readonly<{
   name: string;
@@ -6,6 +8,8 @@ export type Body = Readonly<{
   positionM: Vec3;
   velocityMS: Vec3;
   orbitM: number; // starting distance from Sun, for reference guides
+  catalogMassKg: number | null; // seed value from docs/DATA_SOURCES.md; null for generated bodies
+  generated: boolean; // true for user-added bodies (e.g. Nova)
 }>;
 export type Snapshot = Readonly<{
   bodies: readonly Body[];

@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/simulation-core"]
+# TASK-0005 adds "crates/simulation-wasm".
+
+[profile.release]
+opt-level = 3

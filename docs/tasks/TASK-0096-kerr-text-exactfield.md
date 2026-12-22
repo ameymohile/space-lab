@@ -1,0 +1,6 @@
+# TASK-0096: Kerr text alternative honesty and ExactField range (CLAUDE-0093 M1, L4, L5)
+Base: e3fe0e0. Sole writer: Claude "kerrtext". Branch task/0096-kerr-text-exactfield, worktree .tools/0096-kerr-text-exactfield.
+- M1: kerrRenderer text alternative with the disk on: say "less redshifted" when max g < 1 (blueshift only when g > 1); call the dark region "dark centre", explain it is smaller than the kerr_shadow outline because the disk covers it, and drop the spin-flattening sentence unless measured on the bare shadow; describe secondary-image pixels by what they are (lensed underside / higher-order images) and only call them "thin rings" when they are; add unit cases using the real kerr_ray export (configs from the review: a*0.5 i20°, a*0.998 i10°, a*0.9 i75°).
+- L4: ExactField re-validates a kept invalid draft when min/max change (Life of a star age field repro in docs/reviews/CLAUDE-0093.md), with e2e on that page.
+- L5: kerrImage validates before superseding (contract clarification L6 in kerr-image-v1.md).
+Files: apps/web/src/relativity/**, the shared ExactField's file (wherever it lives; if outside relativity/, only that component), tests/e2e/{relativity-unit,kerr,stellar}.mjs, this file. Full gate; one commit; no push.

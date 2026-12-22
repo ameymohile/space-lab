@@ -49,3 +49,6 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 - Stellar provenance gains "evolved" (derived field 8 = 2).
 - Scenario v2 gains the edit `{ type: "setStarAge", name, ageS }` (TASK-0038 extends the codec).
 - Clarification (TASK-0038): after a step, `ageClamped` rides on the `merged` event (a step's only per-merge message); after setMass it rides on the `edit` ok result.
+
+## v1.6 replaceStar (accepted 2026-12-22; TASK-0044)
+- Request `{ type: "replaceStar", id, index, kind }` → the usual edit result (wasm-v1.9). Scenario v2 edit `{ type: "replaceStar", name, kind }`.

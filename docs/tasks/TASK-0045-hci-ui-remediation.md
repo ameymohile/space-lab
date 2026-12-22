@@ -1,0 +1,7 @@
+# TASK-0045 HCI-M1b remediation, panels part
+Assigned. Owner: Claude "a11yui". Branch task/0045-hci-ui, worktree .tools/0045-hci-ui, base 10a422e.
+**Allowed:** apps/web/src/ui/** except Experiments.tsx, apps/web/src/App.tsx, apps/web/src/styles.css, tests/e2e/ (a new hci-ui.mjs, plus fixes to existing modules that your changes break), docs/reviews/HCI-M1b.md (status column for the items you fix), this file. Not scene/ (TASK-0040). TASK-0044 adds an Experiments panel in parallel; keep your App.tsx edits focused.
+## Items (docs/reviews/HCI-M1b.md): N2 (preset radios trigger a dialog on arrow keys; use a choice plus "Load selected…" or buttons), N3 (Library empty-name save: focus the field and announce), N5 (merge-notice dismiss focus), N6 / F9 (transport moves 21 px; stable height), N7 (summary chevrons), N8 (section index / jump links, Learn topics folded), N10 (current system name contrast while running), N11 (compare-table provenance wording for catalog masses), N12 (rate announcement race; "1 simulated day" pluralisation), N13 (mass label rounding vs accepted minimum), N14 (announce the restore banner). Also: N4 now that the builder exists — re-verify that the Empty space text is honest.
+## Acceptance
+- [ ] Each item fixed or explicitly deferred with a reason, with an e2e check per fix where feasible. Axe clean. Existing e2e still pass.
+- [ ] `node scripts/check.mjs --require-browser` passes.

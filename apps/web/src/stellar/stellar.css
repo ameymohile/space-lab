@@ -110,3 +110,12 @@
     min-height: 44px;
   }
 }
+
+/* HCI-0080 M4 (WCAG 2.4.11/2.4.12): below 600 px the section links wrap to two rows (about
+   100 px at 320 px) and, while sticky, cover the control that keyboard focus scrolls to the top.
+   There they scroll away with the page instead. Scoped to this page: galaxy/ imports this file. */
+@media (max-width: 599.98px) {
+  .star-life-page .rel-toc {
+    position: static;
+  }
+}

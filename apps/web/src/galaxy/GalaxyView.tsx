@@ -251,14 +251,21 @@ function createEngine(
       transparent: false,
     });
     const points = new Points(geometry, material);
+    // Both disks are drawn whole; skipping the culling test also skips a bounding-sphere pass
+    // over every particle for each new frame.
+    points.frustumCulled = false;
     scene.add(points);
     return { geometry, material, points, n: -1 };
   });
   let width = 0;
   let height = 0;
   const projected = new Vector3();
+  // The frame last copied to the GPU buffers: camera moves redraw without copying it again.
+  let uploaded: ViewFrame | null = null;
 
   function upload(frame: ViewFrame) {
+    if (frame === uploaded) return;
+    uploaded = frame;
     const n = frame.positions.length / 6;
     disks.forEach((d, disk) => {
       if (d.n !== n) {
@@ -277,7 +284,6 @@ function createEngine(
         out[3 * i + 2] = -(src[k + 1] as number);
       }
       attr.needsUpdate = true;
-      d.geometry.computeBoundingSphere();
     });
   }
 
@@ -358,6 +364,9 @@ function createEngine(
       }
       for (const t of textures) t.dispose();
       renderer.dispose();
+      // Release the context at once when the view has left the document (a route change), as
+      // stars/StarMap.tsx does; a StrictMode remount keeps the canvas, and its context, in place.
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

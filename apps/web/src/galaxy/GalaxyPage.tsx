@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getEntry } from "../education";
 import { Fact, LearnMore, LogField, Tag } from "../relativity/parts";
 import { fmt } from "../relativity/units";
@@ -67,13 +67,19 @@ function useEngine(): [Engine, () => void] {
 }
 
 const REDUCE = "(prefers-reduced-motion: reduce)";
+// One query list, made on first use: the snapshot is read on every render, and playback renders
+// up to 60 times a second.
+let reduceQuery: MediaQueryList | null = null;
+const reduceList = () => {
+  reduceQuery ??= window.matchMedia(REDUCE);
+  return reduceQuery;
+};
 const subscribeReduce = (onChange: () => void) => {
-  const q = window.matchMedia(REDUCE);
+  const q = reduceList();
   q.addEventListener("change", onChange);
   return () => q.removeEventListener("change", onChange);
 };
-const useReducedMotion = () =>
-  useSyncExternalStore(subscribeReduce, () => window.matchMedia(REDUCE).matches);
+const useReducedMotion = () => useSyncExternalStore(subscribeReduce, () => reduceList().matches);
 
 /** What a run knows from its first frame. */
 type RunInfo = {
@@ -327,7 +333,9 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
   };
   const restart = () => setParams((p) => ({ ...p }));
 
-  const set = (patch: Partial<Params>) => setParams((p) => ({ ...p, ...patch }));
+  // Stable, so the memoised Setup re-renders only when the parameters change, not with each
+  // frame of playback.
+  const set = useCallback((patch: Partial<Params>) => setParams((p) => ({ ...p, ...patch })), []);
   const atEnd = info !== null && frame !== null && frame.timeMyr >= info.endMyr - info.dtMyr / 2;
   const ready = !busy && info !== null && frame !== null;
   // Default camera distance: both galaxies in view at the start of the run.
@@ -477,20 +485,28 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
         <p className="hint">
           There is no merger in this model: without dark-matter halos nothing takes energy out of
           the orbit, so the centres pass and separate again. Real galaxies slow each other down
-          (dynamical friction) and merge.
+          (dynamical friction) and often merge. For the Milky Way and Andromeda a 2025 study puts
+          the odds of a merger in the next 10 billion years at about even.
         </p>
       </section>
       <Setup params={params} set={set} setParams={setParams} presetId={preset?.id ?? null} />
-      <section className="rel-section" aria-labelledby="gal-learn">
-        <h2 id="gal-learn" tabIndex={-1}>
-          Learn more
-        </h2>
-        <LearnMore entry={getEntry("galaxy-encounters")} />
-        <LearnMore entry={getEntry("milky-way-andromeda")} />
-      </section>
+      <Learn />
     </>
   );
 }
+
+/** Static text; memoised so playback frames do not re-render it. */
+const Learn = memo(function Learn() {
+  return (
+    <section className="rel-section" aria-labelledby="gal-learn">
+      <h2 id="gal-learn" tabIndex={-1}>
+        Learn more
+      </h2>
+      <LearnMore entry={getEntry("galaxy-encounters")} />
+      <LearnMore entry={getEntry("milky-way-andromeda")} />
+    </section>
+  );
+});
 
 function MwM31Note({ todayMyr }: { todayMyr: number }) {
   return (
@@ -508,7 +524,8 @@ function MwM31Note({ todayMyr }: { todayMyr: number }) {
   );
 }
 
-function Setup(props: {
+/** The settings. Memoised: its props change with the parameters only, not with playback. */
+const Setup = memo(function Setup(props: {
   params: Params;
   set: (patch: Partial<Params>) => void;
   setParams: (p: Params) => void;
@@ -595,4 +612,4 @@ function Setup(props: {
       </div>
     </section>
   );
-}
+});

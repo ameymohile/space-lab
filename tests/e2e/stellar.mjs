@@ -252,6 +252,52 @@ export async function runStellarTests({ browser, url, step }) {
       assert((await main().count()) === 0, "stellar page still shown on #/relativity");
     });
 
+    await step("HCI-0080 M4: at 320 px Shift+Tab never leaves a control hidden", async () => {
+      // WCAG 2.4.11/2.4.12: walk focus backwards from the last control; each focused control
+      // must be at least 90% visible (sampled on a 5×3 grid with elementFromPoint), so the
+      // section-links bar may not cover it.
+      const narrow = await browser.newContext({ viewport: { width: 320, height: 640 } });
+      const p = await narrow.newPage();
+      try {
+        await p.goto(`${url}#/stars-life`);
+        await p.getByRole("region", { name: /^main sequence/i }).waitFor();
+        await p.evaluate(() => {
+          const all = document.querySelectorAll("main a[href], main button, main input");
+          all[all.length - 1]?.focus();
+        });
+        const hidden = [];
+        let n = 0;
+        for (; n < 80; n += 1) {
+          await p.keyboard.press("Shift+Tab");
+          const r = await p.evaluate(() => {
+            const el = document.activeElement;
+            if (!el?.closest("main")) return null;
+            // A visually hidden radio in a segmented control shows its focus on its label.
+            const box = el.closest("label") ?? el;
+            const b = box.getBoundingClientRect();
+            let seen = 0;
+            for (let i = 0; i < 5; i += 1) {
+              for (let j = 0; j < 3; j += 1) {
+                const x = b.left + ((i + 0.5) * b.width) / 5;
+                const y = b.top + ((j + 0.5) * b.height) / 3;
+                const hit = document.elementFromPoint(x, y);
+                if (hit && (box.contains(hit) || hit.contains(box))) seen += 1;
+              }
+            }
+            const name = el.getAttribute("aria-label") ?? box.textContent?.trim().slice(0, 30);
+            return { name: `${el.tagName} ${name}`, frac: seen / 15 };
+          });
+          if (r === null) break;
+          if (r.frac < 0.9) hidden.push(`${r.name} (${Math.round(100 * r.frac)}%)`);
+        }
+        assert(n > 10, `only ${n} controls reached`);
+        assert(hidden.length === 0, `controls hidden when focused: ${hidden.join("; ")}`);
+        console.log(`  ${n} controls focused with Shift+Tab, each ≥ 90% visible`);
+      } finally {
+        await narrow.close();
+      }
+    });
+
     await step("TASK-0048: no console errors on the Life of a star page", async () => {
       assert(errors.length === 0, errors.join(" | "));
     });

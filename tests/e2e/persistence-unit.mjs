@@ -935,6 +935,55 @@ test("store lists rows under odd keys as unreadable and deletes them (SECURITY-0
   assert.equal(idb.connections, 0);
 });
 
+test("stored rows keep the pre-amendment name rule; writes need a valid name (CLAUDE-0092 M2)", async () => {
+  // A save written before the displayed-name safety amendment, with an RLM in a Hebrew name.
+  const legacy = { ...base, name: "ניסוי מסלול\u200F 2", edits: [mass] };
+  const idb = new FakeIndexedDB();
+  const store = createIndexedDbStore(() => idb);
+  await store.list(); // creates the database
+  idb.seed({ id: 1, scenario: legacy });
+  idb.seed({ id: AUTOSAVE_KEY, scenario: legacy });
+  idb.seed({ id: 2, scenario: { ...base, name: "Bad\u0007" } }); // Cc: unreadable under v1 too
+  const listed = await store.list();
+  assert.deepEqual(listed.saved, [{ id: 1, scenario: legacy }], "it loads, not unreadable");
+  assert.deepEqual(
+    listed.unreadable.map((u) => u.id),
+    [2],
+  );
+  assert.deepEqual(await store.get(1), legacy);
+  assert.deepEqual(await store.getAutosave(), legacy);
+  // Writing it again requires a name that satisfies the current rule, with a clear message.
+  const why = /^The scenario name contains a text-direction control.*Choose a new name/;
+  await rejectsWith(store.put(legacy), "invalid", why);
+  await rejectsWith(store.put(legacy, 1), "invalid", why);
+  await rejectsWith(store.saveAutosave(legacy), "invalid", why);
+  await rejectsWith(store.duplicate(1, `${legacy.name} (copy)`), "invalid", why);
+  assert.deepEqual(await store.get(1), legacy, "nothing stored is rewritten");
+  // Rename fixes the row; a duplicate under a valid name is a normal save.
+  const fixed = S.withoutDirectionControls(legacy.name);
+  assert.equal(fixed, "ניסוי מסלול 2");
+  await store.put({ ...legacy, name: fixed }, 1);
+  assert.equal((await store.get(1)).name, fixed);
+  assert.equal((await store.get(await store.duplicate(1, "Copy"))).name, "Copy");
+  // The codec: the current rule by default, the stored rule only on request.
+  assert.equal(parseScenario(legacy).ok, false);
+  assert.deepEqual(parseScenario(legacy, "stored"), { ok: true, value: legacy });
+  assert.match(S.nameRuleIssue(legacy.name), why);
+  assert.equal(S.nameRuleIssue(fixed), null);
+  assert.equal(parseScenario({ ...base, name: "Bad\u0007" }, "stored").ok, false);
+  // Export of a stored row keeps its bytes (a backup); export of anything else stays strict.
+  assert.throws(
+    () => exportScenario(legacy),
+    (e) => why.test(e.message),
+  );
+  assert.equal(await exportScenario(legacy, "stored").text(), JSON.stringify(legacy));
+  // Importing that file is refused with the readable reason, as the amendment requires.
+  const back = await importScenario(exportScenario(legacy, "stored"));
+  assert.equal(back.ok, false);
+  assert.match(back.message, why);
+  assert.equal(idb.connections, 0);
+});
+
 test("store reports success only after commit; an aborted write changes nothing", async () => {
   const idb = new FakeIndexedDB();
   const store = createIndexedDbStore(() => idb);

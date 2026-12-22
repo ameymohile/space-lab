@@ -702,6 +702,12 @@ export function App() {
   // The dialogs' day count is read only while one is open, so a closed dialog is not updated
   // with every snapshot (TASK-0062).
   const dialogDays = confirmReset || askPreset !== null ? days : null;
+  // CLAUDE-0093 L3: Undo replays the log a Reset or change of system replaced (TASK-0085), unless
+  // that run had a collision. It never restores elapsed time.
+  const undoNote =
+    sim.state.recipe.history.length > 0 && !sim.state.recipe.merged
+      ? " Undo can bring your changes back afterwards, at day 0."
+      : "";
 
   return (
     <SnapshotContext value={snapshot}>
@@ -1023,8 +1029,8 @@ export function App() {
           onConfirm={doReset}
         >
           <p>
-            Your changed masses, added planet and removed bodies are discarded. Every body returns
-            to this system's starting mass and position.
+            Your changes (edited masses and star ages, added, placed or removed bodies) are cleared.
+            Every body returns to this system's starting mass and position.{undoNote}
           </p>
           <p>
             {dialogDays !== null && dialogDays > 0
@@ -1050,7 +1056,8 @@ export function App() {
                 : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
           </p>
           <p>
-            Your current run and any changed masses, added planet or removed bodies are discarded.{" "}
+            Your current run and its changes (edited masses and star ages, added, placed or removed
+            bodies) are replaced.{undoNote}{" "}
             {dialogDays !== null && dialogDays > 0
               ? `The current ${daysText(dialogDays)} simulated days are lost and the run restarts at day 0, paused.`
               : "The run restarts at day 0, paused."}

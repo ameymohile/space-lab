@@ -15,10 +15,13 @@ import {
   importScenario,
   MAX_EDITS,
   MAX_NAME_CHARS,
+  type NameRule,
+  nameRuleIssue,
   parseScenario,
   recipeFromHistory,
   type Scenario,
   type ScenarioView,
+  withoutDirectionControls,
 } from "../persistence/scenario";
 import {
   type OddKey,
@@ -36,7 +39,9 @@ const STATUS_ID = "library-status";
 const APP_VERSION = __APP_VERSION__;
 const AUTOSAVE_NAME = "Last session";
 
-type Status = { text: string; error: boolean } | null;
+/** A status sentence: plain text, with each learner-supplied name kept apart (CLAUDE-0092 L10). */
+type Message = readonly (string | { name: string })[];
+type Status = { message: Message; error: boolean } | null;
 /** `undo`: the replay rebuilds the run for Undo (TASK-0074), not a library load. */
 type Replay = { name: string; step: number; steps: number; undo?: boolean } | null;
 type StoreState = { ok: true } | { ok: false; reason: string } | null;
@@ -62,20 +67,40 @@ export type LibraryDeps = {
 };
 
 /**
- * A status sentence with each “quoted” name wrapped in <bdi> (scenario-v1 displayed-name safety),
- * so a right-to-left name cannot reorder the sentence around it. The text itself is unchanged.
+ * Builds a status Message from a template: a value placed directly between “ and ” in the template
+ * is a name, everything else is text. The structure comes from the template, never from parsing
+ * the result, so a ” inside a name cannot end its isolation early (CLAUDE-0092 L10).
  */
-function isolateQuoted(text: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  let at = 0;
-  for (const match of text.matchAll(/“([^”]*)”/g)) {
-    const start = match.index;
-    nodes.push(text.slice(at, start), "“", <bdi key={start}>{match[1]}</bdi>, "”");
-    at = start + match[0].length;
-  }
-  nodes.push(text.slice(at));
-  return nodes;
+function named(strings: TemplateStringsArray, ...values: (string | number)[]): Message {
+  const parts: (string | { name: string })[] = [strings[0] ?? ""];
+  values.forEach((value, i) => {
+    const after = strings[i + 1] ?? "";
+    const isName = (strings[i] ?? "").endsWith("“") && after.startsWith("”");
+    parts.push(isName ? { name: String(value) } : String(value), after);
+  });
+  return parts;
 }
+
+const messageText = (message: Message): string =>
+  message.map((part) => (typeof part === "string" ? part : part.name)).join("");
+
+/** A status sentence with each name in <bdi> (scenario-v1 displayed-name safety). */
+function renderMessage(message: Message): ReactNode[] {
+  // Keyed by where the name starts in the sentence, which is unique within one message.
+  let at = 0;
+  return message.map((part) => {
+    const start = at;
+    if (typeof part === "string") {
+      at += part.length;
+      return part;
+    }
+    at += part.name.length + 1;
+    return <bdi key={start}>{part.name}</bdi>;
+  });
+}
+
+/** A name for an aria-label string: no direction controls, even from an older save (L9, M2). */
+const ariaName = withoutDirectionControls;
 
 /** How the Library names an unreadable row: its id, or a safe label for an odd key (L4). */
 const unreadableName = (id: number | OddKey): string =>
@@ -94,8 +119,8 @@ export function fileName(name: string): string {
   return `${base || "scenario"}.json`;
 }
 
-function download(scenario: Scenario): void {
-  const url = URL.createObjectURL(exportScenario(scenario));
+function download(scenario: Scenario, rule: NameRule): void {
+  const url = URL.createObjectURL(exportScenario(scenario, rule));
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName(scenario.name);
@@ -156,9 +181,10 @@ export function useLibrary(deps: LibraryDeps) {
   const storeOk = storeState?.ok === true;
 
   const say = useCallback(
-    (text: string, error = false) => {
-      setStatus({ text, error });
-      sim.announce(text);
+    (text: string | Message, error = false) => {
+      const message = typeof text === "string" ? [text] : text;
+      setStatus({ message, error });
+      sim.announce(messageText(message));
     },
     [sim.announce],
   );
@@ -194,7 +220,7 @@ export function useLibrary(deps: LibraryDeps) {
       } catch (error) {
         if (cancelled) return;
         if (error instanceof StoreError && error.code === "invalid") {
-          setStatus({ text: error.message, error: true });
+          setStatus({ message: [error.message], error: true });
           // Hold autosave, so the first edit does not overwrite a save from a newer version.
           setAutosaveOff({ kind: "unreadable", reason: error.message });
         } else {
@@ -288,7 +314,7 @@ export function useLibrary(deps: LibraryDeps) {
       },
       (error: unknown) => {
         if (!live.current || autosaveOkGen.current > gen) return;
-        setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
+        setStatus({ message: [`Autosave failed. ${errorText(error)}`], error: true });
       },
     );
     return () => {
@@ -327,12 +353,12 @@ export function useLibrary(deps: LibraryDeps) {
       const steps = replaySteps(scenario);
       setOffer(null);
       const note = d.beforeLoad?.() ?? null;
-      say(`${note ? `${note} ` : ""}Loading “${scenario.name}”, ${plural(steps, "step")}.`);
+      say(named`${note ? `${note} ` : ""}Loading “${scenario.name}”, ${plural(steps, "step")}.`);
       const outcome = await rebuild(scenario, { name: scenario.name });
       if (!outcome) return;
       if (outcome.ok) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
-        say(`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
+        say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
       } else {
         // The engine's "The run is unchanged." describes the refused step only; with earlier
         // steps applied the run has changed, so say what the run holds instead.
@@ -360,7 +386,7 @@ export function useLibrary(deps: LibraryDeps) {
   );
 
   const guard = useCallback(
-    async (action: () => Promise<string>) => {
+    async (action: () => Promise<string | Message>) => {
       try {
         const text = await action();
         await refresh();
@@ -410,10 +436,13 @@ export function useLibrary(deps: LibraryDeps) {
       const d = depsRef.current;
       return d.canLoad ? null : (d.loadReason ?? "Try again in a moment.");
     },
-    exportScenario: (scenario: Scenario) => {
+    /** `rule` "stored": a saved row, exported as stored even if its name predates the rule (M2). */
+    exportScenario: (scenario: Scenario, rule: NameRule = "current") => {
       try {
-        download(scenario);
-        say(`Exported “${scenario.name}” as ${fileName(scenario.name)}.`);
+        download(scenario, rule);
+        const issue = rule === "stored" && nameRuleIssue(scenario.name) !== null;
+        const note = issue ? " Rename the save before importing the file again." : "";
+        say(named`Exported “${scenario.name}” as ${fileName(scenario.name)}.${note}`);
       } catch (error) {
         say(error instanceof Error ? error.message : "Export failed.", true);
       }
@@ -542,6 +571,9 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const loadWhy = lib.replaying ? "A scenario is loading." : deps.loadReason;
   // STATE-M1c #2: a run with a merge cannot be saved or exported until a reset or preset load.
   const mergedWhy = deps.sim.state.recipe.merged ? MERGED_REASON : null;
+  // CLAUDE-0093 L3: after a load, Undo replays the replaced edits (TASK-0085), except after a
+  // collision, which replay cannot reproduce. Elapsed time never comes back.
+  const undoBringsBack = deps.sim.state.recipe.history.length > 0 && !deps.sim.state.recipe.merged;
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
 
   /** HCI-M1b N3: a refusal is shown at the field, focused there, and announced once. */
@@ -561,7 +593,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
     setNameError(null);
     await lib.guard(async () => {
       await lib.store.put(scenario.value);
-      return `Saved “${scenario.value.name}” to your library.`;
+      return named`Saved “${scenario.value.name}” to your library.`;
     });
   };
 
@@ -593,18 +625,20 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
       const blocked = lib.loadBlockedNow();
       if (blocked !== null) {
         lib.say(
-          `Read “${result.value.name}”, but it cannot load now. ${blocked} Local storage is unavailable, so import it again to load it.`,
+          named`Read “${result.value.name}”, but it cannot load now. ${blocked} Local storage is unavailable, so import it again to load it.`,
           true,
         );
         return;
       }
-      lib.say(`Read “${result.value.name}”. Local storage is unavailable, so it loads directly.`);
+      lib.say(
+        named`Read “${result.value.name}”. Local storage is unavailable, so it loads directly.`,
+      );
       lib.requestLoad(result.value);
       return;
     }
     await lib.guard(async () => {
       await lib.store.put(result.value);
-      return `Imported “${result.value.name}” into your library.`;
+      return named`Imported “${result.value.name}” into your library.`;
     });
   };
 
@@ -613,7 +647,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
     if (!checked.ok) return checked.message;
     const done = await lib.guard(async () => {
       await lib.store.put(checked.value, id);
-      return `Renamed to “${next}”.`;
+      return named`Renamed to “${next}”.`;
     });
     if (done) {
       setRenaming(null);
@@ -735,7 +769,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
         className={lib.status?.error ? "field-error lib-status" : "hint lib-status"}
         tabIndex={-1}
       >
-        {isolateQuoted(lib.status?.text ?? "")}
+        {renderMessage(lib.status?.message ?? [])}
       </p>
 
       {storeOk && (
@@ -750,78 +784,99 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
             </p>
           )}
           <ul className="lib-list" aria-label="Saved scenarios">
-            {saved.map(({ id, scenario }) => (
-              <li key={id} id={`lib-row-${id}`} className="lib-row">
-                <p className="lib-name">
-                  <bdi>{scenario.name}</bdi>
-                </p>
-                <p className="hint">{summary(scenario, deps.presetName)}</p>
-                {renaming === id ? (
-                  <RenameForm
-                    initial={scenario.name}
-                    onSave={(next) => rename(id, scenario, next)}
-                    onCancel={() => {
-                      setRenaming(null);
-                      focus(`lib-rename-${id}`);
-                    }}
-                  />
-                ) : (
-                  <div className="form-actions">
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      disabled={loadBlocked}
-                      aria-describedby={loadBlocked && loadWhy ? `${uid}-load-why` : undefined}
-                      onClick={() => lib.requestLoad(scenario)}
-                      aria-label={`Load ${scenario.name}`}
-                    >
-                      Load
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() =>
-                        void lib.guard(async () => {
-                          const copy = [...`${scenario.name} (copy)`]
-                            .slice(0, MAX_NAME_CHARS)
-                            .join("");
-                          await lib.store.duplicate(id, copy);
-                          return `Duplicated as “${copy}”.`;
-                        })
-                      }
-                      aria-label={`Duplicate ${scenario.name}`}
-                    >
-                      Duplicate
-                    </button>
-                    <button
-                      type="button"
-                      id={`lib-rename-${id}`}
-                      className="btn btn-small"
-                      onClick={() => setRenaming(id)}
-                      aria-label={`Rename ${scenario.name}`}
-                    >
-                      Rename
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() => lib.exportScenario(scenario)}
-                      aria-label={`Export ${scenario.name}`}
-                    >
-                      Export
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-small"
-                      onClick={() => setAskDelete({ id, name: scenario.name })}
-                      aria-label={`Delete ${scenario.name}`}
-                    >
-                      Delete…
-                    </button>
-                  </div>
-                )}
-              </li>
-            ))}
+            {saved.map(({ id, scenario }) => {
+              // CLAUDE-0092 M2: a save from before the displayed-name rule loads, exports and
+              // renames; saving it again (rename, duplicate) needs a name that meets the rule.
+              const nameIssue = nameRuleIssue(scenario.name);
+              const label = ariaName(scenario.name);
+              return (
+                <li key={id} id={`lib-row-${id}`} className="lib-row">
+                  <p className="lib-name">
+                    <bdi>{scenario.name}</bdi>
+                  </p>
+                  <p className="hint">{summary(scenario, deps.presetName)}</p>
+                  {nameIssue && (
+                    <p className="hint gate" id={`lib-name-note-${id}`}>
+                      Saved by an earlier version: its name contains a text-direction control or
+                      line break, which Space Lab no longer saves. It still loads and exports.
+                      Rename it to save or duplicate it.
+                    </p>
+                  )}
+                  {renaming === id ? (
+                    <RenameForm
+                      initial={nameIssue ? withoutDirectionControls(scenario.name) : scenario.name}
+                      onSave={(next) => rename(id, scenario, next)}
+                      onCancel={() => {
+                        setRenaming(null);
+                        focus(`lib-rename-${id}`);
+                      }}
+                    />
+                  ) : (
+                    <div className="form-actions">
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        disabled={loadBlocked}
+                        aria-describedby={loadBlocked && loadWhy ? `${uid}-load-why` : undefined}
+                        onClick={() => lib.requestLoad(scenario)}
+                        aria-label={`Load ${label}`}
+                      >
+                        Load
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        aria-describedby={nameIssue ? `lib-name-note-${id}` : undefined}
+                        onClick={() =>
+                          void lib.guard(async () => {
+                            const copy = [...`${scenario.name} (copy)`]
+                              .slice(0, MAX_NAME_CHARS)
+                              .join("");
+                            // The store refuses it too; this says what to do instead.
+                            if (nameIssue) {
+                              throw new StoreError(
+                                "invalid",
+                                `Not duplicated. ${nameIssue.replace(/ Choose a new name to save it\.$/, "")} Rename it first.`,
+                              );
+                            }
+                            await lib.store.duplicate(id, copy);
+                            return named`Duplicated as “${copy}”.`;
+                          })
+                        }
+                        aria-label={`Duplicate ${label}`}
+                      >
+                        Duplicate
+                      </button>
+                      <button
+                        type="button"
+                        id={`lib-rename-${id}`}
+                        className="btn btn-small"
+                        onClick={() => setRenaming(id)}
+                        aria-label={`Rename ${label}`}
+                      >
+                        Rename
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={() => lib.exportScenario(scenario, "stored")}
+                        aria-label={`Export ${label}`}
+                      >
+                        Export
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-small"
+                        onClick={() => setAskDelete({ id, name: scenario.name })}
+                        aria-label={`Delete ${label}`}
+                      >
+                        Delete…
+                      </button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
             {unreadable.map(({ id, message }) => (
               <li key={typeof id === "number" ? id : id.token} className="lib-row">
                 <p className="lib-name">Unreadable save {unreadableName(id)}</p>
@@ -845,7 +900,12 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
 
       <ConfirmDialog
         open={askDelete !== null}
-        title={`Delete “${askDelete?.name ?? ""}”?`}
+        title={
+          <>
+            Delete “<bdi>{askDelete?.name ?? ""}</bdi>”?
+          </>
+        }
+        label={`Delete “${ariaName(askDelete?.name ?? "")}”?`}
         confirmLabel="Delete"
         onClose={() => setAskDelete(null)}
         onConfirm={() => {
@@ -854,7 +914,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           void lib
             .guard(async () => {
               await lib.store.delete(target.id);
-              return `Deleted “${target.name}”.`;
+              return named`Deleted “${target.name}”.`;
             })
             .then(() => focus(LIBRARY_HEADING_ID));
         }}
@@ -865,7 +925,12 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
 
       <ConfirmDialog
         open={lib.askLoad !== null}
-        title={`Load “${lib.askLoad?.name ?? ""}”?`}
+        title={
+          <>
+            Load “<bdi>{lib.askLoad?.name ?? ""}</bdi>”?
+          </>
+        }
+        label={`Load “${ariaName(lib.askLoad?.name ?? "")}”?`}
         confirmLabel="Load and restart"
         onClose={() => lib.setAskLoad(null)}
         onConfirm={() => {
@@ -875,6 +940,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
         <p>
           Your current run and its changes are replaced. The scenario is replayed from day 0 and
           stays paused.
+          {undoBringsBack ? " Undo can bring your changes back afterwards, at day 0." : ""}
         </p>
         <p>If a step is rejected, loading stops there with an explanation.</p>
       </ConfirmDialog>

@@ -64,7 +64,13 @@ export const Tag = memo(function Tag({ kind }: { kind: Classification }) {
 
 type ConfirmProps = {
   open: boolean;
-  title: string;
+  /** Visible heading. Wrap learner-supplied names in <bdi> (scenario-v1 displayed-name safety). */
+  title: ReactNode;
+  /**
+   * The dialog's accessible name as a plain string, when the title holds markup such as <bdi>.
+   * Without it the dialog is named by the heading.
+   */
+  label?: string;
   children: ReactNode;
   confirmLabel: string;
   onConfirm: () => void;
@@ -75,6 +81,7 @@ type ConfirmProps = {
 export function ConfirmDialog({
   open,
   title,
+  label,
   children,
   confirmLabel,
   onConfirm,
@@ -112,7 +119,12 @@ export function ConfirmDialog({
   }, []);
 
   return (
-    <dialog ref={ref} className="confirm" aria-labelledby={titleId}>
+    <dialog
+      ref={ref}
+      className="confirm"
+      aria-label={label}
+      aria-labelledby={label === undefined ? titleId : undefined}
+    >
       <h2 id={titleId}>{title}</h2>
       <div className="confirm-body">{children}</div>
       <div className="confirm-actions">

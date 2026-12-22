@@ -377,6 +377,25 @@ function mockLab({
       const m = b.mass / SUN;
       return m < 8 ? 1 : m < 10 ? 2 : m < 20 ? 3 : 4;
     },
+    // wasm-v1.9: same mass and state, the new kind's limits; kind 1 here is the black hole.
+    lab_replace_star: (i, kind) => {
+      if (!bodies) return 4;
+      const b = bodies[i];
+      const star = STARS[kind];
+      if (!b || !star || (b.kind !== KIND.star && b.kind !== KIND.blackHole)) return 1;
+      if (!(b.mass >= 0.5 * star[1] && b.mass <= 2 * star[1])) return 1;
+      const hole = kind === 1;
+      const name = hole ? `${b.name} (black hole)` : b.name;
+      if (hole && bodies.some((x) => x.name === name)) return 1;
+      const kindOf = hole ? KIND.blackHole : KIND.star;
+      return rebuild(
+        bodies.map((x, k) =>
+          k === i
+            ? { ...copy(x), name, kind: kindOf, origin: kind, builder: true, catalog: star[1] }
+            : x,
+        ),
+      );
+    },
     lab_lagrange_stable: (p, s) => {
       const [h, b] = pair(p, s);
       return h && b && b.mass / (h.mass + b.mass) < 0.03852 ? 1 : 0;
@@ -1764,4 +1783,60 @@ test("v1.5: end-state codes 0-4 map to names; an unknown code invalidates the sn
     m.knobs.endState = code;
     assert.equal(lab.snapshot().bodies[0].endState, name);
   }
+});
+
+// ---------- worker-v1.6 replaceStar (TASK-0044) ----------
+test("v1.6: replaceStar keeps mass and state, then sends ok and a t = 0 snapshot", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  const before = h.last("snapshot").snapshot.bodies[0];
+  const n = h.events.length;
+  await h.runtime.handle({ type: "replaceStar", id: 5, index: 0, kind: 0 });
+  assert.deepEqual(
+    h.events.slice(n).map((e) => e.type),
+    ["edit", "snapshot"],
+  );
+  assert.deepEqual(h.events[n], { type: "edit", id: 5, ok: true });
+  const after = h.events[n + 1].snapshot.bodies[0];
+  assert.equal(h.events[n + 1].snapshot.elapsedS, 0);
+  assert.equal(after.name, "Sun", "only kind 5 (here 1) renames");
+  assert.equal(after.massKg, before.massKg);
+  assert.deepEqual(after.positionM, before.positionM);
+  assert.equal(after.generated, true, "the replaced star is a builder body");
+});
+
+test("v1.6: replaceStar to the black hole kind renames the star", async () => {
+  const h = await builder({}, [{ ...STAR, kind: 1 }, PLANET]);
+  await h.runtime.handle({ type: "replaceStar", id: 9, index: 0, kind: 1 });
+  assert.equal(h.last("edit").ok, true);
+  const hole = h.last("snapshot").snapshot.bodies[0];
+  assert.equal(hole.name, "Star 1 (black hole)");
+  assert.equal(hole.kind, "blackHole");
+  assert.equal(hole.luminosityW, null);
+});
+
+test("v1.6: replaceStar refusals give a readable reason and change nothing", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  const before = h.last("snapshot").snapshot;
+  for (const [id, index, kind, pattern] of [
+    [1, 3, 0, /Only a star can be replaced, and Earth is not one/],
+    [2, 0, 1, /outside the Black hole's limits/],
+    [3, 0, 9, /That star type does not exist/],
+    [4, 9, 0, /does not exist/],
+    [5, 0.5, 0, /does not exist/],
+  ]) {
+    const n = h.events.length;
+    await h.runtime.handle({ type: "replaceStar", id, index, kind });
+    assert.equal(h.events.length, n + 1, `edit ${id}`);
+    const e = h.events.at(-1);
+    assert.equal(e.ok, false);
+    assert.equal(e.code, "invalid");
+    assert.match(e.message, pattern);
+    assert.match(e.message, /unchanged/);
+  }
+  assert.deepEqual(h.last("snapshot").snapshot, before);
+  await h.runtime.handle({ type: "play" });
+  await h.runtime.handle({ type: "replaceStar", id: 6, index: 0, kind: 0 });
+  assert.equal(h.last("edit").message, "Pause before editing.");
 });

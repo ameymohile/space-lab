@@ -67,7 +67,12 @@ export type Command =
     }
   | { type: "setState"; id: number; index: number; positionM: Vec3; velocityMS: Vec3 }
   /** worker-v1.5: sets a generated main-sequence star's age in s (wasm-v1.7 lab_set_star_age). */
-  | { type: "setStarAge"; id: number; index: number; ageS: number };
+  | { type: "setStarAge"; id: number; index: number; ageS: number }
+  /**
+   * worker-v1.6: turns star `index` into star kind `kind` with the same mass, position and
+   * velocity (wasm-v1.9 lab_replace_star). Kind 5 is a black hole named "<name> (black hole)".
+   */
+  | { type: "replaceStar"; id: number; index: number; kind: number };
 
 /**
  * worker-v1.5 `lab_star_age_clamped` after a committed mass edit or merging step: an aged star's

@@ -94,3 +94,6 @@ UI never assigns them. The UI-side replay of builder edits (`ui/replay.ts`) is a
 
 ## Addendum: setStarAge (accepted 2026-12-22, TASK-0038)
 `{ "type": "setStarAge", "name": string, "ageS": number }`. `name` must refer to a builder-added star that exists at that step, and `ageS` must be finite and ≥ 0. The engine decides whether the age fits the star's main-sequence lifetime, and replay reports refusals like any other step. A body placed on the canvas costs two edits (addBody, setState) of the 64-edit limit.
+
+## Addendum: replaceStar (accepted 2026-12-22, TASK-0044)
+`{ "type": "replaceStar", "name": string, "kind": 0-5 }`. The named body must be a star at that step. Kind 5 renames it to "<name> (black hole)" for later steps, and a clash with an existing name is refused. The replaced body becomes a builder star. If it was the preset's Sun, it still cannot be removed.

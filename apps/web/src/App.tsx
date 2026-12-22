@@ -23,6 +23,7 @@ import {
   NovaPanel,
   RemoveBody,
 } from "./ui/Editors";
+import { Experiments } from "./ui/Experiments";
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
 import { Learn } from "./ui/Learn";
 import { Library, type LibraryDeps, RestoreBanner, useLibrary } from "./ui/Library";
@@ -616,6 +617,13 @@ export function App() {
           </>
         )}
         <Diagnostics snapshot={snapshot} />
+        <Experiments
+          sim={sim}
+          gate={gate}
+          confirmReplace={customized || (days !== null && days > 0)}
+          onBusy={setBuilding}
+          onSelect={setSelectedName}
+        />
         <Library lib={library} deps={libraryDeps} />
         <Sound
           snapshot={snapshot}

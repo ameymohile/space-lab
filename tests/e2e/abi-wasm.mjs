@@ -479,3 +479,88 @@ test("v1.5 on the real engine: a Sun-like star aged 4.57 Gyr matches wasm-v1.7",
   assert.equal(lab.snapshot().bodies[0].ageS, null);
   assert.match(lab.setStarAge(0, GYR).message, /present-day Sun uses observed values/);
 });
+
+// ---------- TASK-0044 "What if?" experiments on the real engine ----------
+/** Steps `count` hours, looping over the engine's work budget. Throws on a halting outcome. */
+const advance = (lab, count) => {
+  let left = count;
+  while (left > 0) {
+    const { outcome, taken } = lab.step(Math.min(left, 20_000));
+    assert.ok(outcome.ok, outcome.message);
+    left -= taken;
+  }
+};
+const named = (s, name) => s.bodies.find((b) => b.name === name);
+
+test("TASK-0044 black hole: same orbits a year later, no luminous star, no T_eq", async () => {
+  const runs = await Promise.all([load(), load()]);
+  for (const { lab } of runs) {
+    assert.deepEqual(lab.reset(), { ok: true });
+    assert.deepEqual(lab.loadPreset(1), { ok: true });
+  }
+  const [swapped, plain] = runs.map((r) => r.lab);
+  const sun = swapped.snapshot().bodies[0];
+  assert.deepEqual(swapped.replaceStar(0, 5), { ok: true });
+  let s = swapped.snapshot();
+  const hole = s.bodies[0];
+  assert.equal(hole.name, "Sun (black hole)");
+  assert.equal(hole.kind, "blackHole");
+  assert.equal(hole.massKg, sun.massKg);
+  assert.equal(hole.luminosityW, null);
+  assert.equal(named(s, "Earth").derived.equilibriumK, null);
+  advance(swapped, 8766);
+  advance(plain, 8766);
+  s = swapped.snapshot();
+  const p = plain.snapshot();
+  const a = named(s, "Earth").derived.semiMajorAxisM;
+  const a0 = named(p, "Earth").derived.semiMajorAxisM;
+  assert.ok(Math.abs(a / a0 - 1) < 1e-12, `Earth a ${a} vs ${a0}`);
+  assert.equal(named(s, "Earth").derived.equilibriumK, null);
+  // A planet cannot be replaced; the reason names it.
+  assert.match(swapped.replaceStar(3, 5).message, /Earth is not one/);
+});
+
+test("TASK-0044 double and remove Jupiter are accepted in the Horizons preset", async () => {
+  const { lab } = await load();
+  lab.reset();
+  lab.loadPreset(1);
+  const s = lab.snapshot();
+  const j = s.bodies.findIndex((b) => b.name === "Jupiter");
+  assert.deepEqual(lab.setMass(j, 2 * s.bodies[j].massKg), { ok: true });
+  assert.equal(lab.snapshot().bodies[j].massKg, 2 * s.bodies[j].massKg);
+  advance(lab, 24 * 365);
+  lab.loadPreset(1);
+  assert.deepEqual(lab.removeBody(j), { ok: true });
+  assert.equal(named(lab.snapshot(), "Jupiter"), undefined);
+  advance(lab, 24 * 365);
+});
+
+test("TASK-0044 rogue planet: unbound, passes ~1.4 au from the Sun and leaves", async () => {
+  const { lab } = await load();
+  lab.reset();
+  lab.loadPreset(0);
+  assert.deepEqual(lab.addBody(4, 0, 5.2 * AU, null), { ok: true });
+  let s = lab.snapshot();
+  const i = s.bodies.length - 1;
+  assert.equal(s.bodies[i].name, "Jupiter 1");
+  const sun = s.bodies[0];
+  const pos = [sun.positionM[0] - 5 * AU, sun.positionM[1] + 2 * AU, 0];
+  const vel = [sun.velocityMS[0] + 30_000, sun.velocityMS[1], 0];
+  assert.deepEqual(lab.setState(i, pos, vel), { ok: true });
+  const G = 6.6743e-11;
+  let closest = Number.POSITIVE_INFINITY;
+  for (let day = 0; day < 800; day += 5) {
+    advance(lab, 120);
+    s = lab.snapshot();
+    const [r, v] = [s.bodies[i], s.bodies[0]];
+    const d = Math.hypot(...r.positionM.map((x, k) => x - v.positionM[k]));
+    const speed = Math.hypot(...r.velocityMS.map((x, k) => x - v.velocityMS[k]));
+    assert.ok(speed > Math.sqrt((2 * G * (r.massKg + v.massKg)) / d), `bound at day ${day}`);
+    closest = Math.min(closest, d);
+  }
+  assert.equal(s.bodies.length, 6, "no merge");
+  assert.ok(closest > 1.2 * AU && closest < 1.6 * AU, `closest approach ${closest / AU} au`);
+  console.log(
+    `  rogue closest approach ${(closest / AU).toFixed(3)} au; Earth a now ${(named(s, "Earth").derived.semiMajorAxisM / AU).toFixed(5)} au`,
+  );
+});

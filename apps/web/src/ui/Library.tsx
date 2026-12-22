@@ -197,6 +197,7 @@ export function useLibrary(deps: LibraryDeps) {
           addBody: d.sim.addBody,
           setState: d.sim.setState,
           setStarAge: d.sim.setStarAge,
+          replaceStar: d.sim.replaceStar,
         },
         (step) => {
           if (live.current) setProgress({ name: scenario.name, step, steps });

@@ -13,6 +13,7 @@ import { runAgeTests } from "./age.mjs";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
+import { runExperimentTests } from "./experiments.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
@@ -214,6 +215,8 @@ try {
   if (ready) await runAgeTests({ browser, url, step });
   if (ready) await runHciSceneTests({ browser, url, step });
   if (loaded) await runRelativityTests({ browser, url, step });
+  // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
+  if (ready) await runExperimentTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

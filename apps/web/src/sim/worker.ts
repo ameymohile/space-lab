@@ -340,6 +340,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return edit(cmd.id, (l) => l.setState(cmd.index, cmd.positionM, cmd.velocityMS));
       case "setStarAge":
         return edit(cmd.id, (l) => l.setStarAge(cmd.index, cmd.ageS));
+      case "replaceStar":
+        return edit(cmd.id, (l) => l.replaceStar(cmd.index, cmd.kind));
     }
   };
 

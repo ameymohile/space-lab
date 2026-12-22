@@ -379,9 +379,29 @@ fn earth_and_venus_in_the_horizons_preset() {
     assert_eq!(lab.derived(JUPITER, 5), 1.0, "Jupiter is too cold");
     assert!(lab.derived(EARTH, 8).is_nan());
     assert!(lab.derived(11, 0).is_nan());
-    // Contract rule "largest acceleration": the Sun pulls the Moon about 2.2×
-    // harder than Earth does, so the Moon's host is the Sun.
-    assert_eq!(lab.derived(MOON, 0), SUN as f64);
+    // wasm-v1.5 Hill rule: the Moon (3.6e8 m from Earth) lies inside Earth's
+    // Hill sphere, d (m⊕ / 3M☉)^(1/3) ≈ 1.5e9 m, so its host is Earth.
+    assert_eq!(lab.derived(MOON, 0), EARTH as f64);
+    let (a, e, p) = (
+        lab.derived(MOON, 1),
+        lab.derived(MOON, 2),
+        lab.derived(MOON, 3),
+    );
+    eprintln!("Moon: a = {} km, e = {e}, P = {} d", a / 1e3, p / DAY_S);
+    // Mean a is 384 400 km and mean e 0.0549 (NSSDCA Moon fact sheet). Solar
+    // perturbation makes the osculating values swing: e by about ±0.02
+    // (evection, amplitude ≈ 0.0116 rad in longitude ≈ 0.022 in e), a by up
+    // to ~1% (variation term ≈ 0.008). Tolerances: a ±2%, e in 0.02–0.09,
+    // P within 2% × 1.5 of the 27.32 d sidereal month.
+    assert!(((a - 3.844e8) / 3.844e8).abs() < 0.02, "a = {a}");
+    assert!((0.02..0.09).contains(&e), "e = {e}");
+    assert!(
+        ((p / DAY_S - 27.32) / 27.32).abs() < 0.03,
+        "P = {} d",
+        p / DAY_S
+    );
+    // Earth itself still orbits the Sun, and the Sun has no host.
+    assert_eq!(lab.derived(EARTH, 0), SUN as f64);
 }
 
 #[test]

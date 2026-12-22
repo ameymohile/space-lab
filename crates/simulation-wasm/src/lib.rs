@@ -229,6 +229,11 @@ mod exports {
     }
 
     #[no_mangle]
+    pub extern "C" fn lab_star_kind_limit(k: u32, which: u32) -> f64 {
+        lab::star_kind_limit(k, which)
+    }
+
+    #[no_mangle]
     pub extern "C" fn lab_star_kind_count() -> u32 {
         STAR_KINDS.len() as u32
     }

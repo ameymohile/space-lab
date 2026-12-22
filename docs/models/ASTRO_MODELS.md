@@ -139,6 +139,13 @@ Checks with real output: the Sun's edges at L☉ and 5772 K are 0.950901 and 1.6
 
 Verification: the 24.96 ratio is quoted on Wikipedia "Lagrange point" (Stability) and NASA "What is a Lagrange point?" (fetched 2026-12-22). (1 − √(23/27))/2 is the same value in μ form, checked algebraically in a unit test. The Routh 1875 attribution and the collinear equation as written in Murray & Dermott (1999) §3.6 come from the textbook as recalled. Neither web page shows them, and the book was not consulted this session.
 
+## Adapter star replacement (wasm-v1.9, TASK-0043)
+Contract: docs/contracts/wasm-v1.md "v1.9". Code: `Lab::replace_star`. Tests: `crates/simulation-wasm/tests/replace.rs`.
+- `lab_replace_star(i, kind)` keeps the star's mass and initial state bit for bit and takes radius, L, T_eff and provenance from the new kind at that mass: `zero_age_star` (age 0) for kinds 0–3, the IAU 2015 B3 nominal values for kind 4 at the observed mass (otherwise `zero_age_star`), and r_s = 2GM/c² for kind 5. The black hole is a Newtonian point mass. r_s is only its contact radius, and relativistic effects aren't modelled.
+- Why the orbits don't change: outside the bodies, Newtonian gravity depends only on mass and position (shell theorem), so only the contact radius differs. Result for preset 0: r_s(1 M☉) = 2953.2501 m. After one year (8766 steps of 3600 s) every position matches the unreplaced run bit for bit (0 m difference, nothing merges), and Earth's osculating a = 1.495997e11 m in both runs.
+- Black-hole L: the adapter reports L (field 6) as NaN for every black hole, as since v1.3, not 0. The worker's snapshot check refuses a luminosity that isn't positive. A dark body adds no flux, so with the Sun replaced Earth's T_eq and HZ status are NaN ("no luminous star"). Hawking radiation and accretion aren't modelled.
+- The black-hole lower mass limit is now exactly 1 M☉. Before, it was 0.1 × 10 M☉, which only happened to round to 1 M☉. Real stellar black holes start at roughly 3–5 M☉, so the 1 M☉ case is a thought experiment, labelled as such.
+
 ## References
 - Tout C. A., Pols O. R., Eggleton P. P., Han Z., 1996, MNRAS 281, 257.
 - Hurley J. R., Pols O. R., Tout C. A., 2000, MNRAS 315, 543 (arXiv:astro-ph/0001295).

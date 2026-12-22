@@ -1,5 +1,5 @@
 //! Synthetic wasm-v1 initial conditions. Numerical budgets are in docs/SCIENCE.md.
-use simulation_core::{Body, System, G};
+use simulation_core::{Body, StepStats, System, G};
 
 const H: f64 = 3600.0;
 const HOURS_PER_YEAR: usize = 8766; // Julian year
@@ -187,5 +187,24 @@ fn decade_positions_match_independent_rk4() {
             "{name} reference resolution"
         );
         assert!(peak[i] < limits[i], "{name} position");
+    }
+}
+
+#[test]
+fn substepping_is_free_and_identical_for_the_inner_system() {
+    let mut fixed = System::new(inner_system().to_vec(), H).unwrap();
+    let mut substepped = fixed.clone();
+    for _ in 0..HOURS_PER_YEAR {
+        fixed.step().unwrap();
+        let (merges, stats) = substepped.step_substepped().unwrap();
+        assert!(merges.is_empty());
+        assert_eq!(
+            stats,
+            StepStats {
+                substeps: 1,
+                min_substep_s: H
+            }
+        );
+        assert_eq!(substepped.bodies(), fixed.bodies());
     }
 }

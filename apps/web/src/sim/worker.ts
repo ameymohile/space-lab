@@ -24,6 +24,7 @@ import {
   STEP_LADDER_S,
 } from "./pace";
 import {
+  type AgeClamped,
   type BuilderOption,
   type Command,
   type Limits,
@@ -216,6 +217,9 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       // that is not an error, so keep calling until the plan is done, the tick's time budget is
       // spent, or fewer than two bodies remain. Any rest is dropped (the run falls behind).
       const merges: Merge[] = [];
+      // worker-v1.5: lab_step resets the age outcome on every call, so keep the strongest code
+      // seen after any call in this tick ("reset" outranks "clamped"). CODEX-APP-M1c #3.
+      let tickAgeClamped: AgeClamped | null = null;
       let remaining = plan.steps;
       let failure: Outcome | null = null;
       let work = 0;
@@ -228,6 +232,11 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
           merges: found,
         } = current.step(Math.min(remaining, limits.maxStepsPerCall));
         merges.push(...found);
+        if (found.length > 0) {
+          const code = current.ageClamped();
+          if (code === "reset" || (code === "clamped" && tickAgeClamped === null))
+            tickAgeClamped = code;
+        }
         remaining -= taken;
         work += current.lastWork() || 0;
         const sub = current.substeps();
@@ -272,8 +281,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         elapsedS: current.elapsedS(),
       });
       if (merges.length > 0) {
-        // worker-v1.5: a merge can clamp or reset an aged star's age (max code over the call).
-        const ageClamped = current.ageClamped();
+        // worker-v1.5: a merge can clamp or reset an aged star's age (max code over the tick).
+        const ageClamped = tickAgeClamped;
         deps.post({ type: "merged", merges, ...(ageClamped ? { ageClamped } : {}) });
       }
       if (failure && !failure.ok) {

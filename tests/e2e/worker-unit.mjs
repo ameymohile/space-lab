@@ -1794,6 +1794,22 @@ test("v1.5: a merge that resets an aged star carries ageClamped on the merged ev
   assert.equal(merged.merges.length, 1);
 });
 
+test("v1.5: ageClamped survives later step calls in the same tick (CODEX-APP-M1c #3)", async () => {
+  // One step per engine call, so the merge's call is followed by more calls that reset the code.
+  const h = await builder({ mergeAt: 2, maxStepsPerCall: 1 }, [
+    STAR,
+    PLANET,
+    { ...PLANET, template: 1 },
+  ]);
+  h.lab.knobs.mergeClamp = 1;
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  await h.runtime.handle({ type: "play" });
+  h.run(3);
+  const merged = h.last("merged");
+  assert.ok(merged, "a merged event was posted");
+  assert.equal(merged.ageClamped, "clamped");
+});
+
 test("v1.5: end-state codes 0-4 map to names; an unknown code invalidates the snapshot", async () => {
   const m = mockLab();
   const lab = createLab(asLabExports(m.exports));

@@ -64,6 +64,35 @@ fn elliptical_period_and_convergence() {
 }
 
 #[test]
+fn eccentric_positions_follow_keplers_equation() {
+    let e = 0.3;
+    let q = TAU / STEPS as f64;
+    let mut system = System::new(orbit(e), period() / STEPS as f64).unwrap();
+    for step in 1..=STEPS {
+        system.step().unwrap();
+        if step % (STEPS / 16) != 0 {
+            continue;
+        }
+        // Solve E - e sin(E) = M in radians from the elapsed time alone.
+        let mean = step as f64 * q;
+        let mut anomaly = mean;
+        for _ in 0..8 {
+            anomaly -= (anomaly - e * anomaly.sin() - mean) / (1.0 - e * anomaly.cos());
+        }
+        assert!((anomaly - e * anomaly.sin() - mean).abs() < 1e-14);
+        let relative = [
+            A * (anomaly.cos() - e),
+            A * (1.0 - e * e).sqrt() * anomaly.sin(),
+            0.0,
+        ];
+        for (body, scale) in system.bodies().iter().zip([-0.5, 0.5]) {
+            let error = distance(body.position_m, relative.map(|x| x * scale));
+            assert!(error < 32.0 * q * q * A / 2.0, "step {step}: {error} m");
+        }
+    }
+}
+
+#[test]
 fn acceleration_from_rest_matches_inverse_square() {
     for separation in [A, 2.0 * A] {
         let mut pair = orbit(0.0);
@@ -130,6 +159,18 @@ fn three_bodies_conserve_momenta_and_barycenter_motion() {
     assert!(distance(center(&s), expected) / A < 1e-11);
     assert!(distance(s.angular_momentum(), l) / distance(l, [0.0; 3]) < 1e-11);
     assert!(distance(s.momentum(), p) / (MASS * (MU / A).sqrt()) < 1e-11);
+}
+
+#[test]
+fn errors_have_messages_through_the_standard_error_trait() {
+    for error in [
+        Error::InvalidInput,
+        Error::CloseEncounter,
+        Error::NumericalFailure,
+    ] {
+        let cause: &dyn std::error::Error = &error;
+        assert!(!cause.to_string().is_empty());
+    }
 }
 
 #[test]

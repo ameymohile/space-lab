@@ -114,7 +114,16 @@ Display-only values the Wasm adapter computes from the current state with these 
 | 4 T_eq | T⁴ = Σ T_j⁴ over luminous stars, each from `equilibrium_temperature_k` with f = 1/4 and the body's Bond albedo (default 0.3) | Approximation |
 | 5 HZ status | `habitable_zone` of the most luminous star: −1 inside, 0 within, 1 outside; NaN outside 2600–7200 K | EmpiricalFit |
 | 6, 7 L, T_eff | Zero-age kinds: `zero_age_star` at the current mass (Z = 0.02). Present-day Sun: IAU 2015 B3 nominal values at its observed mass, otherwise `zero_age_star` | EmpiricalFit, or observed nominal values |
-| 8 | Class of fields 6 and 7: 0 observed, 1 EmpiricalFit | n/a |
+| 8 | Class of fields 6 and 7: 0 observed, 1 zero-age EmpiricalFit, 2 evolved (Hurley et al. 2000, v1.7) | n/a |
+| 9 | Bond albedo used by field 4: NSSDCA value for catalog templates, else the 0.3 default; NaN for stars (v1.7) | n/a (input parameter) |
+
+## Adapter star age and end state (wasm-v1.7 draft, TASK-0034)
+Contract: docs/contracts/wasm-v1.7-draft.md. Tests: `crates/simulation-wasm/tests/aging.rs`.
+- `lab_set_star_age` sets R, L and T_eff of a generated star (kinds 0–3) from `main_sequence_star(M, Z = 0.02, t)`. The adapter stores no per-star metallicity, so every generated star is at the presets' Z = 0.02. Age 0 keeps the `zero_age_star` values exactly. That matters below about 0.12 M☉, where `main_sequence_star(t = 0)` would apply the eq. 24 radius floor instead. Constant mass, and the age isn't advanced by stepping.
+- Body field 14 (t_MS) is `zero_age_star(...).main_sequence_lifetime_s`, the same eqs. 4–7 value `main_sequence_star` refuses ages against.
+- A mass change keeps the age, clamped to the new t_MS, or resets it to 0 when the new mass is outside 0.1–100 M☉. A merger product isn't rejuvenated: its age is a bookkeeping choice, not a model of merger evolution.
+- `lab_end_state` forwards `end_state(current mass)` for star kinds 0–4 (Approximation). For merger products the current mass stands in for the initial mass.
+- Result: 1 M☉ at 4.57 Gyr gives L = 0.955962 L☉, R = 0.984707 R☉, T_eff = 5751.5 K, t_MS = 11.0031 Gyr. t_MS(2 M☉) = 1.1642 Gyr.
 
 ## Adapter overlays (wasm-v1.6, TASK-0032)
 Display-only geometry the Wasm adapter computes from the current snapshot. Nothing here feeds back into the dynamics. Code: `crates/simulation-wasm/src/overlays.rs` and `Lab::{hz_edge, roche_limit, lagrange, lagrange_stable}`. Tests: `crates/simulation-wasm/tests/overlays.rs`.

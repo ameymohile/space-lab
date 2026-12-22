@@ -322,6 +322,22 @@ mod exports {
             u32::from(lab.lagrange_stable(index(primary), index(secondary)))
         })
     }
+    // wasm-v1.7 star age and end state.
+
+    #[no_mangle]
+    pub extern "C" fn lab_set_star_age(i: u32, age_s: f64) -> i32 {
+        edit(|lab| lab.set_star_age(index(i), age_s))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_star_age_clamped() -> u32 {
+        with_lab(0, |lab| lab.star_age_clamped())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_end_state(i: u32) -> u32 {
+        with_lab(0, |lab| lab.end_state(index(i)))
+    }
 }
 
 pub use exports::*;

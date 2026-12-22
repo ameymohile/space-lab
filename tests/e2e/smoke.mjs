@@ -28,6 +28,7 @@ import { runRelativityTests } from "./relativity.mjs";
 import { runReviewAppFixTests } from "./review-app-fixes.mjs";
 import { runSecurityTests, watchCsp } from "./security.mjs";
 import { runStarsTests } from "./stars.mjs";
+import { runStarsV2Tests } from "./stars-v2.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
 import { runTidyTests } from "./tidy.mjs";
@@ -247,6 +248,7 @@ try {
   // TASK-0056: STATE-M1c state fixes (recipe preset, merges, placements, failed restore, import).
   if (ready) await runStateFixTests({ browser, url, step });
   await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars
+  await runStarsV2Tests({ browser, url, step, axeSource }); // TASK-0084 25 pc catalogue view
   // TASK-0047: rates up to 1 Myr/s, achieved rate and its reason.
   if (ready) await runFastTimeTests({ browser, url, step });
   if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav

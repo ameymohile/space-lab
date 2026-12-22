@@ -15,10 +15,65 @@ import {
   type StarRow,
   sourceLabel,
 } from "./catalog";
-import { type MapStar, StarMap } from "./StarMap";
+import {
+  type Filter,
+  type GaiaRow,
+  gaiaId,
+  type IndexV2,
+  type LoadEvent,
+  loadCatalogV2,
+  passes,
+  V2_LABEL,
+} from "./catalogV2";
+import { GaiaDetails, GaiaTable } from "./GaiaTable";
+import { type MapPoints, type MapStar, StarMap } from "./StarMap";
 import "./stars.css";
 
 const DATA_URL = `${import.meta.env.BASE_URL}data/nearby-stars.json`;
+const V2_URL = `${import.meta.env.BASE_URL}data/stars-v2/`;
+
+/** Progress of the optional 25 pc Gaia catalogue (catalog-v2). */
+type V2 = {
+  phase: "loading" | "absent" | "partial" | "ready" | "error";
+  index: IndexV2 | null;
+  total: number;
+  rows: GaiaRow[];
+  tilesLoaded: number;
+  problems: string[];
+  /** False when the browser offered no SubtleCrypto, so sha256 was not checked. */
+  hashed: boolean;
+};
+const V2_START: V2 = {
+  phase: "loading",
+  index: null,
+  total: 0,
+  rows: [],
+  tilesLoaded: 0,
+  problems: [],
+  hashed: true,
+};
+
+function reduceV2(s: V2, e: LoadEvent): V2 {
+  switch (e.kind) {
+    case "absent":
+      return { ...s, phase: "absent", problems: [e.reason] };
+    case "error":
+      return { ...s, phase: "error", problems: [...s.problems, e.message] };
+    case "index":
+      return { ...s, phase: "partial", index: e.index, total: e.total };
+    case "tile":
+      return {
+        ...s,
+        rows: [...s.rows, ...e.rows],
+        tilesLoaded: s.tilesLoaded + 1,
+        hashed: s.hashed && e.checked,
+      };
+    case "tile-error":
+      return { ...s, problems: [...s.problems, e.message] };
+    case "done":
+      return { ...s, phase: "ready" };
+  }
+}
 
 type Row = StarRow & { pos: Position };
 type SortKey = "name" | "distance" | "spectral" | "vMag" | "mass" | "companions" | "source";
@@ -82,19 +137,39 @@ export function StarsPage() {
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [sort, setSort] = useState<Sort>({ key: "distance", dir: 1 });
+  const [v2, setV2] = useState<V2>(V2_START);
+  const [filter, setFilter] = useState<Filter>({
+    shells: new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]),
+    membership: "all",
+  });
 
+  // The document title belongs to main.tsx (routes.ts); this page must not set or restore it
+  // (HCI-0080 H1: restoring on unmount overwrote the next route's title).
   useEffect(() => {
-    const previous = document.title;
-    document.title = "Space Lab · Nearby stars";
     let live = true;
     requestCatalog()
       .then((json: unknown) => live && setCatalog(parseCatalog(json)))
       .catch((err: unknown) => live && setError(String((err as Error)?.message ?? err)));
     return () => {
       live = false;
-      document.title = previous;
     };
   }, []);
+
+  // The 25 pc catalogue loads after the index (its rows are matched against it), tile by tile.
+  useEffect(() => {
+    if (!catalog) return;
+    let live = true;
+    setV2(V2_START);
+    loadCatalogV2(
+      V2_URL,
+      catalog.rows,
+      (e) => setV2((s) => reduceV2(s, e)),
+      () => live,
+    ).catch((err: unknown) => setV2((s) => reduceV2(s, { kind: "error", message: String(err) })));
+    return () => {
+      live = false;
+    };
+  }, [catalog]);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -120,6 +195,26 @@ export function StarsPage() {
     }));
   }, [rows, byDistance]);
   const selected = rows.find((r) => r.id === selectedId) ?? null;
+  const gaiaById = useMemo(() => new Map(v2.rows.map((r) => [gaiaId(r), r])), [v2.rows]);
+  const selectedGaia = !selected && selectedId ? (gaiaById.get(selectedId) ?? null) : null;
+  // Gaia-only rows become map points (index matches are already drawn as labelled markers).
+  const points = useMemo<MapPoints | null>(() => {
+    if (!v2.index) return null;
+    const shown = v2.rows.filter((r) => r.indexId === null && passes(r, filter));
+    const xyzPc = new Float32Array(shown.length * 3);
+    const absG = new Float32Array(shown.length);
+    shown.forEach((r, i) => {
+      xyzPc.set(r.xyzPc, i * 3);
+      absG[i] = r.absG;
+    });
+    return {
+      ids: shown.map(gaiaId),
+      labels: shown.map((r) => r.name ?? `Gaia DR3 ${r.sourceId}`),
+      xyzPc,
+      absG,
+    };
+  }, [v2.index, v2.rows, filter]);
+  const extentPc = v2.index ? Math.max(5, ...v2.index.tiles.map((t) => t.maxPc)) : 5;
 
   const header = (key: SortKey, label: React.ReactNode) => {
     const active = sort.key === key;
@@ -164,8 +259,14 @@ export function StarsPage() {
                 stars={mapStars}
                 selectedId={selectedId}
                 onSelect={setSelectedId}
-                selectedName={selected?.name ?? null}
+                selectedName={
+                  selected?.name ??
+                  (selectedGaia ? (selectedGaia.name ?? `Gaia DR3 ${selectedGaia.sourceId}`) : null)
+                }
+                points={points}
+                extentPc={extentPc}
               />
+              <V2Status v2={v2} />
               <ul className="stars-legend" aria-label="Map legend">
                 <li>
                   <span className="swatch swatch-star" aria-hidden="true" /> Star. Approximate
@@ -180,13 +281,31 @@ export function StarsPage() {
                   <span className="swatch swatch-bd" aria-hidden="true" /> Brown dwarf or sub-brown
                   dwarf (diamond, no colour claimed).
                 </li>
+                {points && (
+                  <li>
+                    <span className="swatch swatch-gaia" aria-hidden="true" /> Gaia DR3 star not in
+                    the index (point). Size and brightness follow absolute G, {V2_LABEL}; faint
+                    distant points are hidden until you zoom in. No colour claimed.
+                  </li>
+                )}
                 <li>
-                  Marker size does not represent physical radius. Rings mark 1–5 pc in the celestial
-                  equatorial plane; thin lines drop each object to that plane.
+                  Marker size does not represent physical radius. Rings mark{" "}
+                  {extentPc > 5 ? "1–5, 10, 15, 20 and 25 pc" : "1–5 pc"} in the celestial
+                  equatorial plane; thin lines drop each index object to that plane.
                 </li>
               </ul>
             </section>
-            <Details row={selected} catalog={catalog} />
+            {selectedGaia && v2.index ? (
+              <section className="stars-details" aria-labelledby="stars-details-heading">
+                <p className="sr-only" role="status" aria-live="polite">
+                  Selected {selectedGaia.name ?? `Gaia DR3 ${selectedGaia.sourceId}`},{" "}
+                  {selectedGaia.pc.toFixed(2)} parsecs.
+                </p>
+                <GaiaDetails row={selectedGaia} index={v2.index} />
+              </section>
+            ) : (
+              <Details row={selected} catalog={catalog} />
+            )}
             <section className="stars-table-wrap" aria-labelledby="stars-table-heading">
               <h2 id="stars-table-heading">All {rows.length} objects</h2>
               <p className="stars-help">
@@ -246,9 +365,65 @@ export function StarsPage() {
               </div>
               <Provenance catalog={catalog} />
             </section>
+            {v2.index && (
+              <section className="stars-table-wrap stars-gaia" aria-labelledby="stars-gaia-heading">
+                <h2 id="stars-gaia-heading">Gaia DR3 stars within 25 parsecs</h2>
+                <p className="stars-help">
+                  Generated from the Gaia DR3 archive (parallax ≥ 40 mas, parallax over error ≥ 10).
+                  Distance and absolute G are {V2_LABEL}. Filter by distance shell or by whether the
+                  star matches a verified index system; choose a name to select it on the map.
+                </p>
+                <GaiaTable
+                  index={v2.index}
+                  rows={v2.rows}
+                  filter={filter}
+                  onFilter={setFilter}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                />
+                <details className="stars-provenance">
+                  <summary>Gaia catalogue source, licence and query</summary>
+                  <p>
+                    {v2.index.citation}. Licence: {v2.index.licence}. Retrieved {v2.index.retrieved}
+                    .
+                  </p>
+                  <p>
+                    Each tile's sha256 is{" "}
+                    {v2.hashed
+                      ? "checked against index.json"
+                      : "not checked (no SubtleCrypto here)"}
+                    ; rows are checked for shape, range and shell before they are shown.
+                  </p>
+                  <p className="stars-adql">ADQL: {v2.index.adql}</p>
+                </details>
+              </section>
+            )}
           </>
         )}
       </main>
+    </div>
+  );
+}
+
+function V2Status({ v2 }: { v2: V2 }) {
+  const problems = v2.phase === "absent" ? [] : v2.problems;
+  return (
+    <div className="stars-v2-status">
+      <p role="status">
+        {v2.phase === "loading" && "Looking for the 25 pc Gaia catalogue…"}
+        {v2.phase === "absent" &&
+          "The 25 pc Gaia catalogue is not installed in this build, so the map and table show the 53-object index within 5 pc only."}
+        {(v2.phase === "partial" || v2.phase === "ready") &&
+          `Loaded ${v2.rows.length.toLocaleString("en")} of ${v2.total.toLocaleString("en")} stars (${v2.tilesLoaded} of ${v2.index?.tiles.length ?? 0} distance shells, nearest first).`}
+        {v2.phase === "error" && "The 25 pc Gaia catalogue could not be loaded."}
+      </p>
+      {problems.length > 0 && (
+        <ul className="stars-error" role="alert">
+          {problems.map((p) => (
+            <li key={p}>{p}</li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -384,9 +559,8 @@ function Provenance({ catalog }: { catalog: Catalog }) {
         ))}
       </ul>
       <p>
-        Gaia data: ESA/Gaia/DPAC, CC BY-SA 3.0 IGO. Distances use 1 pc = 648000/π au and 1 ly =
-        365.25 days of light travel; the uncertainty is first-order propagation of the parallax
-        error.
+        Distances use 1 pc = 648000/π au and 1 ly = 365.25 days of light travel; the uncertainty is
+        first-order propagation of the parallax error.
       </p>
     </details>
   );

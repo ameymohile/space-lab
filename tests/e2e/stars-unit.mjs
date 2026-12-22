@@ -2,6 +2,7 @@
 // Run: node tests/e2e/stars-unit.mjs
 import "./ts-hooks.mjs";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -140,6 +141,7 @@ test("catalogue schema: valid, sourced, finite, unique, within 5 pc", () => {
   }
   for (const s of Object.values(cat.sources)) assert.ok(s.licence.length > 0);
   assert.match(cat.sources["gaia-dr3"].licence, /CC BY-NC 3\.0 IGO/);
+  assert.match(cat.sources["gaia-dr3"].licence, /Credit: ESA, Gaia DPAC/);
   // Brown dwarfs are present and marked as such.
   assert.ok(cat.rows.filter((r) => r.kind === "brown dwarf").length >= 4);
 });
@@ -214,4 +216,263 @@ test("spectral colour and the Lab note follow the stated rules", () => {
   assert.equal(buildableInLab(row("luhman-16")), false); // brown dwarf
   assert.equal(massText(row("gliese-1")), "0.45–0.48");
   assert.equal(massText(row("wise-1741-2553")), null);
+});
+
+// ---------- catalog-v2 view half (TASK-0084), against the generated fixture ----------
+
+const v2 = await import("../../apps/web/src/stars/catalogV2.ts");
+const { generateFixture } = await import("./fixtures/stars-v2/generate.mjs");
+const fixture = generateFixture({ count: 1500, seed: 7 });
+const fxJson = (name) => JSON.parse(fixture.files.get(name));
+const fxIndex = () => fxJson("index.json");
+const indexRows = () => parseCatalog(raw).rows;
+
+test("v2 index: fixture valid; malformed indexes are listed, not accepted", () => {
+  assert.deepEqual(v2.indexProblems(fxIndex()), []);
+  const idx = v2.parseIndex(fxIndex());
+  assert.equal(idx.columns.length, 11);
+  // Columns may also be { name } objects.
+  const objCols = fxIndex();
+  objCols.columns = objCols.columns.map((name) => ({ name, unit: "" }));
+  assert.deepEqual(v2.indexProblems(objCols), []);
+  const bad = fxIndex();
+  bad.schema = 1;
+  bad.columns = bad.columns.filter((c) => c !== "parallax_mas");
+  bad.tiles[0].sha256 = "nope";
+  bad.tiles[1].file = "../escape.json";
+  const p = v2.indexProblems(bad);
+  for (const want of [/schema 1/, /parallax_mas missing/, /tile 0 malformed/, /tile 1/])
+    assert.ok(
+      p.some((x) => want.test(x)),
+      `${want} in ${p}`,
+    );
+  assert.throws(() => v2.parseIndex(bad), /invalid/);
+  assert.deepEqual(
+    v2.nearestFirst([{ minPc: 10 }, { minPc: 0 }, { minPc: 5 }]).map((t) => t.minPc),
+    [0, 5, 10],
+  );
+});
+
+test("v2 derived values: 1/ϖ distance, absolute G and xyz (hand-computed)", () => {
+  const tile = { file: "t.json", minPc: 0, maxPc: 25, count: 2, sha256: "0".repeat(64) };
+  const rows = v2.decodeTile(
+    [
+      ["A", 0, 0, 100, 1, 0, 0, 10, null, null, null],
+      ["B", 90, 30, 200, 4, 1, 2, 10, 1.2, -5, null],
+    ],
+    tile,
+    0,
+    v2.V2_COLUMNS,
+    v2.indexMatcher([]),
+  );
+  // A: d = 1000/100 = 10 pc, σd = 10 · 1/100 = 0.1 pc, M = 10 + 5 log10(100/100) = 10.
+  near(rows[0].pc, 10, 1e-12, "d");
+  near(rows[0].pcError, 0.1, 1e-12, "σd");
+  near(rows[0].absG, 10, 1e-12, "M");
+  near(rows[0].xyzPc[0], 10, 1e-12, "x");
+  // B: d = 5 pc, M = 10 + 5 log10(2) = 11.50515; x, y, z = 0, 5 cos30°, 5 sin30° = 0, 4.33013, 2.5.
+  near(rows[1].absG, 11.50515, 1e-5, "M(B)");
+  near(rows[1].xyzPc[0], 0, 1e-12, "x(B)");
+  near(rows[1].xyzPc[1], 4.330127, 1e-6, "y(B)");
+  near(rows[1].xyzPc[2], 2.5, 1e-12, "z(B)");
+  assert.equal(rows[1].bpRp, 1.2);
+  assert.equal(rows[0].indexId, null);
+  assert.equal(v2.membershipLabel(rows[0]), "Gaia only");
+});
+
+test("v2 tiles: fixture decodes; bad rows, wrong shell and wrong counts fail visibly", () => {
+  const idx = v2.parseIndex(fxIndex());
+  const match = v2.indexMatcher(indexRows());
+  let total = 0;
+  let matched = 0;
+  idx.tiles.forEach((t, i) => {
+    const rows = v2.decodeTile(fxJson(t.file), t, i, idx.columns, match);
+    assert.equal(rows.length, t.count);
+    for (const r of rows) assert.ok(r.pc >= t.minPc && r.pc <= t.maxPc);
+    total += rows.length;
+    matched += rows.filter((r) => r.indexId !== null).length;
+  });
+  assert.equal(total, fixture.rows);
+  assert.equal(matched, indexRows().length, "every index row matched by name");
+  const t0 = idx.tiles[0];
+  const good = fxJson(t0.file);
+  const wrongShell = structuredClone(good);
+  wrongShell.rows[0][3] = 50; // 20 pc, outside 0–5
+  assert.throws(() => v2.decodeTile(wrongShell, t0, 0, idx.columns, match), /outside 0–5 pc/);
+  const nonFinite = structuredClone(good);
+  nonFinite.rows[1][7] = "bright";
+  assert.throws(() => v2.decodeTile(nonFinite, t0, 0, idx.columns, match), /phot_g_mean_mag/);
+  const short = structuredClone(good);
+  short.rows.pop();
+  assert.throws(() => v2.decodeTile(short, t0, 0, idx.columns, match), /index says/);
+  // A bare array of rows is accepted too (the contract does not fix the tile wrapper).
+  assert.equal(v2.decodeTile(good.rows, t0, 0, idx.columns, match).length, t0.count);
+});
+
+test("v2 matching: source_id first, then exact index name; verified flag follows the index", () => {
+  const rows = indexRows();
+  const sirius = rows.find((r) => r.id === "sirius");
+  const match = v2.indexMatcher(rows);
+  assert.equal(match(sirius.verification.gaiaDr3SourceId, null)?.id, "sirius");
+  assert.equal(match("FIXTURE-1", "Sirius A")?.id, "sirius");
+  assert.equal(match("FIXTURE-1", null), null);
+  const filter = (membership, shells = [0, 1, 2, 3, 4]) => ({
+    shells: new Set(shells),
+    membership,
+  });
+  const r = { shell: 2, indexId: null, verified: false };
+  assert.ok(v2.passes(r, filter("all")));
+  assert.ok(v2.passes(r, filter("gaia")));
+  assert.ok(!v2.passes(r, filter("verified")));
+  assert.ok(!v2.passes(r, filter("all", [0, 1])));
+  assert.ok(v2.passes({ shell: 0, indexId: "sirius", verified: true }, filter("verified")));
+});
+
+test("v2 loader: absent index, nearest-first tiles, sha256 and duplicate failures", async () => {
+  const serve =
+    (files, log = []) =>
+    async (url) => {
+      const name = url.split("/").pop();
+      log.push(name);
+      const body = files.get(name);
+      return body === undefined
+        ? new Response("not found", { status: 404 })
+        : new Response(body, { status: 200 });
+    };
+  const run = async (files, log) => {
+    const events = [];
+    await v2.loadCatalogV2(
+      "/data/stars-v2/",
+      indexRows(),
+      (e) => events.push(e),
+      undefined,
+      serve(files, log),
+    );
+    return events;
+  };
+  assert.deepEqual(
+    (await run(new Map())).map((e) => e.kind),
+    ["absent"],
+  );
+  // The SPA fallback page answers 200 with HTML: still "absent", not a JSON error.
+  const html = await run(new Map([["index.json", "<!doctype html><html></html>"]]));
+  assert.deepEqual(
+    html.map((e) => e.kind),
+    ["absent"],
+  );
+  const log = [];
+  const ok = await run(fixture.files, log);
+  assert.deepEqual(log, ["index.json", ...v2.nearestFirst(fxIndex().tiles).map((t) => t.file)]);
+  assert.equal(ok.filter((e) => e.kind === "tile").length, 5);
+  assert.equal(ok.at(-1).kind, "done");
+  assert.ok(
+    ok.filter((e) => e.kind === "tile").every((e) => e.checked),
+    "sha256 checked",
+  );
+  assert.equal(ok[0].total, fixture.rows);
+  // Tampered tile: sha256 mismatch is reported, the other tiles still load.
+  const tampered = new Map(fixture.files);
+  tampered.set("shell-5-10.json", tampered.get("shell-5-10.json").replace("FIXTURE-", "FIXTURF-"));
+  const t = await run(tampered);
+  const err = t.find((e) => e.kind === "tile-error");
+  assert.match(err.message, /shell-5-10\.json: sha256/);
+  assert.equal(t.filter((e) => e.kind === "tile").length, 4);
+  // A source_id repeated in a later tile (with a correct sha256) is reported for that tile.
+  const dup = new Map(fixture.files);
+  const near5 = JSON.parse(dup.get("shell-0-5.json"));
+  const far = JSON.parse(dup.get("shell-5-10.json"));
+  far.rows[0][0] = near5.rows[0][0];
+  const farText = JSON.stringify(far);
+  dup.set("shell-5-10.json", farText);
+  const idx = fxIndex();
+  idx.tiles.find((x) => x.file === "shell-5-10.json").sha256 = createHash("sha256")
+    .update(farText)
+    .digest("hex");
+  dup.set("index.json", JSON.stringify(idx));
+  const d = await run(dup);
+  assert.match(d.find((e) => e.kind === "tile-error").message, /duplicate source_id/);
+});
+
+test("v2 LOD: brighter and nearer points are larger; faint distant ones are culled", () => {
+  assert.ok(v2.lodSizePx(2, 10) > v2.lodSizePx(12, 10));
+  assert.ok(v2.lodSizePx(12, 5) > v2.lodSizePx(12, 50));
+  assert.ok(v2.lodSizePx(-30, 0.001) <= 10);
+  // An M dwarf (M_G 12) stays visible across the 25 pc view; a brown dwarf (M_G 18) at 40 pc is culled.
+  assert.ok(v2.lodSizePx(12, 40) >= v2.LOD_MIN_PX);
+  assert.ok(v2.lodSizePx(18, 40) < v2.LOD_MIN_PX);
+});
+
+test("SECURITY-0087 L2: non-string display fields are rejected; parsed copies are detached", () => {
+  const bad = copy();
+  bad.rows[0].aliases = [{ toString: null }];
+  bad.rows[1].system = { toString: null };
+  bad.epoch = ["x"];
+  const p = catalogProblems(bad);
+  assert.ok(
+    p.some((x) => /every alias must be a string/.test(x)),
+    p.join("; "),
+  );
+  assert.ok(
+    p.some((x) => /system must be a string or null/.test(x)),
+    p.join("; "),
+  );
+  assert.ok(
+    p.some((x) => /epoch missing/.test(x)),
+    p.join("; "),
+  );
+  assert.throws(() => parseCatalog(bad), /invalid/);
+  // Detached: mutating the input after parsing does not change the parsed catalogue.
+  const input = copy();
+  const cat = parseCatalog(input);
+  input.rows[0].name = "changed";
+  input.rows[0].aliases.push("x");
+  assert.notEqual(cat.rows[0].name, "changed");
+  assert.ok(!cat.rows[0].aliases.includes("x"));
+  // v2: a name or source_id that is not a string fails the tile; the index copy is detached.
+  const tile = { file: "t.json", minPc: 0, maxPc: 25, count: 1, sha256: "0".repeat(64) };
+  const decode = (row) => v2.decodeTile([row], tile, 0, v2.V2_COLUMNS, v2.indexMatcher([]));
+  assert.throws(
+    () => decode(["A", 0, 0, 100, 1, 0, 0, 10, null, null, { toString: null }]),
+    /bad name/,
+  );
+  assert.throws(
+    () => decode([{ toString: null }, 0, 0, 100, 1, 0, 0, 10, null, null, null]),
+    /source_id/,
+  );
+  const rawIndex = fxIndex();
+  const idx = v2.parseIndex(rawIndex);
+  rawIndex.tiles[0].file = "changed.json";
+  assert.notEqual(idx.tiles[0].file, "changed.json");
+});
+
+test("v2 real data (TASK-0083), when present: every tile decodes under the view's checks", () => {
+  const base = new URL("../../apps/web/public/data/stars-v2/", import.meta.url);
+  let index;
+  try {
+    index = JSON.parse(readFileSync(new URL("index.json", base), "utf8"));
+  } catch {
+    return; // not in this checkout: the page shows the 53-row view (see stars-v2.mjs)
+  }
+  const idx = v2.parseIndex(index);
+  const match = v2.indexMatcher(indexRows());
+  let rows = 0;
+  let verified = 0;
+  const seen = new Set();
+  idx.tiles.forEach((t, i) => {
+    const text = readFileSync(new URL(t.file, base));
+    assert.equal(createHash("sha256").update(text).digest("hex"), t.sha256, t.file);
+    for (const r of v2.decodeTile(JSON.parse(text), t, i, idx.columns, match)) {
+      assert.ok(!seen.has(r.sourceId), `duplicate ${r.sourceId}`);
+      seen.add(r.sourceId);
+      rows++;
+      if (r.verified) verified++;
+    }
+  });
+  assert.equal(
+    rows,
+    idx.tiles.reduce((n, t) => n + t.count, 0),
+  );
+  const indexVerified = indexRows().filter((r) => r.verification.status === "verified").length;
+  assert.equal(verified, indexVerified, "every verified index system found by source_id");
+  assert.match(idx.licence, /Credit: ESA, Gaia DPAC|ESA, Gaia DPAC/);
 });

@@ -26,7 +26,8 @@
   grid-template-columns: minmax(0, 1fr) 22rem;
   grid-template-areas:
     "stage details"
-    "table table";
+    "table table"
+    "gaia gaia";
   gap: var(--s6);
   padding: var(--s6);
 }
@@ -268,9 +269,105 @@
     grid-template-areas:
       "stage"
       "details"
-      "table";
+      "table"
+      "gaia";
     padding: var(--s4);
   }
+}
+
+/* Gaia DR3 25 pc catalogue (catalog-v2, TASK-0084). */
+.swatch-gaia {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #cfd9ff;
+}
+
+.stars-table-wrap.stars-gaia {
+  grid-area: gaia;
+}
+
+.stars-v2-status {
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.stars-v2-status .stars-error {
+  margin: var(--s2) 0 0;
+  padding-left: var(--s6);
+}
+
+.stars-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s4);
+}
+
+.stars-filters fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.stars-filters legend {
+  padding: 0 var(--s1);
+  color: var(--text-2);
+}
+
+.stars-filters label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.stars-vscroll {
+  position: relative;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.stars-vscroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.stars-table.stars-gaia-table th,
+.stars-table.stars-gaia-table td {
+  padding-top: 2px;
+  padding-bottom: 2px;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.stars-table.stars-gaia-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+
+.stars-gaia-table tbody tr {
+  height: 40px;
+}
+
+.stars-gaia-table .stars-spacer td {
+  padding: 0;
+  border: 0;
+}
+
+.stars-adql {
+  overflow-wrap: anywhere;
+  font-family: var(--mono, monospace);
+  font-size: 0.8125rem;
 }
 
 /* Reduced motion: the page has no transitions or animation, and the map never moves on its own. */

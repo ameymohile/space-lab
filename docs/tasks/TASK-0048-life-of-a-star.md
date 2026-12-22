@@ -1,0 +1,14 @@
+# TASK-0048 "Life of a star" experience (brief later layer 1)
+Assigned. Owner: Claude "stellar". Branch task/0048-life-of-a-star, worktree .tools/0048-life-of-a-star, base adb21a2.
+**Allowed:** crates/simulation-wasm/** (the v1.11 exports in a new module), apps/web/src/stellar/** (new page, plus its own worker modelled on relativity/worker.ts), apps/web/src/main.tsx (add the `#/stars-life` route next to `#/relativity`, keeping that route's behaviour), apps/web/src/education/** (new entries), tests/e2e/stellar.mjs + stellar-unit.mjs, plus one smoke call line and one check.mjs gate line, docs/models/ASTRO_MODELS.md (a UI section), this file. TASK-0047 is editing simulation-wasm (lab_set_step_s and lab_last_work) and sim/ in parallel, so keep your Rust in a new module with only additive lines in lib.rs.
+## Design (orchestrator decisions; brief: "birth, main sequence, red giant, death — supernova, white dwarf, neutron star, black hole, by initial mass")
+- Choose an initial mass (0.1–100 M☉, log slider plus a numeric field; presets for 0.2, 1, 3, 8, 15, 30 M☉) and see:
+  1. The main sequence, computed: an HR diagram (log T_eff reversed vs log L) with the star's track from zero age to t_MS (Hurley 2000, from astro_ms), plus the ZAMS line for 0.1–100 M☉. An age slider moves a marker, and text readouts give L, R, T_eff and age as a fraction of t_MS. Accessible: an SVG with a table alternative, and the shape markers do not rely on colour.
+  2. After the main sequence, descriptive only and clearly labelled "Descriptive — not computed in this lab": a timeline of stages (subgiant, red giant, helium burning, AGB or supergiant, then planetary nebula + white dwarf, supernova + neutron star, or black hole), chosen by astro_end_state, showing the overlap ranges from astro_end_range as "uncertain: 7–10 M☉ may form either…". Cite Hurley 2000, Heger 2003, Doherty 2015, Smartt 2009, Sukhbold 2016 (already in ASTRO_MODELS.md; reuse those citations).
+  3. Birth, descriptive: collapse of a molecular cloud to the zero-age main sequence, with an order-of-magnitude pre-main-sequence (Kelvin–Helmholtz) time scale t_KH = GM²/(RL) computed from the ZAMS values and labelled "order of magnitude".
+- "Build this star in the Lab" link: navigates to #/ with a note to use the Builder (no cross-page state injection in this task).
+- WCAG 2.2 AA, keyboard-first, no animation under reduced motion.
+## Acceptance
+- [ ] Rust tests for the exports (1 M☉ at 4.57 Gyr matches the values recorded by TASK-0034; the end-state codes; the range edges).
+- [ ] A unit gate against lab.wasm. An e2e with independently computed expectations (e.g. t_MS(1 M☉) ≈ 11.0 Gyr; the 8 M☉ timeline says "white dwarf or neutron star"), axe clean, no console errors.
+- [ ] `node scripts/check.mjs --require-browser` passes.

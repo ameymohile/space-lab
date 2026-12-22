@@ -166,3 +166,9 @@ These exports do not touch Lab state and work before lab_reset. Invalid input gi
 - `lab_step_s() -> f64` returns the current h. Elapsed time = Σ h over accepted steps; steps_taken keeps counting steps.
 - The work budget (2e6 pair evaluations per call) is unchanged, and `lab_last_work() -> f64` reports the pair evaluations used by the last lab_step call, so the worker can measure cost.
 - Documentation must state that energy drift grows with h and that the diagnostics panel stays authoritative.
+
+## v1.11 stateless stellar models (accepted 2026-12-22; TASK-0048)
+These do not touch Lab state. Invalid input gives NaN, and the values come from astro-models.
+- `astro_ms(mass_kg, z, age_s, field) -> f64`: main_sequence_star. Fields: 0 L (W), 1 R (m), 2 T_eff (K), 3 τ = t/t_MS, 4 t_MS (s), 5 classification (0 EmpiricalFit, 1 Approximation). Past t_MS gives NaN for fields 0–3, while field 4 still returns t_MS.
+- `astro_end_state(mass_kg) -> u32`: 0 = invalid, 1–4 as lab_end_state.
+- `astro_end_range(edge) -> f64`: the literature envelope edges in M☉ (0: WD/NS lower 7, 1: WD/NS upper 10, 2: BH lower 15, 3: BH upper 25), so the UI never hard-codes them.

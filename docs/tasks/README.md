@@ -1,0 +1,4 @@
+# Work records
+Each TASK file covers M0/M1a unless specified. Supervisor is the Codex orchestrator. Base "assignment commit" means the initial main commit containing this file, resolved by git log --diff-filter=A. Dedicated worktrees use the branch suffix. Read AGENTS, INDEX, STATUS, ARCHITECTURE, ROADMAP and contracts/v1 before work. Edit your own task record in addition to the named paths. Exclude other modules and later phases. No blockers initially. Review pending until recorded.
+
+Lifecycle: Planned, Assigned, In progress, Blocked, In review, Changes requested, Approved, Integrated, Complete. Record owner/tool, branch/base, value, scope, exclusions, dependencies, plan and acceptance checks. Append checklist, decisions, changed paths, commands with results, limitations, review disposition and next action.

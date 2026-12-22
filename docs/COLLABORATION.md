@@ -1,0 +1,4 @@
+# One lead across tools
+STATUS names the orchestrator. Explicitly record release and acceptance of the role in handoffs and status before switching. No tool implicitly controls another. Check HEAD and worktrees first. Branch task/NNNN-name from recorded base. Assign one writer per path. Lead can assign one or two independent contributors with separate records. Stop at contributor depth. Cap active workers by available slots and review capacity.
+
+Report changes, rationale, commands, outcomes, gaps and next steps in the task. Independent reviewers return severity, location, reproducer, impact and fix to the orchestrator. Original author remediates. Recheck blocker and high findings before merge. Compare base and current revisions and test combined changes. Update status and handoff, retaining historical records.

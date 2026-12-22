@@ -5,6 +5,7 @@
 
 use crate::{horizons, overlays};
 use simulation_core::{Body, Error, System, G};
+use std::f64::consts::PI;
 
 /// Result codes shared with the ABI layer (wasm-v1 "Status codes").
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +237,8 @@ const CATALOG_ALBEDO: [f64; 10] = [
 pub const DEFAULT_ALBEDO: f64 = 0.3;
 /// Fast-rotator redistribution factor (contract f = 1/4).
 const REDISTRIBUTION: f64 = 0.25;
+/// CODATA 2018 Stefan–Boltzmann constant, W m⁻² K⁻⁴ (exact).
+const STEFAN_BOLTZMANN: f64 = 5.670_374_419e-8;
 
 // Chen & Kipping 2017 (ApJ 834, 17) Table 1 medians.
 const CK_TERRAN_SLOPE: f64 = 0.2790;
@@ -378,9 +381,14 @@ fn star_model(kind: u32, mass_kg: f64, age_s: f64) -> Result<(f64, f64, f64), St
             SUN_TEFF_K,
         )),
         // Schwarzschild radius as a contact radius.
-        BLACK_HOLE => Ok((2.0 * G * mass_kg / (C_M_S * C_M_S), f64::NAN, f64::NAN)),
+        BLACK_HOLE => Ok((schwarzschild_radius(mass_kg), f64::NAN, f64::NAN)),
         _ => Err(Status::Invalid),
     }
+}
+
+/// Schwarzschild radius 2GM/c² in m.
+fn schwarzschild_radius(mass_kg: f64) -> f64 {
+    2.0 * G * mass_kg / (C_M_S * C_M_S)
 }
 
 /// Default mass of a star kind in kg.
@@ -1314,16 +1322,25 @@ impl Lab {
                 self.record_merge(event.survivor, event.absorbed);
             }
             // Survivors carry the merged mass and radius into later rebuilds.
-            let bodies = self.sim.as_ref().map_or(&[][..], |s| s.system.bodies());
-            for (entry, body) in self.entries.iter_mut().zip(bodies) {
+            let sim = self.sim.as_mut().ok_or(Status::NotReady)?;
+            for (index, entry) in self.entries.iter_mut().enumerate() {
+                let Some(&body) = sim.system.bodies().get(index) else {
+                    break;
+                };
                 if entry.mass_kg != body.mass_kg {
                     entry.mass_kg = body.mass_kg;
                     // An aged survivor keeps its age, clamped (v1.7).
                     self.age_outcome = self.age_outcome.max(entry.retune_age());
                     // A surviving star's L and T_eff follow its new mass (v1.5).
                     entry.refresh_light();
+                    // A black hole keeps r_s = 2GM/c² at its new mass, not
+                    // core's volume sum, in the config and the core system.
+                    if entry.origin == Origin::Star(BLACK_HOLE) {
+                        let r_s = schwarzschild_radius(body.mass_kg);
+                        sim.system.set_radius(index, r_s)?;
+                    }
                 }
-                entry.radius_m = body.radius_m;
+                entry.radius_m = sim.system.bodies()[index].radius_m;
             }
         }
         Ok(())
@@ -1493,27 +1510,25 @@ impl Lab {
             .filter_map(|(j, e)| e.light.map(|(l, t)| (j, l, t)))
     }
 
-    /// Flux-weighted T_eq: T⁴ = Σ T_j⁴ over every luminous star, each from the
-    /// astro-models single-star relation at the current distance.
+    /// T_eq from the bolometric flux of every luminous star:
+    /// T⁴ = (1 − A) f Σ L_j / (4πσ d_j²), f = 1/4. It uses each star's model
+    /// L, so it agrees with fields 5–7 even when the contact radius does not
+    /// satisfy L = 4πR²σT_eff⁴ (mass-edited catalog Sun, merged stars).
+    /// NaN inside a star's contact radius.
     fn equilibrium_temperature(&self, states: &[Body], index: usize) -> Option<f64> {
         let albedo = self.entries[index].origin.albedo();
-        let mut sum = 0.0;
+        let mut flux = 0.0;
         let mut any = false;
-        for (j, _, teff) in self.lights(index) {
+        for (j, l, _) in self.lights(index) {
             let d = norm(difference(states[index].position_m, states[j].position_m));
-            let t = astro_models::equilibrium_temperature_k(
-                teff,
-                states[j].radius_m,
-                d,
-                albedo,
-                REDISTRIBUTION,
-            )
-            .ok()?
-            .value;
-            sum += t.powi(4);
+            if !(l > 0.0 && d.is_finite() && d > states[j].radius_m) {
+                return None;
+            }
+            flux += l / (4.0 * PI * d * d);
             any = true;
         }
-        any.then(|| sum.sqrt().sqrt())
+        let t4 = (1.0 - albedo) * REDISTRIBUTION * flux / STEFAN_BOLTZMANN;
+        (any && t4.is_finite()).then(|| t4.sqrt().sqrt())
     }
 
     /// −1 inside, 0 within, 1 outside the Kopparapu et al. (2014) conservative

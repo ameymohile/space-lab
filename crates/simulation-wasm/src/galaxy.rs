@@ -129,9 +129,11 @@ impl Orbit {
         }
     }
 
-    /// Largest |f|: π for bound orbits, the asymptote arccos(−1/e) otherwise.
+    /// Largest |f|: π for bound and (within the same ±1e-12 band as
+    /// `time_from_peri`'s Barker branch) parabolic orbits, the asymptote
+    /// arccos(−1/e) for hyperbolic ones.
     pub fn f_max(&self) -> f64 {
-        if self.e < 1.0 - 1e-12 {
+        if self.e < 1.0 + 1e-12 {
             PI
         } else {
             (-1.0 / self.e).acos()

@@ -125,6 +125,19 @@ impl System {
         &self.bodies
     }
 
+    /// Replace one body's contact radius, for callers whose merge rule differs
+    /// from the volume sum (a black hole keeps 2GM/c²). Refuses an invalid
+    /// index or radius. No other state changes; a radius that now overlaps a
+    /// neighbour is handled as contact by the next merging step.
+    pub fn set_radius(&mut self, index: usize, radius_m: f64) -> Result<(), Error> {
+        let body = self.bodies.get_mut(index).ok_or(Error::InvalidInput)?;
+        if !radius_m.is_finite() || radius_m <= 0.0 {
+            return Err(Error::InvalidInput);
+        }
+        body.radius_m = radius_m;
+        Ok(())
+    }
+
     /// Advance exactly one interval, committing only a fully validated state.
     pub fn step(&mut self) -> Result<(), Error> {
         *self = self.trial_step()?;

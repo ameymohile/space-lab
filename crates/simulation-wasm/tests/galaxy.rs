@@ -222,3 +222,25 @@ fn same_seed_same_disks_and_different_seed_rotates_rings() {
     assert_eq!(a.positions(), b.positions());
     assert_ne!(a.positions(), c.positions());
 }
+
+/// CODEX-SCIENCE-M1c L2: e just below 1, inside the Barker band of
+/// `time_from_peri`, has f_max = π (not acos(−1/e) = NaN) and builds.
+#[test]
+fn near_parabolic_bound_orbit_builds() {
+    for e in [1.0 - 5e-13, 1.0 - 2e-12, 1.0, 1.0 + 5e-13, 1.0 + 1e-9] {
+        let orbit = Orbit {
+            mu: G * 2.0 * M,
+            q: 25.0,
+            e,
+        };
+        let fm = orbit.f_max();
+        assert!(
+            fm.is_finite() && fm > 0.0 && fm <= std::f64::consts::PI,
+            "e {e}: f_max {fm}"
+        );
+        if e < 1.0 + 1e-12 {
+            assert_eq!(fm, std::f64::consts::PI, "e {e}");
+        }
+        assert!(Galaxy::new(params(e, 0.0, 50)).is_ok(), "e {e}");
+    }
+}

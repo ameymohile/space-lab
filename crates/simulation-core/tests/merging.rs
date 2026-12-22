@@ -162,3 +162,25 @@ fn nonfinite_diagnostics_after_a_merge_roll_back_the_entire_call() {
     assert_eq!(s.step_merging(), Err(Error::NumericalFailure));
     assert_eq!(s.bodies(), bodies);
 }
+
+/// TASK-0064: `set_radius` changes only that body's radius and refuses
+/// invalid input without touching the system.
+#[test]
+fn set_radius_changes_one_radius_or_nothing() {
+    let pair = vec![body(2.0, -50.0, 0.0), body(1.0, 50.0, 0.0)];
+    let mut s = System::new(pair.clone(), 1.0).unwrap();
+    for (i, r) in [
+        (2, 1.0),
+        (0, 0.0),
+        (0, -1.0),
+        (0, f64::NAN),
+        (0, f64::INFINITY),
+    ] {
+        assert_eq!(s.set_radius(i, r), Err(Error::InvalidInput), "{i} {r}");
+        assert_eq!(s.bodies(), pair);
+    }
+    s.set_radius(1, 0.25).unwrap();
+    let mut expected = pair.clone();
+    expected[1].radius_m = 0.25;
+    assert_eq!(s.bodies(), expected);
+}

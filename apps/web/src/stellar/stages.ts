@@ -122,5 +122,5 @@ export function fmtYears(s: number, sig = 3): string {
   return `${fmt(yr, sig)} years`;
 }
 
-/** The age of the universe in seconds, 13.787 ± 0.020 Gyr (Planck 2018 VI, TT,TE,EE+lowE+lensing). */
+/** The age of the universe in seconds, 13.787 ± 0.020 Gyr (Planck 2018 VI, Table 2, TT,TE,EE+lowE+lensing+BAO). */
 export const UNIVERSE_AGE_S = 13.787e9 * YEAR_S;

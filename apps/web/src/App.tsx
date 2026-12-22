@@ -3,6 +3,7 @@ import { Viewport } from "./scene/Viewport";
 import { ConfirmDialog, Tag } from "./ui/bits";
 import { MassEditor, NovaPanel, RemoveBody } from "./ui/Editors";
 import { catalogMass, daysText, elapsedDays } from "./ui/format";
+import { Learn } from "./ui/Learn";
 import { Diagnostics, Readout } from "./ui/Readout";
 import { Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
@@ -254,6 +255,7 @@ export function App() {
                 />
               </>
             )}
+            <Learn key={`learn-${body.name}`} bodyName={body.name} />
           </>
         ) : (
           <>

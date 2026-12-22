@@ -1,5 +1,6 @@
 import type { Body, Snapshot } from "../model";
 import { Sci, Tag } from "./bits";
+import { FieldHelp } from "./FieldHelp";
 import { AU_M, distanceBetween, fixed, isNum, norm, significant } from "./format";
 
 const FRAME = "Barycentric inertial frame, origin at the starting barycenter";
@@ -38,6 +39,7 @@ export function Readout({
                   : "Measured (JPL/NASA)"
             }
           />
+          <FieldHelp field="mass" label="mass" />
         </dt>
         <dd>
           <Sci value={body.massKg} unit="kg" />
@@ -55,6 +57,7 @@ export function Readout({
       <div className="fact">
         <dt>
           Radius <Tag kind={body.generated ? "Generated" : "Measured (JPL/NASA)"} />
+          <FieldHelp field="radius" label="radius" />
         </dt>
         <dd>
           <span className="num">{fixed(body.radiusM / 1000, 0)}</span> km
@@ -66,6 +69,7 @@ export function Readout({
         <div className="fact">
           <dt>
             Starting orbit radius <Tag kind="Idealized" />
+            <FieldHelp field="distanceFromSun" label="starting orbit radius" />
           </dt>
           <dd>
             <span className="num">{fixed(body.orbitM / AU_M, 4)}</span> AU
@@ -83,6 +87,7 @@ export function Readout({
         <div className="fact">
           <dt>
             Distance from the Sun now <Tag kind="Simulated" />
+            <FieldHelp field="distanceFromSun" label="distance from the Sun" />
           </dt>
           <dd>
             <span className="num">{fixed(isNum(fromSun) ? fromSun / AU_M : null, 4)}</span> AU
@@ -97,6 +102,7 @@ export function Readout({
       <div className="fact">
         <dt>
           Speed <Tag kind="Simulated" />
+          <FieldHelp field="speed" label="speed" />
         </dt>
         <dd>
           <span className="num">{fixed(norm(body.velocityMS) / 1000, 3)}</span> km/s
@@ -165,7 +171,9 @@ export function Diagnostics({ snapshot }: { snapshot: Snapshot | null }) {
       </p>
       <dl className="facts">
         <div className="fact">
-          <dt>Energy drift</dt>
+          <dt>
+            Energy drift <FieldHelp field="energyDrift" label="energy drift" />
+          </dt>
           <dd>
             <Sci value={snapshot?.energyDrift} />
             <span className="sub">

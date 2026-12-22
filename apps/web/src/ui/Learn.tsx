@@ -1,0 +1,153 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { type Classification, type Entry, getBodyEntry, getEntry } from "../education";
+
+/** Concepts that can open in the panel from any body. */
+const TOPICS = [
+  "newtonian-gravity",
+  "velocity-verlet",
+  "barycenter",
+  "synthetic-phases",
+  "scale",
+] as const;
+
+const CLASS_LABEL: Record<Classification, string> = {
+  observed: "Observed",
+  "established-theory": "Established theory",
+  approximation: "Approximation",
+  generated: "Generated",
+  hypothetical: "Hypothetical",
+  artistic: "Artistic display choice",
+};
+
+/**
+ * The selected body's explanation, with concept topics that open in the same panel.
+ * Key it by body name so the topic history resets when the selection changes.
+ */
+export function Learn({ bodyName }: { bodyName: string }) {
+  const [stack, setStack] = useState<string[]>([]);
+  const navigated = useRef(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const headingId = useId();
+
+  const topicId = stack.at(-1);
+  const entry = topicId ? getEntry(topicId) : getBodyEntry(bodyName);
+  const previousId = stack.at(-2);
+  const backTitle = previousId ? (getEntry(previousId)?.title ?? previousId) : bodyName;
+
+  // Keyboard and screen reader users land on the new heading, not on a removed button.
+  useEffect(() => {
+    if (!navigated.current) return;
+    navigated.current = false;
+    headingRef.current?.focus();
+  });
+
+  const open = (id: string) => {
+    navigated.current = true;
+    setStack((s) => [...s, id]);
+  };
+  const back = () => {
+    navigated.current = true;
+    setStack((s) => s.slice(0, -1));
+  };
+
+  const title = entry?.title ?? (topicId ? "Topic" : bodyName);
+
+  return (
+    <section className="learn" aria-labelledby={headingId}>
+      <h3 id={headingId} ref={headingRef} tabIndex={-1}>
+        Learn: {title}
+      </h3>
+      {stack.length > 0 && (
+        <button type="button" className="btn btn-small learn-back" onClick={back}>
+          <span aria-hidden="true">←</span> Back to {backTitle}
+        </button>
+      )}
+      {entry ? (
+        <EntryView entry={entry} />
+      ) : (
+        <p className="hint">An explanation for {title} is unavailable.</p>
+      )}
+      <div className="learn-topics">
+        <p className="learn-label" id={`${headingId}-topics`}>
+          Concepts
+        </p>
+        <ul aria-labelledby={`${headingId}-topics`}>
+          {TOPICS.filter((id) => id !== topicId).map((id) => (
+            <li key={id}>
+              <button type="button" className="btn btn-small" onClick={() => open(id)}>
+                {getEntry(id)?.title ?? id}
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
+function EntryView({ entry }: { entry: Entry }) {
+  return (
+    <>
+      <p className="learn-badge">
+        <span className="tag">
+          <span className="sr-only">Classification: </span>
+          {CLASS_LABEL[entry.classification]}
+        </span>
+      </p>
+      <p>{entry.beginner}</p>
+
+      <details className="learn-advanced">
+        <summary>Advanced</summary>
+        <p>{entry.advanced}</p>
+        {entry.equations && entry.equations.length > 0 && (
+          <ul className="learn-equations" aria-label="Equations">
+            {entry.equations.map((eq) => (
+              <li key={eq.plain}>
+                <code className="equation">{eq.plain}</code>
+                <p className="hint">{eq.meaning}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+      </details>
+
+      <List label="Established" items={entry.established} />
+      <List label="Limitations" items={entry.limitations} />
+
+      {entry.sources.length > 0 && (
+        <div>
+          <p className="learn-label">Sources</p>
+          <ul className="learn-sources">
+            {entry.sources.map((src) => (
+              <li key={src.url}>
+                <a href={src.url} target="_blank" rel="noopener noreferrer">
+                  {src.title}
+                  <span aria-hidden="true"> ↗</span>
+                  <span className="sr-only"> (external site, opens in a new tab)</span>
+                </a>
+                <span className="hint"> {src.publisher}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
+  );
+}
+
+function List({ label, items }: { label: string; items: readonly string[] }) {
+  const id = useId();
+  if (items.length === 0) return null;
+  return (
+    <div>
+      <p className="learn-label" id={id}>
+        {label}
+      </p>
+      <ul className="learn-list" aria-labelledby={id}>
+        {items.map((item) => (
+          <li key={item}>{item}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}

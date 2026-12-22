@@ -94,3 +94,4 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
 - `lab_star_kind_limit(kind, 0|1) -> f64`: builder star mass limits (kg).
 - When a star survives a merge, L and T_eff are recomputed from astro-models at the new mass for zero-age kinds. The present-day Sun kind keeps its observed values only if its mass is unchanged; otherwise it switches to the zero-age relation and its derived classification says so.
 - A step call that hits the work budget returns OK with `lab_steps_taken < count`. Callers must loop or carry the remainder.
+- **v1.5 accepted additions (from TASK-0021):** the Hill radius uses the body's current distance from its own host. L and T_eff are recomputed on any mass change (edit or merge), so they don't depend on history. `lab_derived` field 8 gives the provenance of fields 6–7: 0 observed, 1 zero-age fit, NaN when not applicable.

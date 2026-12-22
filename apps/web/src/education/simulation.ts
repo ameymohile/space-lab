@@ -118,4 +118,22 @@ export const simulation: readonly Entry[] = [
     ],
     sources: [horizonsManual, elliptical, relativeMotion],
   },
+  {
+    id: "reading-orbit-graphs",
+    title: "Reading orbital-element graphs",
+    classification: "established-theory",
+    beginner:
+      "The graphs show how a body's orbit changes as the run goes on. The distance from its host swings between its closest and farthest points once per orbit, while the semi-major axis, the orbit's average size, stays nearly flat. Earth's semi-major axis wobbles every month because the Moon tugs Earth around their shared center of mass. That wobble is physics, not noise.",
+    advanced:
+      "Semi-major axis and eccentricity are osculating elements: the ellipse an isolated pair would follow from the current relative position and velocity. Short-period wiggles come from nearby bodies, slow drifts from distant ones. The energy-drift panel is a numerical check on a logarithmic axis, so each grid line is ten times the one below it. A jump in drift after the step size grows is the integrator, not the physics.",
+    established: [
+      "For an unperturbed pair the semi-major axis and eccentricity are constant and the distance oscillates between a(1 − e) and a(1 + e).",
+      "A symplectic integrator such as velocity Verlet keeps the energy error bounded and oscillating rather than growing steadily, as long as the step stays fixed.",
+    ],
+    limitations: [
+      "The graphs are sampled at most four times per second of wall time, so at fast rates an orbit can fall between two samples and the distance line aliases into a false slow wave. Slow the rate to resolve each orbit.",
+      "When the host switches, for example during a close pass or in a binary star, the elements and the distance jump. The graphs show that jump as it is.",
+    ],
+    sources: [elliptical, symplectic, horizonsManual],
+  },
 ];

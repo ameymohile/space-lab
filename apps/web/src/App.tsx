@@ -33,6 +33,7 @@ import {
 } from "./ui/Editors";
 import { Experiments } from "./ui/Experiments";
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
+import { GRAPHS_HEADING_ID, Graphs } from "./ui/Graphs";
 import { LabsNav } from "./ui/LabsNav";
 import { LEARN_HEADING_ID, Learn } from "./ui/Learn";
 import {
@@ -722,6 +723,7 @@ export function App() {
                 [
                   [BODY_HEADING_ID, body ? "Selected body" : "Empty space"],
                   [BUILD_SECTION_ID, "Build"],
+                  ...(body ? [[GRAPHS_HEADING_ID, "Graphs"]] : []),
                   ...(body ? [[LEARN_HEADING_ID, "Learn"]] : []),
                   [LIBRARY_HEADING_ID, "Library"],
                   [SOUND_HEADING_ID, "Sound"],
@@ -802,6 +804,12 @@ export function App() {
                   />
                 ) : undefined
               }
+            />
+            <Graphs
+              snapshot={snapshot}
+              body={body.name}
+              rebuild={completed?.id ?? 0}
+              merges={sim.state.merges}
             />
             {limits && (
               <NovaPanel

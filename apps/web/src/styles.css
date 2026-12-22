@@ -1788,3 +1788,166 @@ details[open] > summary::before {
   border-left: 3px solid var(--focus);
   padding-left: var(--s2);
 }
+
+/* ---------- TASK-0060 graphs over time (begin) ---------- */
+.graphs details > summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.graphs > details[open] {
+  display: grid;
+  gap: var(--s2);
+}
+
+.graph-stack {
+  display: grid;
+  gap: var(--s1);
+}
+
+.graph-panel {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.graph-axis text {
+  fill: var(--text-2);
+  font: 12px var(--sans);
+}
+
+.graph-grid {
+  stroke: #1f2a3a;
+  stroke-width: 1;
+}
+
+.graph-base {
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+
+.graph-line-solid,
+.graph-line-dashed,
+.graph-line-dotted {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.graph-line-solid {
+  stroke: var(--text);
+}
+
+.graph-line-dashed {
+  stroke: var(--accent);
+  stroke-dasharray: 8 4;
+}
+
+.graph-line-dotted {
+  stroke: var(--text);
+  stroke-dasharray: 2 3;
+}
+
+.graph-note {
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+}
+
+.graph-note-merge {
+  stroke-dasharray: 1 3;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+}
+
+.graph-note-step {
+  stroke-dasharray: 6 3 1 3;
+}
+
+.graph-cursor {
+  stroke: var(--focus);
+  stroke-width: 1;
+}
+
+.graph-dot {
+  fill: var(--ink);
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.graph-xlabel {
+  text-align: center;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+
+.graph-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+}
+
+.graph-key {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.graph-inspect {
+  display: grid;
+  gap: var(--s1);
+  font-size: 0.875rem;
+}
+
+.graph-inspect input {
+  width: 100%;
+  min-height: 24px;
+  accent-color: var(--focus);
+}
+
+.graph-readout {
+  font-size: 0.875rem;
+}
+
+.graph-notes {
+  margin: 0;
+  padding-left: var(--s4);
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+.graph-actions {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+}
+
+.graph-actions .graph-table {
+  width: 100%;
+}
+
+.graph-help p + p {
+  margin-top: var(--s2);
+}
+
+@media (forced-colors: active) {
+  .graph-line-solid,
+  .graph-line-dashed,
+  .graph-line-dotted,
+  .graph-note,
+  .graph-cursor,
+  .graph-dot {
+    stroke: CanvasText;
+  }
+}
+/* ---------- TASK-0060 graphs over time (end) ---------- */

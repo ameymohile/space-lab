@@ -15,6 +15,24 @@ pub struct Body {
     pub velocity_m_s: [f64; 3],
 }
 
+impl Body {
+    fn valid(&self) -> bool {
+        self.mass_kg.is_finite()
+            && self.mass_kg > 0.0
+            && self.radius_m.is_finite()
+            && self.radius_m > 0.0
+            && finite(self.position_m)
+            && finite(self.velocity_m_s)
+    }
+}
+
+/// Indices immediately before this removal. Replay events in the order returned.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Merge {
+    pub survivor: usize,
+    pub absorbed: usize,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidInput,
@@ -35,6 +53,24 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+// Keep the offending pair private so v1 callers still see the same errors.
+enum StepFailure {
+    Contact(usize, usize),
+    Unresolved(usize, usize),
+    InvalidInput,
+    NumericalFailure,
+}
+
+impl From<StepFailure> for Error {
+    fn from(failure: StepFailure) -> Self {
+        match failure {
+            StepFailure::Contact(..) | StepFailure::Unresolved(..) => Self::CloseEncounter,
+            StepFailure::InvalidInput => Self::InvalidInput,
+            StepFailure::NumericalFailure => Self::NumericalFailure,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct System {
     bodies: Vec<Body>,
@@ -47,14 +83,7 @@ impl System {
         if !(2..=MAX_BODIES).contains(&bodies.len())
             || !step_s.is_finite()
             || step_s <= 0.0
-            || bodies.iter().any(|b| {
-                !b.mass_kg.is_finite()
-                    || b.mass_kg <= 0.0
-                    || !b.radius_m.is_finite()
-                    || b.radius_m <= 0.0
-                    || !finite(b.position_m)
-                    || !finite(b.velocity_m_s)
-            })
+            || !bodies.iter().all(Body::valid)
         {
             return Err(Error::InvalidInput);
         }
@@ -71,6 +100,75 @@ impl System {
 
     /// Advance exactly one interval, committing only a fully validated state.
     pub fn step(&mut self) -> Result<(), Error> {
+        *self = self.trial_step()?;
+        Ok(())
+    }
+
+    /// Merge contact or unresolved approach, then retry from the start of the interval.
+    /// Approach requires negative radial velocity before the trial's first kick.
+    /// The more massive body survives a perfectly inelastic merge (lower index on ties).
+    /// The last pair merges without a drift. Both step methods then return InvalidInput.
+    /// Any error discards all tentative merges and motion.
+    pub fn step_merging(&mut self) -> Result<Vec<Merge>, Error> {
+        let mut events = Vec::new();
+        let mut current = std::borrow::Cow::Borrowed(&*self);
+        loop {
+            let (i, j) = match current.trial_step() {
+                Ok(next) => {
+                    *self = next;
+                    return Ok(events);
+                }
+                Err(StepFailure::Contact(i, j)) => (i, j),
+                Err(StepFailure::Unresolved(i, j)) if current.approaching(i, j) => (i, j),
+                Err(failure) => return Err(failure.into()),
+            };
+
+            // Each retry removes one body, so there are at most N - 2 retries.
+            events.push(current.to_mut().merge(i, j)?);
+            if current.bodies.len() == 1 {
+                current.check_diagnostics()?;
+                *self = current.into_owned();
+                return Ok(events);
+            }
+        }
+    }
+
+    fn approaching(&self, i: usize, j: usize) -> bool {
+        let (a, b) = (&self.bodies[i], &self.bodies[j]);
+        let d = difference(b.position_m, a.position_m);
+        let v = difference(b.velocity_m_s, a.velocity_m_s);
+        d.iter().zip(v).map(|(x, u)| x * u).sum::<f64>() < 0.0
+    }
+
+    fn merge(&mut self, i: usize, j: usize) -> Result<Merge, Error> {
+        let (a, b) = (self.bodies[i], self.bodies[j]);
+        let (survivor, absorbed) = if a.mass_kg >= b.mass_kg {
+            (i, j)
+        } else {
+            (j, i)
+        };
+        let mass_kg = a.mass_kg + b.mass_kg;
+        let weighted = |x: [f64; 3], y: [f64; 3]| {
+            std::array::from_fn(|k| (a.mass_kg * x[k] + b.mass_kg * y[k]) / mass_kg)
+        };
+        let merged = Body {
+            mass_kg,
+            radius_m: (a.radius_m.powi(3) + b.radius_m.powi(3)).cbrt(),
+            position_m: weighted(a.position_m, b.position_m),
+            velocity_m_s: weighted(a.velocity_m_s, b.velocity_m_s),
+        };
+        if !merged.valid() {
+            return Err(Error::NumericalFailure);
+        }
+        self.bodies[survivor] = merged;
+        self.bodies.remove(absorbed);
+        Ok(Merge { survivor, absorbed })
+    }
+
+    fn trial_step(&self) -> Result<Self, StepFailure> {
+        if self.bodies.len() < 2 {
+            return Err(StepFailure::InvalidInput);
+        }
         let mut next = self.clone();
         next.half_kick()?;
         next.check_drift()?;
@@ -79,30 +177,29 @@ impl System {
                 *x += v * self.step_s;
             }
             if !finite(b.position_m) {
-                return Err(Error::NumericalFailure);
+                return Err(StepFailure::NumericalFailure);
             }
         }
         next.half_kick()?;
         next.check_diagnostics()?;
-        *self = next;
-        Ok(())
+        Ok(next)
     }
 
-    fn accelerations(&self) -> Result<[[f64; 3]; MAX_BODIES], Error> {
+    fn accelerations(&self) -> Result<[[f64; 3]; MAX_BODIES], StepFailure> {
         let mut a = [[0.0; 3]; MAX_BODIES];
         for (i, j) in self.pairs() {
             let (left, right) = (&self.bodies[i], &self.bodies[j]);
             let d = difference(right.position_m, left.position_m);
             let r = norm(d);
             if r <= left.radius_m + right.radius_m {
-                return Err(Error::CloseEncounter);
+                return Err(StepFailure::Contact(i, j));
             }
             let factor = G / r / r / r;
             if !factor.is_finite() || factor <= 0.0 {
-                return Err(Error::NumericalFailure);
+                return Err(StepFailure::NumericalFailure);
             }
             if self.step_s * (factor * (left.mass_kg + right.mass_kg)).sqrt() > MAX_LOCAL_PHASE {
-                return Err(Error::CloseEncounter);
+                return Err(StepFailure::Unresolved(i, j));
             }
             for (axis, offset) in d.into_iter().enumerate() {
                 let field = factor * offset;
@@ -111,25 +208,25 @@ impl System {
             }
         }
         if !a.iter().copied().all(finite) {
-            return Err(Error::NumericalFailure);
+            return Err(StepFailure::NumericalFailure);
         }
         Ok(a)
     }
 
-    fn half_kick(&mut self) -> Result<(), Error> {
+    fn half_kick(&mut self) -> Result<(), StepFailure> {
         let accelerations = self.accelerations()?;
         for (b, a) in self.bodies.iter_mut().zip(accelerations) {
             for (v, component) in b.velocity_m_s.iter_mut().zip(a) {
                 *v += 0.5 * self.step_s * component;
             }
             if !finite(b.velocity_m_s) {
-                return Err(Error::NumericalFailure);
+                return Err(StepFailure::NumericalFailure);
             }
         }
         Ok(())
     }
 
-    fn check_drift(&self) -> Result<(), Error> {
+    fn check_drift(&self) -> Result<(), StepFailure> {
         for (i, j) in self.pairs() {
             let (left, right) = (&self.bodies[i], &self.bodies[j]);
             let r = norm(difference(left.position_m, right.position_m));
@@ -137,7 +234,7 @@ impl System {
             let gap = r - (left.radius_m + right.radius_m);
             // Conservatively reject even oblique passes if contact is possible.
             if travel > MAX_FRACTIONAL_TRAVEL * r || travel >= gap {
-                return Err(Error::CloseEncounter);
+                return Err(StepFailure::Unresolved(i, j));
             }
         }
         Ok(())
@@ -148,12 +245,12 @@ impl System {
         (0..n).flat_map(move |i| (i + 1..n).map(move |j| (i, j)))
     }
 
-    fn check_diagnostics(&self) -> Result<(), Error> {
+    fn check_diagnostics(&self) -> Result<(), StepFailure> {
         if !self.energy_j().is_finite()
             || !finite(self.momentum())
             || !finite(self.angular_momentum())
         {
-            return Err(Error::NumericalFailure);
+            return Err(StepFailure::NumericalFailure);
         }
         Ok(())
     }

@@ -18,9 +18,19 @@ Monitor E = Σ m|v|²/2 − Σᵢ<ⱼ G mᵢ mⱼ/r in J, P = Σ mv in kg m/s an
 
 ## Rejection policy
 
-No softening, merging, substeps or force clamps. Reject contact and require h√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at both force evaluations. That caps local circular phase advance at about 1/63 of a turn. Before drifting, require h|uⱼ−uᵢ| ≤ 0.1r and strictly less than the surface gap. The triangle inequality then rules out contact along the numerical drift. This conservative tripwire can stop a receding pair. It neither solves the continuous collision time nor certifies an accuracy bound. Invalid values and nonfinite diagnostics abort the candidate step and leave the last accepted state intact. Restart from a better separated configuration or rerun offline with a smaller fixed h.
+No softening, substeps or force clamps. The constructor and `step()` reject contact and require h√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at each force evaluation. That caps local circular phase advance at about 1/63 of a turn. Before drifting, require h|uⱼ−uᵢ| ≤ 0.1r and strictly less than the surface gap. The triangle inequality then rules out contact along the numerical drift. This conservative tripwire can stop a receding pair. It neither solves the continuous collision time nor certifies an accuracy bound. Invalid values and nonfinite diagnostics abort the candidate step and leave the last accepted state intact. Restart from a better separated configuration or rerun offline with a smaller fixed h.
 
 Use well-scaled planetary systems near the origin. Extreme mass ratios, underflow and cancellation at large offsets can lose precision despite finite diagnostics. Omit tides, material deformation, spin, mass loss, relativity and radiation. Do not extrapolate across close passages. An external REBOUND comparison remains pending.
+
+## Optional perfectly inelastic merging
+
+`step_merging()` uses the same Verlet trial and guards. On the first offending pair in traversal order, it merges actual contact or an unresolved approach. Approach means (xⱼ − xᵢ) · (vⱼ − vᵢ) < 0 at the start of the trial, before any kick. A separated receding or tangential pair that trips a guard still returns `CloseEncounter`. This approximation can merge a near miss or a distant fast approach. Results depend on h and pair order.
+
+Discard the failed trial's motion. At the start of the interval replace the pair with mass M = mᵢ + mⱼ, position (mᵢxᵢ + mⱼxⱼ)/M and velocity (mᵢvᵢ + mⱼvⱼ)/M. Radius (Rᵢ³ + Rⱼ³)^(1/3) adds spherical volumes, assuming equal bulk density and no compression. The more massive body survives, with ties going to the lower index. Replay each event against the order immediately before that removal. Other bodies keep their relative order.
+
+Mass and linear momentum are conserved to roundoff. With reduced mass μ = mᵢmⱼ/M, the dissipated kinetic energy is μ|vⱼ − vᵢ|²/2. The change in `energy_j()` also includes removal of the pair potential and changes to other pair potentials, so total reported energy can rise. Orbital angular momentum loses μ(xⱼ − xᵢ) × (vⱼ − vᵢ) because spin and internal angular momentum are omitted. Compare numerical drift only across intervals without merges.
+
+Retry the full step after each removal while at least two bodies remain (at most N − 2 retries). A final two-to-one merge succeeds immediately at the interval start, without advancing time. The remnant remains inspectable. Both step methods subsequently return `InvalidInput`. Any error rolls back the entire call, including earlier merges.
 
 ## Regression contract
 
@@ -30,6 +40,7 @@ These are deterministic implementation error budgets, separate from measurement 
 - Relative energy error ≤ 4q² across a full ellipse, the scale of the squared periapsis phase increment. Relative angular momentum, scaled total momentum and scaled barycenter error ≤ 10⁻¹¹ allow several operations per step over thousands of steps at binary64 roundoff. Check asymmetric noncoplanar motion to avoid relying on exact cancellation.
 - One short acceleration step tolerates relative error 10⁻⁸ for a fractional displacement below 10⁻⁹. At 99%, 100%, 101% escape speed check the sign of binding energy, tolerating 10⁻¹⁴ of kinetic energy at the threshold for rounding.
 - Reject invalid bodies, contact, unresolved drift, excessive step and arithmetic overflow. A rejected advance must preserve all bodies exactly.
+- Synthetic head-on merge of two 2 kg masses at +4 and −2 m/s gives 4 kg, 4 kg m/s and 18 J of kinetic energy loss. Check mass and momentum exactly for these representable inputs. Allow 10⁻¹⁴ relative error in kinetic loss and summed cubed radii for binary64 arithmetic including the cube root.
 
 ### Eccentric timing
 

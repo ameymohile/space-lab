@@ -147,8 +147,6 @@ export async function runBuilderTests({ browser, url, step }) {
       await button("Add a star…").first().click();
       await button("Place in view…").click();
       await page.getByRole("region", { name: "Place Sun-like star" }).waitFor();
-      // The Viewport ignores keys until its cursor exists (its first commit after entering).
-      await page.locator(".place-readout").waitFor();
       await page.keyboard.press("Escape");
       await page
         .getByRole("region", { name: "Place Sun-like star" })

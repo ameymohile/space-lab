@@ -243,12 +243,14 @@ const finite3 = (v: Body["positionM"]) =>
  * positions are only translated so the view centre sits at the origin and divided by a
  * common extent, in double precision, before they reach the GPU as float32. Zoom changes
  * the camera frustum, never the stored or uploaded positions' frame.
- * `onMerged` reports whether any labels are currently merged (for the legend).
+ * `onMerged` reports whether any labels are currently merged (for the legend), and
+ * `onRocheHidden` whether a drawn Roche ring lies entirely inside its primary's enlarged marker.
  */
 export function createPlate(
   canvas: HTMLCanvasElement,
   overlay: HTMLCanvasElement,
   onMerged: (merged: boolean) => void = () => {},
+  onRocheHidden: (hidden: boolean) => void = () => {},
 ) {
   const drawing = overlay.getContext("2d");
   const context = canvas.getContext("webgl2", { antialias: true });
@@ -569,6 +571,15 @@ export function createPlate(
       overlayLayers ?? { hz: false, roche: false, lagrange: false },
     );
     rings.update(sunOk ? { sx, sy, sz, cx, cy, cz, extent, px, ratio } : null, bodies, shown);
+    // A Roche ring whose fluid radius is within the primary's enhanced marker cannot be seen
+    // (the ring pass is behind the bodies); the legend says so. True scale never hides it.
+    onRocheHidden(
+      !trueScale &&
+        shown.roche.some((r) => {
+          const m = markers.find((k) => k.index === r.primary);
+          return m !== undefined && (r.fluidM / extent) * px <= m.radius;
+        }),
+    );
     renderer.autoClear = false;
     renderer.clear();
     renderer.render(under, camera);

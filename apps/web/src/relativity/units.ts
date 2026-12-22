@@ -1,0 +1,169 @@
+// Unit conversions, slider mappings, formatting and table resampling for the relativity page.
+// No relativity formulas live here (ADR-0003): r_s, rates, tides and the deflection come from the
+// engine. The only geometry is the thin-lens mapping of the distant observer, stated on the page.
+
+/** Speed of light, exact (NIST CODATA). */
+export const C_M_S = 299_792_458;
+/** GM of the Sun, JPL SSD astro_par (DE440); the same binary64 value lab.rs uses. */
+export const GM_SUN = 1.327_124_400_412_794_2e20;
+/**
+ * Mass of Sgr A* in solar masses: "M = 4.30 x 10^6 M_sun with a precision of about +-0.25%"
+ * (GRAVITY Collaboration 2022, A&A, arXiv:2112.07478 abstract, read 2026-12-22).
+ */
+export const SGR_A_MSUN = 4.3e6;
+export const STANDARD_G = 9.806_65;
+
+/**
+ * Converts a mass to the r_s argument the engine takes. This is a unit conversion: the engine's
+ * landmarks() returns r_s back, and the readouts display that value, not this one.
+ */
+export const rsFromMsun = (msun: number): number => (2 * GM_SUN * msun) / (C_M_S * C_M_S);
+export const gmFromMsun = (msun: number): number => GM_SUN * msun;
+
+/** A log-scaled slider: position 0..STEPS maps to min..max geometrically. */
+export const STEPS = 1000;
+export function toPos(value: number, min: number, max: number): number {
+  const v = Math.min(max, Math.max(min, value));
+  return Math.round((STEPS * Math.log(v / min)) / Math.log(max / min));
+}
+export function fromPos(pos: number, min: number, max: number): number {
+  return min * (max / min) ** (pos / STEPS);
+}
+
+const SUP: Record<string, string> = {
+  "-": "⁻",
+  "0": "⁰",
+  "1": "¹",
+  "2": "²",
+  "3": "³",
+  "4": "⁴",
+  "5": "⁵",
+  "6": "⁶",
+  "7": "⁷",
+  "8": "⁸",
+  "9": "⁹",
+};
+
+/** n significant figures; scientific "1.23 × 10⁶" outside 1e-3..1e5. */
+export function fmt(x: number, sig = 4): string {
+  if (!Number.isFinite(x)) return String(x);
+  if (x === 0) return "0";
+  const a = Math.abs(x);
+  if (a >= 1e-3 && a < 1e5) {
+    return Number(x.toPrecision(sig)).toLocaleString("en-US", { maximumFractionDigits: 10 });
+  }
+  const [raw, e] = x.toExponential(sig - 1).split("e");
+  // Trailing zeros are dropped, as in the fixed-point branch ("1 × 10¹⁰", "4.3 × 10⁶").
+  const m = String(Number(raw));
+  const exp = String(Number(e))
+    .split("")
+    .map((ch) => SUP[ch] ?? ch)
+    .join("");
+  return `${m} × 10${exp}`;
+}
+
+/** A length with a readable unit (m, km, au). */
+export function fmtLength(m: number): string {
+  const AU = 1.495_978_707e11;
+  if (m < 1e4) return `${fmt(m)} m`;
+  if (m < 1e10) return `${fmt(m / 1e3)} km`;
+  return `${fmt(m / AU)} au`;
+}
+
+/** An angle with a readable unit (degrees, arcminutes, arcseconds, microarcseconds). */
+export function fmtAngle(rad: number): string {
+  const deg = (rad * 180) / Math.PI;
+  if (deg >= 1) return `${fmt(deg, 3)}°`;
+  if (deg * 60 >= 1) return `${fmt(deg * 60, 3)}′`;
+  if (deg * 3600 >= 1e-3) return `${fmt(deg * 3600, 3)}″`;
+  return `${fmt(deg * 3.6e9, 3)} µas`;
+}
+
+// ---------- Deflection table (relativity-ui-v1) ----------
+
+/**
+ * The engine's table as uploaded to the GPU: ln α at u = ln(b/b_c − 1), uniform from uMin to uMax
+ * (worker.ts tableBOverBc). Interpolating ln α linearly in u has a measured relative error of
+ * 4.1e-5 at 512 samples (RELATIVITY.md, "Deflection table").
+ */
+export type LensTable = { lnAlpha: Float32Array; uMin: number; uMax: number };
+
+export function lensTable(bOverBc: Float64Array, alphaRad: Float64Array): LensTable {
+  const n = bOverBc.length;
+  const first = bOverBc[0];
+  const last = bOverBc[n - 1];
+  if (n < 2 || first === undefined || last === undefined)
+    throw new Error("Deflection table is empty");
+  const uMin = Math.log(first - 1);
+  const uMax = Math.log(last - 1);
+  const lnAlpha = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const a = alphaRad[i] ?? Number.NaN;
+    const q = bOverBc[i] ?? Number.NaN;
+    const expected = uMin + ((uMax - uMin) * i) / (n - 1);
+    if (!(a > 0) || Math.abs(Math.log(q - 1) - expected) > 1e-6 * Math.max(1, Math.abs(expected))) {
+      throw new Error(`Deflection table sample ${i} is not usable (b/b_c ${q}, alpha ${a})`);
+    }
+    lnAlpha[i] = Math.log(a);
+  }
+  return { lnAlpha, uMin, uMax };
+}
+
+/**
+ * Deflection at b/b_c. Captured (Infinity) below the table's first sample, 1 + 1e-6, where the
+ * ray loops more than twice and the table does not apply (and α is NaN exactly at b_c); the
+ * weak-field 2 r_s / b beyond its last, 1e4 (relative error below 7.7e-5 there).
+ */
+export function alphaAt(table: LensTable, q: number, bcOverRs: number): number {
+  const u = Math.log(q - 1);
+  if (!(u >= table.uMin)) return Number.POSITIVE_INFINITY;
+  if (u >= table.uMax) return 2 / (q * bcOverRs);
+  const n = table.lnAlpha.length;
+  const x = ((u - table.uMin) / (table.uMax - table.uMin)) * (n - 1);
+  const i = Math.min(n - 2, Math.floor(x));
+  const a0 = table.lnAlpha[i] ?? 0;
+  const a1 = table.lnAlpha[i + 1] ?? 0;
+  return Math.exp(a0 + (a1 - a0) * (x - i));
+}
+
+/** b_c / r_s = 3√3/2, from the engine's landmarks (criticalBM / rsM). */
+export type Geometry = { bcOverRs: number; distanceRs: number };
+
+/** Shadow angular radius for the distant observer: sin θ = b_c / D (straight-line geometry). */
+export const shadowRadiusRad = ({ bcOverRs, distanceRs }: Geometry): number =>
+  Math.asin(Math.min(1, bcOverRs / distanceRs));
+
+/**
+ * Einstein ring angular radius: the image angle θ at which a ray leaving the observer is bent by
+ * α(b) = θ onto the axis behind the black hole, with b = D sin θ. Bisection on b/b_c.
+ */
+export function einsteinRadiusRad(table: LensTable, g: Geometry): number {
+  const theta = (q: number) => Math.asin(Math.min(1, (q * g.bcOverRs) / g.distanceRs));
+  const f = (q: number) => alphaAt(table, q, g.bcOverRs) - theta(q);
+  let lo = 1 + 1.01e-6;
+  let hi = g.distanceRs / g.bcOverRs;
+  if (!(f(lo) > 0) || !(f(hi) < 0)) return Number.NaN;
+  for (let k = 0; k < 80; k++) {
+    const mid = 0.5 * (lo + hi);
+    if (f(mid) > 0) lo = mid;
+    else hi = mid;
+  }
+  return theta(0.5 * (lo + hi));
+}
+
+/** Half field of view of the lensing view: shows the shadow and the Einstein ring. */
+export function halfFov(shadow: number, einstein: number): number {
+  const want = Math.max(6 * shadow, Number.isFinite(einstein) ? 1.8 * einstein : 0);
+  return Math.min((60 * Math.PI) / 180, want);
+}
+
+// ---------- Tides ----------
+
+export type TideVerdict = "outside" | "inside";
+/** Where the tidal limit is reached relative to the horizon. */
+export const tideVerdict = (spaghettiM: number, rsM: number): TideVerdict =>
+  spaghettiM > rsM ? "outside" : "inside";
+export const VERDICT_TEXT: Record<TideVerdict, string> = {
+  outside: "You would be stretched apart outside the horizon.",
+  inside: "You would cross the horizon intact (tides only).",
+};

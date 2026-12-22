@@ -1,0 +1,93 @@
+# Scenario v2 (draft, TASK-0035; awaiting orchestrator review)
+
+Extends [Scenario v1](scenario-v1.md) for the worker-v1.3 builder and worker-v1.4 overlays.
+Everything in v1 still applies unless this page says otherwise: file and store limits, the
+untrusted-input rules, replay order, and the replay failure decision. Code:
+`apps/web/src/persistence/scenario.ts`.
+
+## Recipe
+
+```json
+{
+  "schema": "space-lab/scenario",
+  "version": 2,
+  "name": "Binary with a super-Earth",
+  "createdAt": "2026-12-22T00:00:00.000Z",
+  "appVersion": "0.2.0",
+  "preset": 2,
+  "edits": [
+    { "type": "addStar", "kind": 1, "positionM": [0, 0, 0], "velocityMS": [0, 0, 0] },
+    { "type": "addCompanion", "kind": 0, "host": "Star 1", "separationM": 3e12 },
+    { "type": "addBody", "template": 10, "host": "Star 1", "orbitM": 1.5e11, "massKg": null },
+    { "type": "setState", "name": "Super-Earth 1", "positionM": [1.4e11, 0, 0], "velocityMS": [0, 30000, 0] }
+  ],
+  "view": { "selected": "Super-Earth 1", "overlays": { "hz": true, "roche": false, "lagrange": true } }
+}
+```
+
+- `version` is 2. The encoder (`serializeScenario`, `exportScenario`, store writes) always
+  writes 2.
+- `preset` is 0, 1 or 2. Preset 2 is "Empty space", which starts with no bodies.
+- `edits` holds at most 64 edits: the three v1 edits plus four builder edits. Each builder edit
+  has exactly the fields of its worker-v1.3 request minus `id`. Body indices are replaced by
+  names, as in v1: `host` (a name) replaces the host index, and setState's `name` replaces its
+  `index`. Unknown and missing keys are rejected.
+  - `addStar { kind, positionM, velocityMS }`
+  - `addCompanion { kind, host, separationM }`
+  - `addBody { template, host, orbitM, massKg }`. `massKg` is required and may be `null`,
+    which means the template default.
+  - `setState { name, positionM, velocityMS }`
+- Numbers: `kind` is an integer from 0 to 5 and `template` an integer from 0 to 17 (wasm-v1.3
+  ids). `separationM`, `orbitM` and a non-null `massKg` are positive and finite. Vectors are
+  real JSON arrays of exactly three finite numbers, in m and m/s. `addStar` keeps z as written,
+  and the engine ignores it. As in v1, physical ranges such as template mass limits and contact
+  radii are left to the adapter at replay.
+- Body names that an edit or `view.selected` refers to have at most 64 Unicode code points.
+  The 80-code-point limit on the scenario `name` is unchanged, so v1 files still decode.
+- `view.overlays` is optional. When present it must have all three of `hz`, `roche` and
+  `lagrange`, each a boolean (worker-v1.4). Apply it after a successful replay, like the other
+  view fields.
+
+## Stepwise checks (structural only)
+
+The parser tracks the bodies present at each step, as the engine would:
+
+- Builder names: the engine names a new builder body `"<base> n"`, with the smallest n ≥ 1
+  that no current body uses (`label` in `crates/simulation-wasm/src/lab.rs`). The base is
+  `"Star"` for addStar and addCompanion, and the template name for addBody (`TEMPLATES`, for
+  example `"Earth"`, `"Super-Earth"`, `"Hot Jupiter"`). Names depend only on the names present,
+  so replaying the same edits from the same preset gives the same names. A removed name is
+  reused: after removing `Star 1`, the next star is `Star 1` again. Merges happen only while the
+  run advances, never during t = 0 replay, so they cannot rename anything. `TEMPLATE_BASE_NAMES`
+  copies the Rust list, and the persistence-unit test compares it with lab.rs.
+- The parser rejects: a host or name not present at that step; `addCompanion` whose host is not
+  a builder star (the catalog Sun is not one); `setState` on a body that no builder edit added
+  (catalog bodies, Nova) or under preset 1; `addPlanet` under preset 2; and any addition past
+  16 bodies (the engine's `MAX_BODIES`).
+- `removeBody` under presets 0 and 1 keeps the v1 rules (the Sun stays, at least two bodies
+  remain). Under preset 2 any present body can be removed, with no minimum, matching
+  `remove_body`.
+
+## v1 upgrade
+
+`migrate(value, 1)` is the identity, because a v1 recipe is a v2 recipe with `version: 1`.
+Validation then holds a v1 file to the v1 subset: preset 0 or 1, only setMass, addPlanet and
+removeBody, and no `view.overlays`. The result always has `version: 2`. Stored v1 rows are read
+back upgraded and are written as v2 the next time they are saved. The IndexedDB schema is
+unchanged (database version 1). Versions above 2 fail with "saved by a newer version of Space
+Lab".
+
+## Building a recipe from the edit log
+
+`recipeFromHistory(header, history): Result` is pure. `header` is
+`{ name, createdAt, appVersion, preset, view? }`, where `preset` is the preset before the first
+entry. `history` lists accepted steps in order. Each step is a recipe edit,
+`{ type: "loadPreset", preset }` (switches preset and clears the edits) or `{ type: "reset" }`
+(clears the edits). The function returns the same result shape as `parseScenario`, including
+the over-64-edits failure.
+
+## Replay
+
+Same as v1. Resolve each name against the latest snapshot just before sending its command, so
+`host` and setState's `name` become worker indices. Builder names come from the engine and the
+UI never assigns them. The UI-side replay of builder edits (`ui/replay.ts`) is a later task.

@@ -153,10 +153,11 @@ function Choose(props: {
             </p>
           ) : null}
           <p className="star-build">
-            <a href="#/">Build this star in the Lab</a>{" "}
+            <a href="#/">Back to the lab (your current run)</a>{" "}
             <span className="hint">
-              Opens the inner solar system lab. Use its Build panel to add a star, then set its mass
-              to {fmt(massMsun, 4)} M☉. The mass is not carried over automatically.
+              Returns to whatever run the lab has loaded. To build this star there, use its Build
+              panel to add a star, then set its mass to {fmt(massMsun, 4)} M☉. The mass is not
+              carried over automatically.
             </span>
           </p>
         </div>

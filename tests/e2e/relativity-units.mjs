@@ -130,3 +130,14 @@ test("halfFov: 6 shadows or 1.8 Einstein radii, capped at 60°", () => {
   assert.equal(units.halfFov(0.01, Number.NaN), 6 * 0.01);
   assert.equal(units.halfFov(0.5, 1), Math.PI / 3);
 });
+
+test("describeShadow: an unchanged height reads 'the same height as' (TASK-0104, WALKTHROUGH-0100 L1)", () => {
+  const r = 3 * Math.sqrt(3); // the non-spinning shadow radius in GM/c²
+  // 6.9% narrower, same height, centred: the a* = 0.9 face-on-ish case from the walkthrough.
+  const words = units.describeShadow({ left: -r * 0.931, right: r * 0.931, top: r, bottom: -r }, r);
+  assert.match(words, /6\.9% narrower and the same height as the non-spinning shadow/);
+  assert.doesNotMatch(words, /same height than/);
+  // A changed height keeps "than".
+  const taller = units.describeShadow({ left: -r, right: r, top: 1.1 * r, bottom: -1.1 * r }, r);
+  assert.match(taller, /10% taller than the non-spinning shadow/);
+});

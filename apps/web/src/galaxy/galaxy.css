@@ -46,6 +46,19 @@
   border: 0;
 }
 
+.gal-speed {
+  display: grid;
+  gap: var(--s1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gal-speed-options {
+  display: flex;
+  flex-wrap: wrap;
+}
+
 .gal-legend legend {
   width: 100%;
   margin-bottom: var(--s1);

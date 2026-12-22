@@ -175,3 +175,36 @@ test("a lab.wasm without the galaxy-v1 exports is refused by name", async () => 
   assert.equal(replies[0].ok, false);
   assert.match(replies[0].message, /gal_reset/);
 });
+
+// TASK-0104 (WALKTHROUGH-0100 M5): playback rate and the following camera are presentation only.
+test("playback rate: speed factor, slow motion within ±200 Myr of the first pericentre", async () => {
+  const { cameraFitKpc, PLAY_SECONDS, playbackRate, SLOW_FACTOR, SLOW_WINDOW_MYR, SPEEDS } =
+    await import("../../apps/web/src/galaxy/playback.ts");
+  assert.equal(SLOW_WINDOW_MYR, 200);
+  assert.deepEqual(
+    SPEEDS.map((s) => [s.id, s.factor]),
+    [
+      ["slow", 0.25],
+      ["normal", 1],
+      ["fast", 2],
+    ],
+  );
+  const base = 1700 / PLAY_SECONDS;
+  // Far from pericentre: the speed factor alone.
+  for (const { factor } of SPEEDS) {
+    const r = playbackRate({ endMyr: 1700, factor, slowNear: true, tMyr: 1000, periMyr: 200 });
+    assert.equal(r.slowed, false);
+    assert.equal(r.myrPerS, base * factor);
+  }
+  // Inside the window (both edges included), slowed; with the option off, not.
+  for (const t of [0, 200, 400]) {
+    const r = playbackRate({ endMyr: 1700, factor: 1, slowNear: true, tMyr: t, periMyr: 200 });
+    assert.equal(r.slowed, true, `t = ${t}`);
+    assert.equal(r.myrPerS, base * SLOW_FACTOR);
+  }
+  const off = playbackRate({ endMyr: 1700, factor: 1, slowNear: false, tMyr: 200, periMyr: 200 });
+  assert.deepEqual(off, { myrPerS: base, slowed: false });
+  // Camera fit: both disks at small separation, 1.6 × separation once they are far apart.
+  assert.equal(cameraFitKpc(15, 10), 120);
+  assert.equal(cameraFitKpc(15, 500), 800);
+});

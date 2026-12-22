@@ -240,7 +240,8 @@ export function describeShadow(e: Extent, circleRadius: number): string {
   const out = [
     `The shadow is ${fmt(width, 4)} GM/c² wide and ${fmt(height, 4)} GM/c² tall: ` +
       `${change(width / across, "wider", "narrower", "the same width")} and ` +
-      `${change(height / across, "taller", "shorter", "the same height")} than the non-spinning ` +
+      // "the same height as", but "7% taller than" (TASK-0104, WALKTHROUGH-0100 L1).
+      `${change(height / across, "taller than", "shorter than", "the same height as")} the non-spinning ` +
       `shadow, a circle ${fmt(across, 4)} GM/c² across.`,
   ];
   if (Math.abs(offset) < 0.01) {

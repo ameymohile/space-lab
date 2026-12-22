@@ -23,12 +23,12 @@ import {
   timeStepMyr,
   type Vec3,
 } from "./physics";
+import { cameraFitKpc, playbackRate, SLOW_WINDOW_MYR, SPEEDS, type SpeedId } from "./playback";
 
 // TASK-0058 "Galaxy collisions" (#/galaxies). Two disks of test particles around two point-mass
 // galaxies (galaxy-v1, computed in Rust in a worker). The page only issues reset and step
 // commands, draws copies of the frames and derives the text summary from them.
 
-const PLAY_SECONDS = 25;
 const STEPS_MYR = [50, 500] as const;
 const RESET_DELAY_MS = 300;
 const PREDICTION = "Two-body prediction (Kepler)";
@@ -181,6 +181,12 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
   const [error, setError] = useState("");
   const [show, setShow] = useState<[boolean, boolean]>([true, true]);
   const [announcement, setAnnouncement] = useState("");
+  // TASK-0104 (WALKTHROUGH-0100 M5): playback speed, slow motion near pericentre, camera follow.
+  const [speed, setSpeed] = useState<SpeedId>("normal");
+  const [slowNear, setSlowNear] = useState(true);
+  const [follow, setFollow] = useState(true);
+  const playRef = useRef({ speed, slowNear });
+  playRef.current = { speed, slowNear };
   // Bumped by every reset, so frames from an older run are dropped.
   const generation = useRef(0);
   const infoRef = useRef(info);
@@ -284,16 +290,33 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
     let live = true;
     let last = performance.now();
     let raf = 0;
+    // Simulated time owed to the display; whole steps are taken once it reaches one time step,
+    // so a slow rate shows the same steps more slowly instead of changing them.
+    let owed = 0;
     const tick = async () => {
       const i = infoRef.current;
       if (!live || !i) return;
       const now = performance.now();
-      const rate = i.endMyr / PLAY_SECONDS;
-      const want = Math.min(0.25, (now - last) / 1000) * rate;
+      const before = frameRef.current?.timeMyr ?? 0;
+      const { speed: id, slowNear: slow } = playRef.current;
+      const factor = SPEEDS.find((s) => s.id === id)?.factor ?? 1;
+      const { myrPerS } = playbackRate({
+        endMyr: i.endMyr,
+        factor,
+        slowNear: slow,
+        tMyr: before,
+        periMyr: i.periMyr,
+      });
+      owed += Math.min(0.25, (now - last) / 1000) * myrPerS;
       last = now;
+      const steps = Math.floor(owed / i.dtMyr);
+      if (steps < 1) {
+        raf = requestAnimationFrame(() => void tick());
+        return;
+      }
+      owed -= steps * i.dtMyr;
       try {
-        const before = frameRef.current?.timeMyr ?? 0;
-        const f = await advanceRef.current(want);
+        const f = await advanceRef.current(steps * i.dtMyr);
         if (!live) return;
         if (f && before < i.periMyr && f.timeMyr >= i.periMyr) {
           setAnnouncement(`First pericentre passed at about ${myr(i.periMyr)}.`);
@@ -339,9 +362,19 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
   const atEnd = info !== null && frame !== null && frame.timeMyr >= info.endMyr - info.dtMyr / 2;
   const ready = !busy && info !== null && frame !== null;
   // Default camera distance: both galaxies in view at the start of the run.
-  const fitKpc = info
-    ? Math.round(Math.max(8 * info.params.diskRKpc, 1.6 * info.startKpc))
-    : 8 * params.diskRKpc;
+  const fitKpc = info ? cameraFitKpc(info.params.diskRKpc, info.startKpc) : 8 * params.diskRKpc;
+  // Following: the camera stands back in proportion to what the current separation needs.
+  const cameraScale =
+    follow && info && frame ? cameraFitKpc(info.params.diskRKpc, frame.separationKpc) / fitKpc : 1;
+  const shownRate = info
+    ? playbackRate({
+        endMyr: info.endMyr,
+        factor: SPEEDS.find((s) => s.id === speed)?.factor ?? 1,
+        slowNear,
+        tMyr: frame?.timeMyr ?? 0,
+        periMyr: info.periMyr,
+      })
+    : null;
   const viewLabel =
     frame && info
       ? `Time ${myr(frame.timeMyr)}, separation ${fmt(frame.separationKpc, 3)} kpc.`
@@ -367,7 +400,22 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
         </h2>
         <div className="gal-layout">
           <div className="gal-stage">
-            <GalaxyView frame={frame} show={show} fitKpc={fitKpc} label={viewLabel} />
+            <GalaxyView
+              frame={frame}
+              show={show}
+              fitKpc={fitKpc}
+              scale={cameraScale}
+              label={viewLabel}
+            />
+            <label className="gal-toggle">
+              <input
+                type="checkbox"
+                checked={follow}
+                onChange={(e) => setFollow(e.target.checked)}
+              />
+              Camera follows the encounter (centred on the centre of mass, widens as the galaxies
+              separate)
+            </label>
             <fieldset className="gal-legend">
               <legend className="rel-field-title">
                 Disks <Tag>Art: tint and shape mark the disk of origin</Tag>
@@ -432,6 +480,38 @@ function Ready({ engine }: { engine: GalaxyEngine }) {
                 Restart
               </button>
             </fieldset>
+            {reduced ? null : (
+              <fieldset className="gal-speed">
+                <legend className="rel-field-title">Playback</legend>
+                <div role="radiogroup" aria-label="Playback speed" className="gal-speed-options">
+                  {SPEEDS.map((s) => (
+                    <label key={s.id} className="gal-toggle">
+                      <input
+                        type="radio"
+                        name="gal-speed"
+                        value={s.id}
+                        checked={speed === s.id}
+                        onChange={() => setSpeed(s.id)}
+                      />
+                      {s.label} {s.factor === 1 ? "" : `(${s.factor}×)`}
+                    </label>
+                  ))}
+                </div>
+                <label className="gal-toggle">
+                  <input
+                    type="checkbox"
+                    checked={slowNear}
+                    onChange={(e) => setSlowNear(e.target.checked)}
+                  />
+                  Slow down near the first pericentre (±{SLOW_WINDOW_MYR} Myr)
+                </label>
+                <p className="hint gal-rate">
+                  {shownRate
+                    ? `Playback: ${fmt(shownRate.myrPerS, 3)} Myr per second${shownRate.slowed ? ", slowed near the first pericentre" : ""}. The time step of the run stays the same.`
+                    : "Playback: …"}
+                </p>
+              </fieldset>
+            )}
             {reduced ? (
               <p className="hint">
                 Your system asks for reduced motion, so the view does not play by itself. Use the

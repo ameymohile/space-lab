@@ -61,6 +61,11 @@ type Experiment = {
   focus: (snapshot: Snapshot | null) => string | null;
   apply: (ops: Ops) => Promise<EditResult>;
   observe: (baseline: Snapshot | null, now: Snapshot | null) => Observation[];
+  /**
+   * TASK-0104 (WALKTHROUGH-0100 M4): the verdict waits until the run has covered this span, so
+   * the learner predicts, runs, then compares. `span` completes "…once the run has covered …".
+   */
+  reveal: { span: string; reached: (now: Snapshot | null) => boolean };
 };
 
 const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -69,6 +74,11 @@ const refuse = (message: string): EditResult => ({ ok: false, code: "invalid", m
 const find = (s: Snapshot | null, name: string): Body | undefined =>
   s?.bodies.find((b) => b.name === name);
 const NOT_THERE = "Not in the system";
+const YEAR_DAYS = 365.25;
+/** The span is covered once the run (restarted at day 0 by the experiment) has reached `days`. */
+const after = (days: number) => (now: Snapshot | null) =>
+  now !== null && now.elapsedS >= days * DAY_S;
+const EARTH_ORBIT = { span: "one Earth orbit (365 days)", reached: after(YEAR_DAYS) };
 
 const auText = (b: Body | undefined): string =>
   b
@@ -132,6 +142,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
       { id: "escape", label: "Earth flies off into space" },
     ],
     expected: "same-orbit",
+    reveal: EARTH_ORBIT,
     focus: () => "Earth",
     apply: ({ sim, index }) => {
       const i = index("Sun");
@@ -177,6 +188,10 @@ export const EXPERIMENTS: readonly Experiment[] = [
       { id: "slight", label: "Orbits change only slightly over decades" },
     ],
     expected: "slight",
+    reveal: {
+      span: "12 years, about one orbit of Jupiter",
+      reached: after(12 * YEAR_DAYS),
+    },
     focus: () => "Jupiter",
     apply: ({ sim, index }) => {
       const i = index("Jupiter");
@@ -224,6 +239,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
       { id: "saturn", label: "Saturn moves into Jupiter’s place" },
     ],
     expected: "earth-same",
+    reveal: EARTH_ORBIT,
     focus: () => "Saturn",
     apply: ({ sim, index }) => {
       const i = index("Jupiter");
@@ -261,6 +277,19 @@ export const EXPERIMENTS: readonly Experiment[] = [
       { id: "crash", label: "It falls into the Sun" },
     ],
     expected: "passes",
+    reveal: {
+      span: "the rogue planet’s closest approach to the Sun",
+      // Past closest approach once it moves away from the Sun: (r − r☉) · (v − v☉) > 0.
+      reached: (now) => {
+        const name = rogueName(now);
+        const rogue = name ? find(now, name) : undefined;
+        const sun = primary(now);
+        if (!rogue || !sun) return false;
+        const r = sub(rogue.positionM, sun.positionM);
+        const v = sub(rogue.velocityMS, sun.velocityMS);
+        return r[0] * v[0] + r[1] * v[1] + r[2] * v[2] > 0;
+      },
+    },
     focus: rogueName,
     apply: async ({ sim, index }) => {
       const template = sim.state.templates.find((t) => t.id === JUPITER_TEMPLATE);
@@ -306,7 +335,7 @@ export const EXPERIMENTS: readonly Experiment[] = [
 type Status =
   | { kind: "idle" }
   | { kind: "running" }
-  | { kind: "done"; baseline: Snapshot | null; predicted: string | null }
+  | { kind: "done"; baseline: Snapshot | null; predicted: string | null; revealed: boolean }
   | { kind: "failed"; message: string };
 
 export type ExperimentsProps = {
@@ -450,16 +479,34 @@ const ExperimentCard = memo(function ExperimentCard({
       }
       focusResult.current = true;
       landing = resultId(x.id);
-      setStatus({ kind: "done", baseline, predicted: prediction });
+      setStatus({ kind: "done", baseline, predicted: prediction, revealed: false });
       const focus = x.focus(sim.latestSnapshot());
       if (focus) onSelect(focus);
       sim.announce(
-        `Experiment ready: ${x.question}. Run restarted at day 0, paused. Press Play to watch, or Reset to undo.`,
+        `Experiment ready: ${x.question}. Run restarted at day 0, paused. The verdict appears once the run has covered ${x.reveal.span}. Press Play to watch, or Reset to undo.`,
       );
     } finally {
       onBusy(false, landing);
     }
   };
+
+  // Once shown, the verdict stays for this run. `focus` moves focus to it (an early compare: the
+  // button that was pressed goes away); a span reached during playback only announces it.
+  const focusVerdict = useRef(false);
+  const reveal = (focus: boolean) => {
+    focusVerdict.current = focus;
+    setStatus((s) => (s.kind === "done" && !s.revealed ? { ...s, revealed: true } : s));
+    if (!focus) {
+      const predicted = status.kind === "done" ? status.predicted : prediction;
+      getSim().announce(`${x.question}: ${feedback(x, predicted)}`);
+    }
+  };
+  const revealed = status.kind === "done" && status.revealed;
+  useEffect(() => {
+    if (!revealed || !focusVerdict.current) return;
+    focusVerdict.current = false;
+    document.getElementById(verdictId(x.id))?.focus();
+  }, [revealed, x.id]);
 
   const gateId = `${uid}-gate`;
   const disabled = !gate.editable || running;
@@ -509,17 +556,58 @@ const ExperimentCard = memo(function ExperimentCard({
           <h4 id={resultId(x.id)} tabIndex={-1}>
             What happened
           </h4>
-          <p>{feedback(x, status.predicted)}</p>
+          {status.revealed ? (
+            <p id={verdictId(x.id)} className="experiment-verdict" tabIndex={-1}>
+              {feedback(x, status.predicted)}
+            </p>
+          ) : (
+            <Pending experiment={x} onReveal={reveal} />
+          )}
           <p className="hint">
             Values below update while the run plays. Press Play to watch, or Reset to undo.
           </p>
           <Observations experiment={x} baseline={status.baseline} />
-          {entry && <Science entry={entry} />}
+          {entry && status.revealed && <Science entry={entry} />}
         </div>
       )}
     </details>
   );
 });
+
+const verdictId = (id: string) => `experiment-verdict-${id}`;
+
+/**
+ * Before the verdict (M4): names the span the run has to cover and offers an early compare.
+ * Reads the snapshot to notice when the span is reached, then reveals without moving focus.
+ */
+function Pending({
+  experiment: x,
+  onReveal,
+}: {
+  experiment: Experiment;
+  onReveal: (focus: boolean) => void;
+}) {
+  const now = useSnapshot();
+  const reached = x.reveal.reached(now);
+  // Armed by a snapshot that has not reached the span, so a snapshot left over from the run
+  // before the experiment can never reveal it.
+  const armed = useRef(false);
+  if (!reached) armed.current = true;
+  useEffect(() => {
+    if (reached && armed.current) onReveal(false);
+  }, [reached, onReveal]);
+  return (
+    <div className="experiment-pending">
+      <p>
+        The verdict and the explanation appear once the run has covered {x.reveal.span}. Press Play
+        to watch it happen, or compare now.
+      </p>
+      <button type="button" className="btn" onClick={() => onReveal(true)}>
+        Compare with my prediction
+      </button>
+    </div>
+  );
+}
 
 /** The live values of a finished experiment: the only part of a card that reads the snapshot. */
 function Observations({

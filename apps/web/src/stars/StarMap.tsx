@@ -607,16 +607,21 @@ function createEngine(
       return box;
     };
 
+    // The Sun's label first, so it always wins label space: it is how a learner finds home
+    // (TASK-0104, WALKTHROUGH-0100 L3).
+    const sunAt = toScreen(new Vector3(0, 0, 0));
+    const sunBox = sunAt ? label("Sun", sunAt.x, sunAt.y, "#f5f1e8", 600) : undefined;
+    // For tests: whether the Sun's label found room ("off-screen" when the Sun is not in view).
+    host.dataset.sunLabel = sunAt ? (sunBox ? "shown" : "hidden") : "off-screen";
     // Ring labels at the RA 0h side of each ring.
     for (const r of ringsFor(extentPc)) {
       const at = toScreen(new Vector3(r, 0, 0));
       if (at) label(`${r} pc`, at.x, at.y, "#aab7c9", 400);
     }
-    const sunAt = toScreen(new Vector3(0, 0, 0));
     const pole = toScreen(new Vector3(0, extentPc, 0));
     if (pole) label("North celestial pole", pole.x, pole.y, "#aab7c9", 400);
 
-    // Selection first so it always wins label space, then by rank.
+    // Then the selection, so it wins the remaining label space, then by rank.
     const order = [...stars].sort(
       (a, b) =>
         Number(b.id === selectedId) - Number(a.id === selectedId) || a.labelRank - b.labelRank,
@@ -656,7 +661,6 @@ function createEngine(
       const box = label(s.name, at.x, at.y, active ? "#ffc36b" : "#e6ebf3", active ? 650 : 500);
       screen.push(box ? { id: s.id, ...at, box } : { id: s.id, ...at });
     }
-    if (sunAt) label("Sun", sunAt.x, sunAt.y, "#f5f1e8", 600);
     onSelectedAt(selectedPoint);
     onDrawn(drawnPoints);
   }

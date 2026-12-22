@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
+import { runHciSceneTests } from "./hci-scene.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
@@ -207,6 +208,7 @@ try {
   // TASK-0030: builder flow from Empty space (fresh page).
   if (ready) await runBuilderTests({ browser, url, step });
   if (ready) await runOverlayTests({ browser, url, step });
+  if (ready) await runHciSceneTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

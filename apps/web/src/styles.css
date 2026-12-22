@@ -1392,3 +1392,21 @@ input[type="radio"] {
   font-variant-numeric: tabular-nums;
 }
 /* ---------- end TASK-0030 ---------- */
+
+/* ---------- TASK-0038: star age control ---------- */
+.star-age {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s2);
+  border-top: 1px solid var(--edge);
+}
+.star-age h4 {
+  margin: 0;
+  font: 600 0.875rem var(--sans);
+  color: var(--text);
+}
+.star-age input[type="range"] {
+  width: 100%;
+  min-height: 24px;
+}
+/* ---------- end TASK-0038 ---------- */

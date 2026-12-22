@@ -182,7 +182,11 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         }
         if (taken === 0 || !current.runnable() || deps.now() - now >= TICK_BUDGET_MS) break;
       }
-      if (merges.length > 0) deps.post({ type: "merged", merges });
+      if (merges.length > 0) {
+        // worker-v1.5: a merge can clamp or reset an aged star's age (max code over the call).
+        const ageClamped = current.ageClamped();
+        deps.post({ type: "merged", merges, ...(ageClamped ? { ageClamped } : {}) });
+      }
       if (failure && !failure.ok) {
         // Committed steps before the failure are kept by the ABI; report that last valid state.
         const code = failure.code === "encounter" ? "encounter" : "numerical";
@@ -297,7 +301,9 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return;
       }
       halt = null;
-      deps.post({ type: "edit", id, ok: true });
+      // worker-v1.5: only a mass edit can clamp or reset an aged star's age; 0 is omitted.
+      const ageClamped = current.ageClamped();
+      deps.post({ type: "edit", id, ok: true, ...(ageClamped ? { ageClamped } : {}) });
       sendSnapshot(snapshot);
     } catch (err) {
       fatal(err);
@@ -332,6 +338,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return edit(cmd.id, (l) => l.addBody(cmd.template, cmd.host, cmd.orbitM, cmd.massKg));
       case "setState":
         return edit(cmd.id, (l) => l.setState(cmd.index, cmd.positionM, cmd.velocityMS));
+      case "setStarAge":
+        return edit(cmd.id, (l) => l.setStarAge(cmd.index, cmd.ageS));
     }
   };
 

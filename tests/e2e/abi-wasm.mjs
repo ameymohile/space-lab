@@ -447,3 +447,35 @@ test("worker-v1.3 on the real engine: merged event, then a paused snapshot and a
   assert.equal(moved.elapsedS, 0);
   assert.equal(moved.bodies[1].velocityMS[1] > 0, true);
 });
+
+test("v1.5 on the real engine: a Sun-like star aged 4.57 Gyr matches wasm-v1.7", async () => {
+  const GYR = 1e9 * 365.25 * DAY;
+  const { lab } = await ready();
+  lab.loadPreset(EMPTY);
+  assert.deepEqual(lab.addStar(1, [0, 0, 0], [0, 0, 0]), { ok: true });
+  assert.deepEqual(lab.addBody(10, 0, AU, null), { ok: true });
+  const young = lab.snapshot().bodies[0];
+  assert.equal(young.ageS, 0);
+  assert.equal(young.endState, "whiteDwarf");
+  near(young.msLifetimeS / GYR, 11.0031, 1e-4, "t_MS");
+  assert.deepEqual(lab.setStarAge(0, 4.57 * GYR), { ok: true });
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  const star = s.bodies[0];
+  assert.equal(star.stellarProvenance, "evolved");
+  near(star.luminosityW / 3.828e26, 0.955962, 1e-5, "L");
+  assert.ok(star.luminosityW > young.luminosityW, "an aged star is brighter");
+  assert.equal(s.elapsedS, 0);
+  const late = lab.setStarAge(0, 12 * GYR);
+  assert.equal(late.ok, false);
+  assert.match(late.message, /Older than this star's main-sequence lifetime \(11 Gyr\)/);
+  const planet = lab.setStarAge(1, GYR);
+  assert.match(planet.message, /Only generated main-sequence stars/);
+  // 2 Msun: the age clamps to t_MS(2 Msun) and the mass edit reports it.
+  assert.deepEqual(lab.setMass(0, 2 * 1.988_409_870_7e30), { ok: true });
+  assert.equal(lab.ageClamped(), "clamped");
+  lab.loadPreset(0);
+  assert.equal(lab.snapshot().bodies[0].endState, "whiteDwarf", "present-day Sun");
+  assert.equal(lab.snapshot().bodies[0].ageS, null);
+  assert.match(lab.setStarAge(0, GYR).message, /present-day Sun uses observed values/);
+});

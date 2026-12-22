@@ -98,7 +98,7 @@ export type FlowSim = {
     name: string,
     positionM: Vec3,
     velocityMS: Vec3,
-    text?: string,
+    opts?: { quiet?: boolean; text?: string | undefined },
   ) => Promise<EditResult>;
   latestSnapshot: () => { bodies: readonly Body[] } | null;
   announce: (text: string) => void;
@@ -138,13 +138,9 @@ export async function placeBody(
     sim.announce(message);
     return { ok: false, message };
   }
-  const placed = await sim.setState(
-    index,
-    body.name,
-    positionM,
-    velocityMS,
-    `${body.name} placed ${auText(orbitM)} au from ${hostName} with the velocity you set. Run restarted at day 0, paused.`,
-  );
+  const placed = await sim.setState(index, body.name, positionM, velocityMS, {
+    text: `${body.name} placed ${auText(orbitM)} au from ${hostName} with the velocity you set. Run restarted at day 0, paused.`,
+  });
   if (!placed.ok) {
     const message = `${body.name} was added on a circular orbit ${auText(orbitM)} au from ${hostName}, but the placed velocity was not applied. ${placed.message}`;
     sim.announce(message);

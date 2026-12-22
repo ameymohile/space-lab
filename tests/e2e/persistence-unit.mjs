@@ -656,6 +656,34 @@ test("recipeFromHistory builds a validated v2 recipe from the edit log", () => {
   assert.ok(S.recipeFromHistory(header, [...Array(70).fill(mass), { type: "reset" }, mass]).ok);
 });
 
+test("setStarAge (worker-v1.5) names a builder star and a non-negative age", () => {
+  const age = (name, ageS) => ({ type: "setStarAge", name, ageS });
+  const recipe = { ...empty, edits: [star(1), body(10), age("Star 1", 1.44e17), age("Star 1", 0)] };
+  assert.deepEqual(parseScenario(recipe), { ok: true, value: recipe });
+  const built = S.recipeFromHistory({ ...base, preset: 0 }, [
+    { type: "loadPreset", preset: 2 },
+    star(1),
+    age("Star 1", 1e17),
+  ]);
+  assert.ok(built.ok);
+  assert.deepEqual(built.value.edits.at(-1), age("Star 1", 1e17));
+  for (const [edit, pattern] of [
+    [age("Super-Earth 1", 1e17), /not a builder star/],
+    [age("Star 2", 1e17), /"Star 2", which is not in the system/],
+    [age("Star 1", -1), /0 or more/],
+    [age("Star 1", Number.NaN), /0 or more/],
+    [age("Star 1", Infinity), /0 or more/],
+    [age("Star 1", "1e17"), /0 or more/],
+    [{ type: "setStarAge", name: "Star 1" }, /0 or more/],
+    [{ ...age("Star 1", 1), index: 0 }, /"index"/],
+  ]) {
+    invalid({ ...empty, edits: [star(1), body(10), edit] }, pattern);
+  }
+  // The catalog Sun is not a builder star, and version 1 files cannot hold the edit.
+  invalid({ ...base, edits: [age("Sun", 1e17)] }, /not a builder star/);
+  invalid({ ...base, version: 1, edits: [age("Sun", 1e17)] }, /version 1/);
+});
+
 // ---------- store ----------
 
 async function rejectsWith(promise, code, pattern = /\.$/) {

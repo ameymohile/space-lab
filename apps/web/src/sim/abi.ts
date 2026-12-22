@@ -4,12 +4,13 @@ import type {
   Body,
   BodyKind,
   DerivedValues,
+  EndState,
   Overlays,
   Snapshot,
   StellarProvenance,
   Vec3,
 } from "../model";
-import type { BuilderOption, FailureCode, Limits, Merge, Preset } from "./protocol";
+import type { AgeClamped, BuilderOption, FailureCode, Limits, Merge, Preset } from "./protocol";
 
 /** Status codes returned by mutating exports. */
 export const Status = { ok: 0, invalid: 1, encounter: 2, numerical: 3, notReady: 4 } as const;
@@ -75,6 +76,10 @@ export type LabExports = Readonly<{
   lab_roche_limit: (primary: number, satellite: number, rigid: number) => number;
   lab_lagrange: (primary: number, secondary: number, point: number, axis: number) => number;
   lab_lagrange_stable: (primary: number, secondary: number) => number;
+  // wasm-v1.7 star age and end state
+  lab_set_star_age: (index: number, ageS: number) => number;
+  lab_star_age_clamped: () => number;
+  lab_end_state: (index: number) => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -124,6 +129,9 @@ const FUNCTION_EXPORTS = [
   "lab_roche_limit",
   "lab_lagrange",
   "lab_lagrange_stable",
+  "lab_set_star_age",
+  "lab_star_age_clamped",
+  "lab_end_state",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -146,6 +154,7 @@ export type Operation =
   | "addCompanion"
   | "addBody"
   | "setState"
+  | "setStarAge"
   | "step";
 
 export type Outcome = { ok: true } | { ok: false; code: FailureCode; message: string };
@@ -167,6 +176,8 @@ const INVALID_MESSAGES: Record<Operation, string> = {
     "That body could not be added. Check that the mass is within the stated range, that the orbit is wider than the host and the body, and that the system has fewer than 16 bodies. The run is unchanged.",
   setState:
     "That body's starting position or velocity cannot be changed. Only bodies you added can be moved, and not in the JPL Horizons system. The run is unchanged.",
+  setStarAge:
+    "Only generated main-sequence stars can be aged, from 0 up to their main-sequence lifetime. The run is unchanged.",
   step: "The simulation refused the step request. Pause and reset to start again.",
 };
 
@@ -210,7 +221,7 @@ export function outcome(status: number, op: Operation): Outcome {
   }
 }
 
-const notInteger: Outcome = {
+const notInteger: Outcome & { ok: false } = {
   ok: false,
   code: "invalid",
   message: "That body does not exist. The run is unchanged.",
@@ -239,6 +250,8 @@ const FIELD = {
   kind: 10,
   originId: 11,
   generated: 12,
+  age: 13,
+  msLifetime: 14,
 } as const;
 
 /** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5, field 9 albedo from TASK-0034). */
@@ -258,12 +271,29 @@ const DERIVED = {
 /** `lab_body` field 10, in order. */
 const KINDS: readonly BodyKind[] = ["star", "planet", "moon", "small", "blackHole"];
 /** `lab_derived` field 8, in order. */
-const PROVENANCE: readonly StellarProvenance[] = ["observed", "zeroAgeFit"];
+const PROVENANCE: readonly StellarProvenance[] = ["observed", "zeroAgeFit", "evolved"];
+/** `lab_end_state` 1-4, in order (0 is "not applicable", read as null). */
+const END_STATES: readonly EndState[] = [
+  "whiteDwarf",
+  "whiteDwarfOrNeutronStar",
+  "neutronStar",
+  "neutronStarOrBlackHole",
+];
+/** `lab_star_age_clamped` 1-2 (0, kept, is omitted). */
+const AGE_CLAMPED: readonly AgeClamped[] = ["clamped", "reset"];
+/** Builder star kinds that can be aged (wasm-v1.7: kinds 0-3; 4 is the present-day Sun). */
+const AGEABLE_KINDS = 4;
+/** Julian year of 365.25 days, for the Gyr in readable messages. */
+export const SECONDS_PER_GYR = 1e9 * 365.25 * 86_400;
+const gyrText = (s: number): string => String(Number((s / SECONDS_PER_GYR).toPrecision(4)));
 
 /** Field 11 is a small non-negative integer id; anything else (NaN: no template) is null. */
 const originIdOf = (v: number): number | null => (isIndex(v) ? v : null);
 /** Field 9 may not exist yet (TASK-0034): NaN or a value outside [0, 1] reads as null. */
 const albedoOf = (v: number): number | null => (Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
+
+const endStateOf = (v: number): EndState | null =>
+  v === 0 || Number.isNaN(v) ? null : (END_STATES[v - 1] as EndState);
 
 /** A non-finite value becomes null (contract: NaN becomes null). */
 const orNull = (v: number): number | null => (Number.isFinite(v) ? v : null);
@@ -286,6 +316,13 @@ export type Lab = Readonly<{
   /** `massKg` null uses the template default. */
   addBody: (template: number, host: number, orbitM: number, massKg: number | null) => Outcome;
   setState: (index: number, positionM: Vec3, velocityMS: Vec3) => Outcome;
+  /**
+   * worker-v1.5: sets a generated main-sequence star's age (s) and rebuilds from t = 0. INVALID
+   * gets a reason read from the body (not a builder star, past t_MS, outside the mass range).
+   */
+  setStarAge: (index: number, ageS: number) => Outcome;
+  /** What the last committed edit or step did to an aged star's age; null when kept. */
+  ageClamped: () => AgeClamped | null;
   /** Substep statistics of the most recent step call (wasm-v1.4). */
   substeps: () => { max: number; minS: number | null };
   /**
@@ -387,8 +424,37 @@ export function createLab(x: LabExports): Lab {
       stellarProvenance: Number.isNaN(provenance)
         ? null
         : (PROVENANCE[provenance] as StellarProvenance),
+      ageS: orNull(x.lab_body(index, FIELD.age)),
+      msLifetimeS: orNull(x.lab_body(index, FIELD.msLifetime)),
+      // 0 (not applicable) is null; an unknown code stays undefined so validation rejects it.
+      endState: endStateOf(x.lab_end_state(index)),
       derived: derivedValues(index),
     };
+  };
+
+  /** Why lab_set_star_age said INVALID, from what the body reports (wasm-v1.7 statuses). */
+  const starAgeRefusal = (index: number, ageS: number): string => {
+    const unchanged = "The run is unchanged.";
+    if (index >= x.lab_body_count()) return notInteger.message;
+    const kind = KINDS[x.lab_body(index, FIELD.kind)];
+    const starKind = x.lab_body(index, FIELD.originId);
+    const builderStar =
+      kind === "star" &&
+      x.lab_body(index, FIELD.generated) === 1 &&
+      isIndex(starKind) &&
+      starKind < AGEABLE_KINDS;
+    if (!builderStar) {
+      return `Only generated main-sequence stars can be aged. The present-day Sun uses observed values, and a black hole is already a stellar remnant. ${unchanged}`;
+    }
+    const lifetime = x.lab_body(index, FIELD.msLifetime);
+    if (!Number.isFinite(lifetime)) {
+      return `This star's mass is outside the model's mass range (0.1 to 100 solar masses), so it cannot be aged. ${unchanged}`;
+    }
+    if (ageS < 0) return `Enter an age of 0 or more. ${unchanged}`;
+    if (ageS > lifetime) {
+      return `Older than this star's main-sequence lifetime (${gyrText(lifetime)} Gyr). Choose an age from 0 to ${gyrText(lifetime)} Gyr. ${unchanged}`;
+    }
+    return INVALID_MESSAGES.setStarAge;
   };
 
   const merges = (): Merge[] => {
@@ -577,6 +643,17 @@ export function createLab(x: LabExports): Lab {
       if (!vec3(positionM) || !vec3(velocityMS)) return notFinite;
       return outcome(x.lab_set_state(index, ...positionM, ...velocityMS), "setState");
     },
+    setStarAge: (index, ageS) => {
+      if (!isIndex(index)) return notInteger;
+      if (!Number.isFinite(ageS)) return notFinite;
+      const result = outcome(x.lab_set_star_age(index, ageS), "setStarAge");
+      if (result.ok || result.code !== "invalid") return result;
+      return { ...result, message: starAgeRefusal(index, ageS) };
+    },
+    ageClamped: () => {
+      const code = x.lab_star_age_clamped();
+      return code === 1 || code === 2 ? (AGE_CLAMPED[code - 1] as AgeClamped) : null;
+    },
     substeps: () => ({
       max: x.lab_last_substeps() >>> 0,
       minS: orNull(x.lab_last_min_substep_s()),
@@ -671,6 +748,9 @@ export function isValidSnapshot(s: Snapshot): boolean {
         nullOrPositive(b.teffK) &&
         nullOrPositive(b.luminosityW) &&
         (b.stellarProvenance === null || PROVENANCE.includes(b.stellarProvenance)) &&
+        (b.ageS === null || (Number.isFinite(b.ageS) && b.ageS >= 0)) &&
+        nullOrPositive(b.msLifetimeS) &&
+        (b.endState === null || END_STATES.includes(b.endState)) &&
         (b.derived.host === null ||
           (Number.isInteger(b.derived.host) && b.derived.host >= 0 && b.derived.host < n)) &&
         nullOrFinite(b.derived.semiMajorAxisM) &&

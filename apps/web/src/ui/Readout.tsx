@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { kopparapu2014 } from "../education/sources";
 import type { Body, Snapshot } from "../model";
 import { Sci, Tag } from "./bits";
@@ -301,7 +302,16 @@ export const HABITABLE_TEXT: Record<-1 | 0 | 1, string> = {
 };
 
 /** Orbit, climate and star facts from the worker's derived values. */
-export function DerivedFacts({ body, bodies }: { body: Body; bodies: readonly Body[] }) {
+export function DerivedFacts({
+  body,
+  bodies,
+  starAge,
+}: {
+  body: Body;
+  bodies: readonly Body[];
+  /** TASK-0038: the star age control, shown inside the Star section. */
+  starAge?: ReactNode;
+}) {
   const d = body.derived;
   const host = d.host === null ? null : (bodies[d.host] ?? null);
   const stars = bodies.filter((b) => b.kind === "star" && isNum(b.luminosityW));
@@ -397,7 +407,7 @@ export function DerivedFacts({ body, bodies }: { body: Body; bodies: readonly Bo
       </section>
 
       {isStar(body) ? (
-        <StarFacts body={body} />
+        <StarFacts body={body} starAge={starAge} />
       ) : (
         <section className="derived" aria-labelledby="derived-climate-h">
           <h3 id="derived-climate-h">Climate</h3>
@@ -470,15 +480,24 @@ export function DerivedFacts({ body, bodies }: { body: Body; bodies: readonly Bo
   );
 }
 
-function StarFacts({ body }: { body: Body }) {
+const PROVENANCE_LABEL = {
+  observed: "Observed",
+  zeroAgeFit: "Zero-age fit",
+  evolved: "Evolved (Hurley et al. 2000)",
+} as const;
+
+function StarFacts({ body, starAge }: { body: Body; starAge?: ReactNode }) {
   const observed = body.stellarProvenance === "observed";
   const provenance =
-    body.stellarProvenance === null ? null : observed ? "Observed" : "Zero-age fit";
+    body.stellarProvenance === null ? null : PROVENANCE_LABEL[body.stellarProvenance];
   const cls = spectralClass(body.teffK);
+  // A generated star with no luminosity is outside the fits' 0.1-100 solar-mass domain (a merger).
   const noLight =
     body.kind === "blackHole"
       ? "A black hole emits no starlight in this model."
-      : "Not available for this star.";
+      : body.generated
+        ? "Not available: this star is outside the model's mass range (0.1 to 100 solar masses), for example after a merger."
+        : "Not available for this star.";
   return (
     <section className="derived" aria-labelledby="derived-star-h">
       <h3 id="derived-star-h">Star</h3>
@@ -492,11 +511,16 @@ function StarFacts({ body }: { body: Body }) {
           Observed: IAU 2015 nominal values for the present-day Sun, kept while its mass is
           unchanged.
         </p>
+      ) : body.stellarProvenance === "evolved" ? (
+        <p className="hint">
+          Evolved (Hurley et al. 2000, metallicity Z = 0.02): the main-sequence star at the age set
+          below, at the current mass. Approximation; an empirical fit for 0.5–50 solar masses.
+        </p>
       ) : provenance ? (
         <p className="hint">
           Zero-age fit (Tout et al. 1996, metallicity Z = 0.02) at the current mass: the star as it
           was when it began fusing hydrogen, not as it is today. A Sun-mass star comes out about 30%
-          dimmer than today's Sun.
+          dimmer than today's Sun. Set an age below to evolve it.
         </p>
       ) : null}
       <dl className="facts">
@@ -559,6 +583,7 @@ function StarFacts({ body }: { body: Body }) {
           </dd>
         </div>
       </dl>
+      {starAge}
     </section>
   );
 }

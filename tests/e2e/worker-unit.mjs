@@ -74,6 +74,15 @@ function mockLab({
   let total = 0;
   let taken = 0;
   let merges = [];
+  /** wasm-v1.7 lab_star_age_clamped: set by every committed edit or step. */
+  let clamped = 0;
+  const YEAR = 365.25 * 86_400;
+  /** Placeholder t_MS (10 Gyr at 1 Msun, M^-2.5); NaN above 100 Msun like the real model. */
+  const lifetime = (b) =>
+    b.kind === KIND.star && b.builder && b.mass <= 100 * SUN && !knobs.outOfRange
+      ? 1e10 * YEAR * (b.mass / SUN) ** -2.5
+      : Number.NaN;
+  const ageable = (b) => b?.kind === KIND.star && b.builder;
   const seedBody = ([name, mass, radius, orbit], catalog = mass) => ({
     name,
     mass,
@@ -87,7 +96,8 @@ function mockLab({
   });
   const copy = (b) => ({ ...b, pos: [...b.pos], vel: [...b.vel] });
   /** Rebuilds from t = 0. Catalog bodies restart from their orbit; builder bodies keep their state. */
-  const rebuild = (list) => {
+  const rebuild = (list, code = 0) => {
+    clamped = code;
     bodies = list.map((b) =>
       b.builder ? copy(b) : seedBody([b.name, b.mass, b.radius, b.orbit], b.catalog),
     );
@@ -116,6 +126,10 @@ function mockLab({
     hzNaN: false,
     rocheNaN: null,
     lagrangeNaN: null,
+    // wasm-v1.7: the clamp code a merge reports, and an override for body 0's end state.
+    mergeClamp: 0,
+    endState: null,
+    outOfRange: false,
   };
   const pair = (p, s) => (p !== s ? [bodies?.[p], bodies?.[s]] : []);
   const runnable = () => bodies !== null && bodies.length >= 2;
@@ -141,7 +155,17 @@ function mockLab({
         ? m >= 0.01 * EARTH && m <= 10 * EARTH
         : m >= 0.1 * b.catalog && m <= 10 * b.catalog;
       if (!ok) return 1;
-      return rebuild(bodies.map((x, k) => (k === i ? { ...x, mass: m } : x)));
+      const next = { ...b, mass: m };
+      let code = 0;
+      if (ageable(b) && b.age > 0) {
+        const t = lifetime(next);
+        if (!Number.isFinite(t)) [next.age, code] = [0, 2];
+        else if (b.age > t) [next.age, code] = [t, 1];
+      }
+      return rebuild(
+        bodies.map((x, k) => (k === i ? next : x)),
+        code,
+      );
     },
     lab_add_planet: (orbit, mass) => {
       if (!bodies) return 4;
@@ -159,6 +183,7 @@ function mockLab({
       if (trapOnStep) throw new WebAssembly.RuntimeError("unreachable");
       taken = 0;
       merges = [];
+      clamped = 0;
       if (!bodies) return 4;
       if (count > maxStepsPerCall) return 1;
       if (!runnable()) return 4;
@@ -172,6 +197,7 @@ function mockLab({
           const gone = bodies.pop();
           bodies[0].mass += gone.mass;
           merges.push({ survivor: 0, time: elapsed, name: gone.name, slot: bodies.length });
+          clamped = knobs.mergeClamp;
         }
         onStep();
       }
@@ -190,6 +216,8 @@ function mockLab({
           ...[b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog, b.kind],
           b.origin ?? Number.NaN,
           b.builder || b.name === "Nova" ? 1 : 0,
+          ageable(b) ? (b.age ?? 0) : Number.NaN,
+          lifetime(b),
         ][f] ?? Number.NaN
       );
     },
@@ -295,7 +323,7 @@ function mockLab({
         case 7:
           return lit ? 5772 : Number.NaN;
         case 8:
-          return lit ? (b.builder ? 1 : 0) : Number.NaN;
+          return lit ? (b.builder ? (b.age > 0 ? 2 : 1) : 0) : Number.NaN;
         case 9:
           return star ? Number.NaN : (knobs.albedo ?? 0.3);
         default:
@@ -331,6 +359,23 @@ function mockLab({
       if (!h || !b || point < 1 || point > 5) return Number.NaN;
       if (s === knobs.lagrangeNaN && point === 4 && axis === 1) return Number.NaN;
       return b.pos[axis] + point * 1e6;
+    },
+    // wasm-v1.7 (placeholder lifetimes and end-state boundaries; only the ABI matters here)
+    lab_set_star_age: (i, age) => {
+      if (!bodies) return 4;
+      const b = bodies[i];
+      if (!ageable(b) || !Number.isFinite(age) || age < 0) return 1;
+      const t = lifetime(b);
+      if (!(age <= t)) return 1;
+      return rebuild(bodies.map((x, k) => (k === i ? { ...x, age: age + 0 } : x)));
+    },
+    lab_star_age_clamped: () => clamped,
+    lab_end_state: (i) => {
+      if (i === 0 && knobs.endState !== null) return knobs.endState;
+      const b = bodies?.[i];
+      if (b?.kind !== KIND.star) return 0;
+      const m = b.mass / SUN;
+      return m < 8 ? 1 : m < 10 ? 2 : m < 20 ? 3 : 4;
     },
     lab_lagrange_stable: (p, s) => {
       const [h, b] = pair(p, s);
@@ -1592,5 +1637,131 @@ test("originId reads field 11 (template or star-kind id, NaN is null); albedo is
     s = lab.snapshot();
     assert.ok(s !== null);
     assert.ok(s.bodies.every((b) => b.derived.albedo === null));
+  }
+});
+
+// ---------- worker-v1.5 star age (TASK-0038) ----------
+const GYR = 1e9 * 365.25 * 86_400;
+
+test("v1.5: setStarAge ages a generated star: ok, then a t = 0 snapshot with the new values", async () => {
+  const h = await builder({}, [STAR, PLANET]);
+  const fresh = h.last("snapshot").snapshot.bodies[0];
+  assert.equal(fresh.ageS, 0, "a new builder star has age 0");
+  assert.ok(Math.abs(fresh.msLifetimeS / GYR - 10) < 1e-9, "t_MS from field 14");
+  assert.equal(fresh.endState, "whiteDwarf");
+  assert.equal(fresh.stellarProvenance, "zeroAgeFit");
+  const planet = h.last("snapshot").snapshot.bodies[1];
+  assert.deepEqual([planet.ageS, planet.msLifetimeS, planet.endState], [null, null, null]);
+  await h.runtime.handle({ type: "play" });
+  h.run(10);
+  await h.runtime.handle({ type: "pause" });
+  const n = h.events.length;
+  await h.runtime.handle({ type: "setStarAge", id: 9, index: 0, ageS: 4.57 * GYR });
+  assert.deepEqual(
+    h.events.slice(n).map((e) => e.type),
+    ["edit", "snapshot"],
+  );
+  assert.deepEqual(h.events[n], { type: "edit", id: 9, ok: true }, "no ageClamped when kept");
+  const s = h.events[n + 1].snapshot;
+  assert.equal(s.elapsedS, 0, "an age change rebuilds from t = 0");
+  assert.equal(s.bodies[0].ageS, 4.57 * GYR);
+  assert.equal(s.bodies[0].stellarProvenance, "evolved");
+  // t_MS itself is accepted (tau = 1).
+  await h.runtime.handle({ type: "setStarAge", id: 10, index: 0, ageS: fresh.msLifetimeS });
+  assert.equal(h.last("edit").ok, true);
+});
+
+test("v1.5: setStarAge refusals give a readable reason and change nothing", async () => {
+  const h = await builder({}, [STAR, PLANET, { ...STAR, kind: 1, positionM: [9 * AU, 0, 0] }]);
+  const before = h.last("snapshot").snapshot;
+  for (const [id, index, ageS, pattern] of [
+    [1, 1, GYR, /Only generated main-sequence stars can be aged/],
+    [2, 2, GYR, /Only generated main-sequence stars can be aged/],
+    [3, 0, 11 * GYR, /Older than this star's main-sequence lifetime \(10 Gyr\)/],
+    [4, 0, -1, /Enter an age of 0 or more/],
+    [5, 0, Number.NaN, /Enter a number/],
+    [6, 7, GYR, /does not exist/],
+    [7, 0.5, GYR, /does not exist/],
+  ]) {
+    const n = h.events.length;
+    await h.runtime.handle({ type: "setStarAge", id, index, ageS });
+    assert.equal(h.events.length, n + 1, `edit ${id}`);
+    const e = h.events.at(-1);
+    assert.equal(e.ok, false);
+    assert.equal(e.code, "invalid");
+    assert.match(e.message, pattern);
+    assert.match(e.message, /The run is unchanged\./);
+  }
+  assert.deepEqual(h.last("snapshot").snapshot, before);
+  // The catalog Sun of preset 0 is not a builder star.
+  await h.runtime.handle({ type: "loadPreset", id: 20, preset: 0 });
+  await h.runtime.handle({ type: "setStarAge", id: 21, index: 0, ageS: GYR });
+  assert.match(h.last("edit").message, /present-day Sun uses observed values/);
+  // Refused while running, like every edit.
+  await h.runtime.handle({ type: "loadPreset", id: 22, preset: EMPTY });
+  for (const [k, e] of [STAR, PLANET].entries()) await h.runtime.handle({ id: 30 + k, ...e });
+  await h.runtime.handle({ type: "play" });
+  await h.runtime.handle({ type: "setStarAge", id: 40, index: 0, ageS: GYR });
+  assert.equal(h.last("edit").message, "Pause before editing.");
+});
+
+test("v1.5: a star outside the model's mass range has no t_MS and refuses an age", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.loadPreset(EMPTY);
+  lab.addStar(0, ZERO, ZERO);
+  lab.addBody(0, 0, AU, null);
+  assert.ok(lab.snapshot().bodies[0].msLifetimeS > 0);
+  // As after a merger to 160 Msun: field 14 is NaN.
+  m.knobs.outOfRange = true;
+  const s = lab.snapshot();
+  assert.ok(s !== null, "a star outside the range is still a valid snapshot");
+  assert.equal(s.bodies[0].msLifetimeS, null);
+  const r = lab.setStarAge(0, GYR);
+  assert.equal(r.ok, false);
+  assert.match(r.message, /outside the model's mass range/);
+});
+
+test("v1.5: a mass edit that clamps an aged star reports ageClamped on its edit result", async () => {
+  const h = await builder({}, [STAR, PLANET]);
+  await h.runtime.handle({ type: "setStarAge", id: 1, index: 0, ageS: 8 * GYR });
+  // 2 Msun: t_MS = 10 Gyr / 2^2.5 = 1.77 Gyr, so the age clamps.
+  await h.runtime.handle({ type: "setMass", id: 2, index: 0, massKg: 2 * SUN });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 2, ok: true, ageClamped: "clamped" });
+  const star = h.last("snapshot").snapshot.bodies[0];
+  assert.equal(star.ageS, star.msLifetimeS);
+  // A later edit that leaves the age alone omits the field again.
+  await h.runtime.handle({ type: "setMass", id: 3, index: 1, massKg: EARTH });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 3, ok: true });
+});
+
+test("v1.5: a merge that resets an aged star carries ageClamped on the merged event", async () => {
+  const h = await builder({ mergeAt: 2 }, [STAR, PLANET, { ...PLANET, template: 1 }]);
+  h.lab.knobs.mergeClamp = 2;
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  await h.runtime.handle({ type: "play" });
+  h.run(3);
+  const merged = h.last("merged");
+  assert.equal(merged.ageClamped, "reset");
+  assert.equal(merged.merges.length, 1);
+});
+
+test("v1.5: end-state codes 0-4 map to names; an unknown code invalidates the snapshot", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.loadPreset(EMPTY);
+  lab.addStar(0, ZERO, ZERO);
+  assert.ok(lab.snapshot() !== null);
+  m.knobs.endState = 7;
+  assert.equal(lab.snapshot(), null);
+  for (const [code, name] of [
+    [0, null],
+    [1, "whiteDwarf"],
+    [2, "whiteDwarfOrNeutronStar"],
+    [3, "neutronStar"],
+    [4, "neutronStarOrBlackHole"],
+  ]) {
+    m.knobs.endState = code;
+    assert.equal(lab.snapshot().bodies[0].endState, name);
   }
 });

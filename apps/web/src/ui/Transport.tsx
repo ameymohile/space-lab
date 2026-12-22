@@ -15,6 +15,8 @@ type Props = {
   transport: Pending;
   busy: boolean;
   stale: boolean;
+  /** TASK-0038: Play was refused (or a merge left one body): say so, not the generic halt. */
+  needsBodies?: boolean;
   onPlay: () => void;
   onPause: () => void;
   onRate: (rate: Rate) => void;
@@ -42,6 +44,7 @@ export function Transport({
   transport,
   busy,
   stale,
+  needsBodies = false,
   onPlay,
   onPause,
   onRate,
@@ -58,11 +61,13 @@ export function Transport({
       ? "Waiting for the simulation engine to load."
       : phase === "load-failed"
         ? "The simulation engine stopped. Use Retry to reload it."
-        : phase === "halted"
-          ? "Halted. Reset, or change a starting value, to continue."
-          : busy
-            ? "Applying a change."
-            : null;
+        : phase === "halted" && needsBodies
+          ? "Add another body to run. A run needs at least two bodies."
+          : phase === "halted"
+            ? "Halted. Reset, or change a starting value, to continue."
+            : busy
+              ? "Applying a change."
+              : null;
   const resetReason =
     phase === "loading" || phase === "load-failed"
       ? "Available once the engine is running."
@@ -96,7 +101,9 @@ export function Transport({
           {label ?? (running ? "Pause" : "Play")}
         </button>
         <p className="clock">
-          <span className="clock-state">{STATE_TEXT[phase]}</span>
+          <span className="clock-state">
+            {needsBodies && phase === "halted" ? "Add another body to run" : STATE_TEXT[phase]}
+          </span>
           <span className="clock-days">
             <span className="num">{daysText(elapsedDays(elapsedS))}</span> simulated days
             <span className="sub clock-date">

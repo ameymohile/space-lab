@@ -8,9 +8,10 @@
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Snapshot, Vec3 } from "../model";
-import type { Edit } from "../persistence/scenario";
+import type { HistoryEntry } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type {
+  AgeClamped,
   BuilderOption,
   Command,
   FailureCode,
@@ -29,18 +30,21 @@ export type EditKind =
   | "addPlanet"
   | "removeBody"
   | "loadPreset"
-  // worker-v1.3 builder edits (TASK-0030). They are not scenario-v1 steps, so they add no record.
+  // worker-v1.3 builder edits (TASK-0030), recorded as scenario-v2 edits (TASK-0038).
   | "addStar"
   | "addCompanion"
   | "addBody"
-  | "setState";
+  | "setState"
+  // worker-v1.5 (TASK-0038)
+  | "setStarAge";
 /** Builder edits that append one body; it is the last body of their rebuilt snapshot. */
 const APPENDS: ReadonlySet<EditKind> = new Set(["addStar", "addCompanion", "addBody"]);
 export type EditResult = { ok: true } | { ok: false; code: FailureCode; message: string };
 /**
  * `acked` is set by `edit ok`; the edit completes only when the following snapshot lands.
- * `record` is the scenario-v1 step this edit adds to the recipe once it succeeds (TASK-0023);
- * `quiet` edits (library replay) skip their own announcement and focus move.
+ * `record` is the edit-log entry this edit adds once it succeeds (scenario v2, TASK-0038): a
+ * recipe edit, a preset load or a reset. `quiet` edits (library replay, the first half of a
+ * canvas placement) skip their own announcement and focus move.
  */
 export type PendingEdit = {
   id: number;
@@ -48,16 +52,20 @@ export type PendingEdit = {
   subject: string;
   acked: boolean;
   quiet?: boolean;
-  record?: Edit;
+  record?: HistoryEntry;
   presetId?: number;
+  /** worker-v1.5: what the confirmed edit did to an aged star's age, announced with it. */
+  ageClamped?: AgeClamped | undefined;
   /** Success announcement override; `{name}` becomes the appended body's name. */
   text?: string | undefined;
 };
 /**
- * The experiment as a reproducible recipe: the preset plus the edits actually applied since,
- * by body name. `rev` counts successful edits so the library can autosave after each one.
+ * The experiment's edit log (scenario v2): the preset in effect before the first entry, then
+ * every accepted edit, preset load and reset in order, by body name. The library turns it into
+ * a recipe with `recipeFromHistory`. Everything before the latest load or reset is dropped,
+ * since it cannot affect the recipe. `rev` counts successful edits so the library can autosave.
  */
-export type Recipe = Readonly<{ preset: number; edits: readonly Edit[]; rev: number }>;
+export type Recipe = Readonly<{ preset: number; history: readonly HistoryEntry[]; rev: number }>;
 export type Transport = "play" | "pause" | null;
 
 export type SimState = {
@@ -113,18 +121,34 @@ export const initialState: SimState = {
   transport: null,
   completed: null,
   customized: false,
-  recipe: { preset: 0, edits: [], rev: 0 },
+  recipe: { preset: 0, history: [], rev: 0 },
   merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
 };
 
 function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
   const rev = recipe.rev + 1;
-  if (edit.kind === "reset") return { preset: recipe.preset, edits: [], rev };
-  if (edit.kind === "loadPreset") return { preset: edit.presetId ?? preset, edits: [], rev };
-  return edit.record
-    ? { preset: recipe.preset, edits: [...recipe.edits, edit.record], rev }
-    : recipe;
+  if (edit.kind === "reset") return { ...recipe, history: [{ type: "reset" }], rev };
+  if (edit.kind === "loadPreset") {
+    return { ...recipe, history: [{ type: "loadPreset", preset: edit.presetId ?? preset }], rev };
+  }
+  return edit.record ? { ...recipe, history: [...recipe.history, edit.record], rev } : recipe;
+}
+
+/** The recipe edits the log holds: entries after its latest preset load or reset. */
+export function recipeEditCount(recipe: Recipe): number {
+  let count = 0;
+  for (const e of recipe.history) {
+    count = e.type === "loadPreset" || e.type === "reset" ? 0 : count + 1;
+  }
+  return count;
+}
+
+/** worker-v1.5: what a mass edit or merge did to an aged star's age, as a sentence. */
+export function ageClampedText(code: AgeClamped, star: string): string {
+  return code === "clamped"
+    ? `${star}'s age was shortened to its main-sequence lifetime at the new mass.`
+    : `${star}'s age was reset to 0 because its mass is now outside the model's range (0.1 to 100 solar masses).`;
 }
 
 function announce(state: SimState, text: string): SimState["announcement"] {
@@ -132,6 +156,11 @@ function announce(state: SimState, text: string): SimState["announcement"] {
 }
 
 function editSuccessText(edit: PendingEdit, added: string): string {
+  const text = baseSuccessText(edit, added);
+  return edit.ageClamped ? `${text} ${ageClampedText(edit.ageClamped, edit.subject)}` : text;
+}
+
+function baseSuccessText(edit: PendingEdit, added: string): string {
   if (edit.text) return edit.text.replaceAll("{name}", added);
   switch (edit.kind) {
     case "reset":
@@ -150,6 +179,8 @@ function editSuccessText(edit: PendingEdit, added: string): string {
       return `${added} added. Run restarted at day 0, paused.`;
     case "setState":
       return `${edit.subject} placed. Run restarted at day 0, paused.`;
+    case "setStarAge":
+      return `${edit.subject}'s age applied. Run restarted at day 0, paused.`;
   }
 }
 
@@ -201,7 +232,7 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       halt: null,
       transport: null,
       // A (re)loaded engine starts a fresh recipe; `rev` is kept so this is not autosaved.
-      recipe: { preset: e.snapshot.preset, edits: [], rev: state.recipe.rev },
+      recipe: { preset: e.snapshot.preset, history: [], rev: state.recipe.rev },
       announcement: announce(state, `Simulation ready. Paused at day ${days}.`),
     };
 
@@ -248,7 +279,7 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
     case "edit": {
       const edit = state.pending?.id === e.id ? state.pending : null;
       if (!edit) return state;
-      if (e.ok) return { ...state, pending: { ...edit, acked: true } };
+      if (e.ok) return { ...state, pending: { ...edit, acked: true, ageClamped: e.ageClamped } };
       return {
         ...state,
         pending: null,
@@ -281,7 +312,13 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
           latest: e.merges,
           seq: state.merges.seq + 1,
         },
-        announcement: announce(state, e.merges.map(mergeText).join(" ")),
+        announcement: announce(
+          state,
+          [
+            ...e.merges.map(mergeText),
+            ...(e.ageClamped ? [ageClampedText(e.ageClamped, "The merged star")] : []),
+          ].join(" "),
+        ),
       };
   }
 }
@@ -456,7 +493,10 @@ export function useSim() {
     announce: useCallback((text: string) => dispatch({ type: "announce", text }), []),
     /** TASK-0031: hides the merge notice until the next merge. */
     dismissMerges: useCallback(() => dispatch({ type: "dismissMerges" }), []),
-    reset: useCallback(() => edit("reset", "", (id) => ({ type: "reset", id })), [edit]),
+    reset: useCallback(
+      () => edit("reset", "", (id) => ({ type: "reset", id }), { record: { type: "reset" } }),
+      [edit],
+    ),
     // `quiet` is for library replay: it announces and moves focus once, for the whole recipe.
     setMass: useCallback(
       (index: number, name: string, massKg: number, quiet = false) =>
@@ -479,6 +519,7 @@ export function useSim() {
         edit("loadPreset", preset.name, (id) => ({ type: "loadPreset", id, preset: preset.id }), {
           quiet,
           presetId: preset.id,
+          record: { type: "loadPreset", preset: preset.id },
         }),
       [edit],
     ),
@@ -491,26 +532,30 @@ export function useSim() {
       [edit],
     ),
     // worker-v1.3 builder edits (TASK-0030). Subjects are option names; the appended body's
-    // engine name arrives with the rebuilt snapshot (`completed.subject`).
+    // engine name arrives with the rebuilt snapshot (`completed.subject`). Each is recorded as a
+    // scenario-v2 edit with body names read from the newest snapshot (TASK-0038).
     addStar: useCallback(
-      (kind: BuilderOption, positionM: Vec3, velocityMS: Vec3, text?: string) =>
+      (kind: BuilderOption, positionM: Vec3, velocityMS: Vec3, opts: EditOpts = {}) =>
         edit(
           "addStar",
           kind.name,
           (id) => ({ type: "addStar", id, kind: kind.id, positionM, velocityMS }),
-          {
-            text,
-          },
+          { ...opts, record: { type: "addStar", kind: kind.id, positionM, velocityMS } },
         ),
       [edit],
     ),
     addCompanion: useCallback(
-      (kind: BuilderOption, host: number, separationM: number, text?: string) =>
+      (kind: BuilderOption, host: number, separationM: number, opts: EditOpts = {}) =>
         edit(
           "addCompanion",
           kind.name,
           (id) => ({ type: "addCompanion", id, kind: kind.id, host, separationM }),
-          { text },
+          withRecord(opts, nameAt(latest.current, host), (hostName) => ({
+            type: "addCompanion",
+            kind: kind.id,
+            host: hostName,
+            separationM,
+          })),
         ),
       [edit],
     ),
@@ -520,20 +565,36 @@ export function useSim() {
         host: number,
         orbitM: number,
         massKg: number | null,
-        opts: { quiet?: boolean; text?: string | undefined } = {},
+        opts: EditOpts = {},
       ) =>
         edit(
           "addBody",
           template.name,
           (id) => ({ type: "addBody", id, template: template.id, host, orbitM, massKg }),
-          opts,
+          withRecord(opts, nameAt(latest.current, host), (hostName) => ({
+            type: "addBody",
+            template: template.id,
+            host: hostName,
+            orbitM,
+            massKg,
+          })),
         ),
       [edit],
     ),
     setState: useCallback(
-      (index: number, name: string, positionM: Vec3, velocityMS: Vec3, text?: string) =>
+      (index: number, name: string, positionM: Vec3, velocityMS: Vec3, opts: EditOpts = {}) =>
         edit("setState", name, (id) => ({ type: "setState", id, index, positionM, velocityMS }), {
-          text,
+          ...opts,
+          record: { type: "setState", name, positionM, velocityMS },
+        }),
+      [edit],
+    ),
+    /** worker-v1.5: ages a generated main-sequence star (s). Rebuilds the run from day 0. */
+    setStarAge: useCallback(
+      (index: number, name: string, ageS: number, quiet = false) =>
+        edit("setStarAge", name, (id) => ({ type: "setStarAge", id, index, ageS }), {
+          quiet,
+          record: { type: "setStarAge", name, ageS },
         }),
       [edit],
     ),
@@ -543,3 +604,21 @@ export function useSim() {
 }
 
 export type Sim = ReturnType<typeof useSim>;
+
+/** Options for builder edits: `quiet` skips the announcement, `text` overrides it. */
+export type EditOpts = { quiet?: boolean; text?: string | undefined };
+
+const nameAt = (snapshot: Snapshot | null, index: number): string | null =>
+  snapshot?.bodies[index]?.name ?? null;
+
+/**
+ * Adds the log entry for an edit that refers to a host by index. Without a resolvable name
+ * (no snapshot yet) the edit still runs but is not recorded; the worker would refuse it anyway.
+ */
+function withRecord(
+  opts: EditOpts,
+  host: string | null,
+  make: (host: string) => HistoryEntry,
+): EditOpts & { record?: HistoryEntry } {
+  return host === null ? opts : { ...opts, record: make(host) };
+}

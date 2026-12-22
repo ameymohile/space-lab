@@ -1653,6 +1653,7 @@ details[open] > summary::before {
 }
 
 .labs-nav summary {
+  white-space: nowrap; /* HCI-0080 L8: "Labs" wrapped to "Lab / s" at 320 px */
   cursor: pointer;
 }
 

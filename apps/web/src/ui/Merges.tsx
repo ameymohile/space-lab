@@ -23,10 +23,10 @@ export function Merges({ merges, onDismiss }: { merges: readonly Merge[]; onDism
         ))}
       </ul>
       <p className="hint">
-        Bodies that touch merge into one, the more massive one surviving. Mass and linear momentum
-        are conserved exactly; orbital angular momentum is not, and energy is lost to the impact.
-        The radius assumes equal density. The view, readings and compare table now show the survivor
-        only.
+        Bodies that touch merge into one, the more massive one surviving (a black hole always
+        survives). Mass and linear momentum are conserved exactly; orbital angular momentum is not,
+        and energy is lost to the impact. Radii assume equal density; a black hole's is 2GM/c². The
+        view, readings and compare table now show the survivor only.
       </p>
       <button type="button" className="btn btn-small" onClick={onDismiss}>
         Dismiss<span className="sr-only"> the merge notice</span>

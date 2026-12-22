@@ -2,6 +2,8 @@
 
 Reviewer: Claude "codex-app", covering the Codex review because Codex hit its usage limit. Base 77601b9 (branch review/0054-codex-app). No product code was changed.
 
+**Status (05:20): all findings fixed.** #3 by the orchestrator (b3bb1fc, worker-unit regression test); #1, #2 and #4 by TASK-0062 (9c69c1a, tests/e2e/review-app-fixes.mjs). #4 holds autosave and offers "Let autosave replace it" instead of moving the unreadable row.
+
 ## Scope and method
 
 I read `apps/web/src/sim/**`, `persistence/**`, `ui/**`, `App.tsx` and `main.tsx` against worker-v1 (v1.1 to v1.7), scenario-v1 and v2, wasm-v1 and relativity-ui-v1. I compared the parser's name and rule model with `crates/simulation-wasm/src/lab.rs` (`label`, `remove_body`, `add_companion`, `set_state`, `replace_star`, `add_planet`). I left out the findings already fixed in STATE-M1c.md.

@@ -63,3 +63,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated: 0046 nearby stars, 0047 fast time, 0048 life of a star, 0049 cockpit, 0050 state review, 0052 shared nav, 0056 state fixes. Gates 18/18 at 32ae176.
 - Running: 0051 perf, 0057/0058 galaxies, 0059 wormholes. Codex reviews 0053–0055 queued for 06:08.
 - Handoff: docs/handoffs/2026-12-22-overnight-claude.md.
+
+## Update 05:20
+- Integrated since 04:08: 0051 perf, 0057/0058 galaxies, 0059 wormholes, 0060/0061, 0063 routes table, 0064 science fixes, 0062 panel render cost (-40% main-thread work during play) + page-scroll fix + focus + CODEX-APP-M1c #1/#2/#4, 0065 experience fixes (float32 view-angle precision in both lens shaders, Synge static-observer shadow readout, relativity-units gate). Gates 22/22 at d6c1c83.
+- All four M1c reviews (STATE, CODEX-SCIENCE, CODEX-APP, CODEX-EXPERIENCES) are fully fixed.
+- Open: smoke runs on the hardware GPU, so the black-hole precision check only bites under SwiftShader; ui-state "edit after delayed removal" flaked once; Viewport overlay checkboxes still re-render per snapshot; tidy.mjs runs via overlays.mjs; no real screen reader / Safari / Firefox pass yet.

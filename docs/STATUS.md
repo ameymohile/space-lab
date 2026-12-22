@@ -53,3 +53,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated: 0036 relativity crate, 0037 HCI-M1b review, 0038 star age UI and scenario v2 save/replay (agent gate 14/14), 0039 scene fixes.
 - Running: 0040 viewport a11y, 0041 relativity adapter (wasm-v1.8, ADR-0003), 0042 black hole lab page (#/relativity), 0043 lab_replace_star, 0044 "What if?" experiments, 0045 panel a11y.
 - Gap found: the brief's "What if?" experiments had not been built (now 0043/0044).
+
+## Update 03:40
+- Integrated since the last update: 0040, 0041, 0042 (#/relativity), 0043, 0044 (What if?), 0045, plus the masthead nav and pause-on-route. Gates 15/15 with --require-browser at d1c7e29.
+- Running: 0046 nearby stars, 0047 fast time to 1 Myr/s (brief gap: rates topped out at 60 d/s), 0048 Life of a star (#/stars-life), 0049 cockpit ambient.
+- Open small items: "Center: Sun" shows with no Sun (scene); N9 moved the system loader below the transport at ≤900 px (accepted, revisit in a usability study); the Library load check ignores the `building` flag.

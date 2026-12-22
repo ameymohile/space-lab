@@ -450,10 +450,141 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
 }
 
-/* The shadow plot's viewBox is 400 units, not the clock chart's 640: smaller narrow-screen text. */
+/* TASK-0082 (HCI-0080 L5): the shadow plot's text is sized in viewBox units from the rendered
+   width and the root font size (Kerr.tsx useSvgFont), so it reads at 0.8125 rem at any width and
+   grows with the reader's text size. Its grid is #56677f: 3.4:1 on the ink background. */
+.rel-kerr-shadow svg text {
+  font-size: var(--kerr-svg-font, 13px);
+}
+
+.rel-kerr-shadow .rel-grid {
+  stroke: #56677f;
+}
+
+.rel-kerr-spin path {
+  fill: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.rel-kerr-spin-key {
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+.rel-kerr-arrowhead {
+  fill: var(--focus);
+}
+
+.rel-kerr-shadow .rel-kerr-edge-labels text {
+  fill: var(--text);
+  font-family: var(--sans);
+}
+
+/* HCI-0080 M1: the key terms, visible without opening Learn more. */
+.rel-howto {
+  max-width: 75ch;
+  padding: var(--s2) var(--s4);
+  border-left: 3px solid var(--accent);
+  font-size: 0.875rem;
+}
+
+.rel-howto h3 {
+  margin: 0 0 var(--s1);
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+/* HCI-0080 L6: each citation once, referenced as [n] by the value tags. */
+.rel-sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.8125rem;
+  color: var(--text-2);
+}
+
+/* TASK-0082 ray-traced image. No transitions or animation; the 64² preview is skipped under
+   prefers-reduced-motion in KerrImage.tsx. */
+.rel-kerr-image {
+  display: grid;
+  gap: var(--s2);
+  min-width: 0;
+}
+
+.rel-kerr-image h3 {
+  font: 400 1.125rem / 1.3 var(--serif);
+  color: var(--text);
+}
+
+.rel-kerr-image-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s4);
+}
+
+.rel-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+}
+
+.rel-check input {
+  width: 20px;
+  height: 20px;
+}
+
+.rel-kerr-image-status:empty {
+  display: none;
+}
+
+.rel-kerr-image-figure {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  min-width: 0;
+}
+
+.rel-kerr-image-frame {
+  position: relative;
+  width: 100%;
+  max-width: 32rem;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  overflow: hidden;
+  background: #000;
+}
+
+.rel-kerr-image-frame canvas,
+.rel-kerr-image-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rel-kerr-image-overlay polygon {
+  fill: none;
+  stroke: var(--focus);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  vector-effect: non-scaling-stroke;
+}
+
+.rel-kerr-image-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+}
+
+/* HCI-0080 M4: at narrow widths the section links wrap to two rows (about 100 px) and, while
+   sticky, covered focused controls. Below 600 px they scroll away with the page instead. This
+   bar is shared by the relativity, Life of a star and wormhole pages. */
 @media (max-width: 600px) {
-  .rel-kerr-shadow .rel-axis text {
-    font-size: 16px;
+  .rel-toc {
+    position: static;
   }
 }
 

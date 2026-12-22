@@ -215,25 +215,45 @@ export function extent(alpha: ArrayLike<number>, beta: ArrayLike<number>): Exten
   return { left, right, bottom, top };
 }
 
+/** Signed percentage change, worded: "7% narrower", "the same width" (below 0.5%). */
+function change(ratio: number, more: string, less: string, same: string): string {
+  const pct = 100 * (ratio - 1);
+  if (Math.abs(pct) < 0.5) return same;
+  return `${fmt(Math.abs(pct), 2)}% ${pct > 0 ? more : less}`;
+}
+
 /**
- * The shadow in words, from its measured extent (in GM/c²) and the comparison radius. In Bardeen's
- * coordinates α = −λ / sin i, so photons orbiting with the spin (λ > 0) form the left (α < 0) edge.
- * Shifts below 0.01 GM/c² are reported as centred.
+ * The shadow in words, from its measured extent (in GM/c²) and the comparison radius (HCI-0080
+ * L4: diameters throughout, the comparison first, flattening only when width/height < 0.98).
+ * In Bardeen's coordinates α = −λ / sin i, so photons orbiting with the spin (λ > 0) form the left
+ * (α < 0) edge. Shifts below 0.01 GM/c² are reported as centred.
  */
 export function describeShadow(e: Extent, circleRadius: number): string {
   const width = e.right - e.left;
   const height = e.top - e.bottom;
   const offset = (e.left + e.right) / 2;
-  const size = `The shadow is ${fmt(width, 4)} GM/c² wide and ${fmt(height, 4)} GM/c² tall`;
-  const circle = `the non-spinning shadow is a circle ${fmt(2 * circleRadius, 4)} GM/c² across`;
+  const across = 2 * circleRadius;
+  const out = [
+    `The shadow is ${fmt(width, 4)} GM/c² wide and ${fmt(height, 4)} GM/c² tall: ` +
+      `${change(width / across, "wider", "narrower", "the same width")} and ` +
+      `${change(height / across, "taller", "shorter", "the same height")} than the non-spinning ` +
+      `shadow, a circle ${fmt(across, 4)} GM/c² across.`,
+  ];
   if (Math.abs(offset) < 0.01) {
-    return `${size}, centred on the black hole; ${circle}. Seen from here it looks round.`;
+    out.push(
+      Math.abs(width / height - 1) < 1 - 0.98
+        ? "It is centred on the black hole and looks round from here."
+        : "It is centred on the black hole.",
+    );
+    return out.join(" ");
   }
-  return (
-    `${size}; ${circle}. Its centre is shifted ${fmt(Math.abs(offset), 3)} GM/c² to the ` +
-    `${offset > 0 ? "right" : "left"} of the black hole. The left edge, at ${fmt(e.left, 4)} GM/c², ` +
-    `is where light orbits in the same direction as the spin: it is pulled in, and flattened at ` +
-    `high spin seen edge-on. The ` +
-    `right edge, at ${fmt(e.right, 4)} GM/c², is where light orbits against the spin and is pushed out.`
+  out.push(
+    `Its centre is shifted ${fmt(Math.abs(offset), 3)} GM/c² to the ` +
+      `${offset > 0 ? "right" : "left"} of the black hole. The left edge, at ${fmt(e.left, 4)} ` +
+      "GM/c², is the prograde side, where light orbits in the same direction as the spin and is " +
+      `pulled in; the right edge, at ${fmt(e.right, 4)} GM/c², is the retrograde side, where light ` +
+      "orbits against the spin and is pushed out.",
   );
+  if (width / height < 0.98) out.push("The prograde side is visibly flattened.");
+  return out.join(" ");
 }

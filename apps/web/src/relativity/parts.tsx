@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import type { Entry } from "../education";
 import type { RelEngine } from "./engine";
 import { fmt, fromPos, STEPS, toPos } from "./units";
@@ -75,22 +75,34 @@ type NumberProps = {
   onChange: (v: number) => void;
   sig?: number;
   hint?: ReactNode;
+  /** Appended to the out-of-range correction, e.g. why the limit exists. */
+  rangeReason?: string;
 };
 
-/** Exact-value text field: an invalid draft stays, with a correction, and the value is kept. */
+/**
+ * Exact-value text field: an invalid draft stays, with a correction, and the value is kept. The
+ * draft and its correction also stay after the field loses focus (HCI-0080 M5) until the entry is
+ * corrected, Escape restores the applied value, or the value changes elsewhere. The correction is
+ * a polite live region, and leaving the field with an invalid entry says it was not applied.
+ */
 function ExactField(props: NumberProps & { describedBy?: string }) {
   const sig = props.sig ?? 4;
   const errorId = useId();
   const [draft, setDraft] = useState(plain(props.value, sig));
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(false);
+  const editing = useRef(false);
+  // A new value from outside (slider, preset) replaces the draft, unless the user is typing.
   useEffect(() => {
-    if (!editing) {
+    if (!editing.current) {
       setDraft(plain(props.value, sig));
       setError("");
     }
-  }, [props.value, sig, editing]);
+  }, [props.value, sig]);
   const range = `${fmt(props.min)} to ${fmt(props.max)}`;
+  const restore = () => {
+    setDraft(plain(props.value, sig));
+    setError("");
+  };
   return (
     <label className="field-label rel-exact">
       Exact value ({props.unit})
@@ -106,21 +118,38 @@ function ExactField(props: NumberProps & { describedBy?: string }) {
           [error ? errorId : "", props.describedBy ?? ""].join(" ").trim() || undefined
         }
         value={draft}
-        onFocus={() => setEditing(true)}
-        onBlur={() => setEditing(false)}
+        onFocus={() => {
+          editing.current = true;
+        }}
+        onBlur={() => {
+          editing.current = false;
+          if (error === "") setDraft(plain(props.value, sig));
+          else if (!error.startsWith("Not applied")) {
+            setError(`Not applied, still ${plain(props.value, sig)}. ${error}`);
+          }
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && error !== "") {
+            e.preventDefault();
+            restore();
+          }
+        }}
         onChange={(e) => {
           const text = e.target.value;
           setDraft(text);
           const v = parse(text);
           if (!Number.isFinite(v)) setError(`Enter a number from ${range}.`);
-          else if (v < props.min || v > props.max) setError(`Use a value from ${range}.`);
-          else {
+          else if (v < props.min || v > props.max) {
+            setError(
+              `Use a value from ${range}.${props.rangeReason ? ` ${props.rangeReason}` : ""}`,
+            );
+          } else {
             setError("");
             props.onChange(v);
           }
         }}
       />
-      <span className="field-error" id={errorId}>
+      <span className="field-error" id={errorId} aria-live="polite">
         {error}
       </span>
     </label>
@@ -128,9 +157,11 @@ function ExactField(props: NumberProps & { describedBy?: string }) {
 }
 
 /** A slider (logarithmic unless `linear`) paired with an exact-value field. */
-export function LogField(props: NumberProps & { linear?: boolean }) {
+export function LogField(
+  props: NumberProps & { linear?: boolean; valueText?: (v: number) => string },
+) {
   const hintId = useId();
-  const { linear, ...field } = props;
+  const { linear, valueText, ...field } = props;
   const pos = linear
     ? Math.round((STEPS * (props.value - props.min)) / (props.max - props.min))
     : toPos(props.value, props.min, props.max);
@@ -150,7 +181,7 @@ export function LogField(props: NumberProps & { linear?: boolean }) {
           max={STEPS}
           step={1}
           aria-label={`${props.label} (slider)`}
-          aria-valuetext={`${fmt(props.value)} ${props.unit}`}
+          aria-valuetext={valueText ? valueText(props.value) : `${fmt(props.value)} ${props.unit}`}
           aria-describedby={props.hint ? hintId : undefined}
           value={pos}
           onChange={(e) => props.onChange(val(Number(e.target.value)))}

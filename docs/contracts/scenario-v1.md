@@ -108,3 +108,6 @@ own connection. There is no automatic fallback and no remote sync.
 
 ## Replay failure (decision 2026-12-22, from TASK-0023)
 This supersedes "preserve the previous experiment on failure" for replay. A replay stops at the first rejected step and keeps the valid run produced by the steps before it. The UI states which step failed and how many were applied. Users can reload the previous scenario from the Library. Parsing and validation failures still leave the current run untouched.
+
+## Amendment: displayed-name safety (accepted 2026-12-22, SECURITY-0087 L1)
+In addition to the `name` rules above, a name (scenario `name` and any body/host name inside edits) is rejected if it contains a bidirectional control (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), a line or paragraph separator (Zl, Zp), or consists only of whitespace and format (Cf) characters. Files that were valid before this amendment and break only this rule are refused on import with a readable reason; nothing already stored is rewritten. The UI wraps every displayed learner-supplied name in `<bdi>`.

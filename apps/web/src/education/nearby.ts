@@ -15,7 +15,7 @@ export const nearby: readonly Entry[] = [
     title: "Nearby stars and parallax",
     classification: "observed",
     beginner:
-      "As Earth goes round the Sun, a nearby star seems to shift a tiny amount against far more distant stars. That shift, the parallax, gives the distance. The Nearby stars page shows every known star system within 5 parsecs, about 16 light-years.",
+      "As Earth goes round the Sun, a nearby star seems to shift a tiny amount against far more distant stars. That shift, the parallax, gives the distance. The Nearby stars page shows the star systems listed in our index within 5 parsecs, about 16 light-years (see “Sources, licences and what was checked”, the page’s provenance).",
     advanced:
       "Distance in parsecs is 1000 divided by the parallax in milliarcseconds. One parsec is 648000/π astronomical units, about 3.26 light-years. The page turns right ascension, declination and parallax into a position on ICRS axes centred on the Sun, and carries the parallax error into a distance error to first order.",
     equations: [

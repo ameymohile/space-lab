@@ -123,7 +123,7 @@ export const relativity: readonly Entry[] = [
     beginner:
       "The Milky Way’s central black hole, Sgr A*, has about 4.3 million times the Sun’s mass. Astronomers weighed it by following stars that orbit it every few years.",
     advanced:
-      "The GRAVITY Collaboration (2022) fitted the orbits of several stars and found M = 4.30 × 10⁶ M☉ with a precision of about 0.25%, at a distance of about 8.28 kpc. Its Schwarzschild radius is about 0.085 au.",
+      "The GRAVITY Collaboration (2022) fitted the orbits of several stars and found M = 4.30 × 10⁶ M☉ with a precision of about 0.25%. Its Schwarzschild radius is about 0.085 au.",
     established: [
       "Stellar orbits around Sgr A* agree with general relativity around a single point mass.",
     ],

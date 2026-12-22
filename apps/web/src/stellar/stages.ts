@@ -62,7 +62,7 @@ const STAGES: Record<EndCode, readonly Stage[]> = {
   3: [
     {
       name: "Supergiant",
-      text: "Hydrogen runs out in the core within a few million years and the star swells into a supergiant.",
+      text: "Hydrogen runs out in the core after about 13 to 24 million years, depending on the mass (the main-sequence lifetime above), and the star swells into a supergiant.",
     },
     {
       name: "Helium and heavier burning",

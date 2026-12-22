@@ -12,10 +12,12 @@ import {
   lensTable,
   rsFromMsun,
   shadowRadiusRad,
+  shadowRadiusStaticRad,
 } from "./units";
 
 const TABLE_SAMPLES = DEFLECTION_TABLE.defaultSamples;
 const THIN = "Thin-lens approximation, distant observer";
+const SYNGE = "Established theory: exact for a static observer (Synge 1966)";
 
 export function Lensing({ engine }: { engine: RelEngine }) {
   const [massMsun, setMass] = useState(10);
@@ -25,6 +27,13 @@ export function Lensing({ engine }: { engine: RelEngine }) {
 
   const marks = useQuery(engine, (e) => e.landmarks(rsM), [rsM]);
   const raw = useQuery(engine, (e) => e.deflectionTable(rsM, TABLE_SAMPLES), [rsM]);
+  // Tagged with its inputs, so a stale answer is never combined with a new distance.
+  const atObserver = useQuery(
+    engine,
+    (e) => e.clock(rsM, distanceRs * rsM).then((c) => ({ rate: c.staticRate, rsM, distanceRs })),
+    [rsM, distanceRs],
+  );
+  const observer = atObserver.value;
   const built = useMemo(() => {
     if (!raw.value) return { table: undefined, error: "" };
     try {
@@ -38,7 +47,12 @@ export function Lensing({ engine }: { engine: RelEngine }) {
   const lm = marks.value;
   const bcOverRs = lm ? lm.criticalBM / lm.rsM : undefined;
   const geometry = bcOverRs === undefined ? undefined : { bcOverRs, distanceRs };
+  // The image draws the thin-lens shadow; the readout gives the exact static-observer one.
   const shadow = geometry ? shadowRadiusRad(geometry) : Number.NaN;
+  const shadowExact =
+    geometry && observer && observer.rsM === rsM && observer.distanceRs === distanceRs
+      ? shadowRadiusStaticRad(geometry, observer.rate)
+      : Number.NaN;
   const einstein = geometry && table ? einsteinRadiusRad(table, geometry) : Number.NaN;
   const fov = halfFov(shadow, einstein);
   const sourceRad = source && Number.isFinite(einstein) ? 0.12 * einstein : 0;
@@ -95,7 +109,9 @@ export function Lensing({ engine }: { engine: RelEngine }) {
         <Tag>Model</Tag> Schwarzschild, non-rotating; observer and sources far away; no accretion
         disk. Each pixel’s ray is bent by the deflection α(b) from the engine’s table, with b = D
         sin θ, and the whole bend is applied at once (thin-lens geometry for a distant observer:
-        good when D is much larger than b, only qualitative near 10 r_s).
+        good when D is much larger than b, only qualitative near 10 r_s). The shadow readout uses
+        the exact relation for an observer hovering at D, sin θ = (b_c/D)√(1 − r_s/D); the image’s
+        thin-lens shadow is about 5% wider at 10 r_s.
       </p>
       <div className="rel-lens">
         <div className="rel-lens-view">
@@ -137,7 +153,7 @@ export function Lensing({ engine }: { engine: RelEngine }) {
             <input type="checkbox" checked={source} onChange={(e) => setSource(e.target.checked)} />
             Disc directly behind the black hole (shows the Einstein ring; art)
           </label>
-          <QueryError error={marks.error || raw.error || built.error} />
+          <QueryError error={marks.error || raw.error || built.error || atObserver.error} />
           <dl className="facts rel-facts" aria-label="Lensing values">
             <Fact label="Schwarzschild radius r_s" tag="Established theory">
               {lm ? fmtLength(lm.rsM) : "…"}
@@ -156,8 +172,8 @@ export function Lensing({ engine }: { engine: RelEngine }) {
             <Fact label="Observer distance" tag="Your setting">
               {lm ? fmtLength(distanceRs * lm.rsM) : "…"}
             </Fact>
-            <Fact label="Shadow angular diameter" tag={THIN}>
-              {Number.isFinite(shadow) ? fmtAngle(2 * shadow) : "…"}
+            <Fact label="Shadow angular diameter" tag={SYNGE}>
+              {Number.isFinite(shadowExact) ? fmtAngle(2 * shadowExact) : "…"}
             </Fact>
             <Fact label="Einstein ring angular radius" tag={`${THIN}; numerical α table`}>
               {Number.isFinite(einstein) ? fmtAngle(einstein) : "…"}

@@ -140,6 +140,12 @@ const gates = [
     fn: nodeTest("tests/e2e/relativity-unit.mjs"),
   },
   {
+    id: "relativity-units",
+    name: "relativity lensing geometry helpers (units.ts) against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/relativity-units.mjs"),
+  },
+  {
     id: "wormhole-unit",
     name: "wormhole (hypothetical) exports and table against lab.wasm",
     after: ["build-wasm"],

@@ -126,6 +126,64 @@ export async function runWormholeTests({ browser, url, step, axeSource }) {
       assert(b2 >= r2, `corner pixel not this side's sky: ${stats.corner}`);
     });
 
+    await step(
+      "TASK-0065: at the farthest observer (1e4 b₀) the view is not one flat colour",
+      async () => {
+        // CODEX-EXPERIENCES-M1c H1: a float32 acos(-d.z) collapsed the whole field to θ = 0 here.
+        const L = lensing();
+        const r = Math.hypot(1e4, 1); // areal radius / b₀ at l = 1e4 b₀
+        const throat = Math.asin(1 / r);
+        await setExact(
+          L,
+          /observer distance from the throat, exact/i,
+          "10000",
+          "Throat angular diameter",
+          (t) =>
+            t.endsWith("″") &&
+            Math.abs(readNumber(t) / ((2 * throat * 180 * 3600) / Math.PI) - 1) < 0.01,
+        );
+        const canvas = L.getByRole("img", { name: /hypothetical view towards/i });
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+        // The throat's radius as a fraction of half the canvas height: tan(throat) / tan(half fov),
+        // half fov = 2.5 × throat (lensing.ts halfFov).
+        const k = Math.tan(throat) / Math.tan(2.5 * throat);
+        const px = await canvas.evaluate((c, k) => {
+          const probe = document.createElement("canvas");
+          probe.width = c.width;
+          probe.height = c.height;
+          const g = probe.getContext("2d");
+          g.drawImage(c, 0, 0);
+          const half = c.height / 2;
+          const at = (dx) => [
+            ...g.getImageData(Math.floor(c.width / 2 + dx * k * half), Math.floor(half), 1, 1).data,
+          ];
+          return { centre: at(0), inner: at(0.25), outer: at(1.3), corner: at(-2.2) };
+        }, k);
+        const beacon = ([r, g, b]) => r > 110 && r > b + 40 && g > b;
+        assert(beacon(px.centre), `centre pixel not the beacon: ${px.centre}`);
+        // A quarter of the way out, ψ ≈ π q ≈ 0.8 rad on the other side: its sky, not the beacon
+        // (0.1 rad radius, which reaches q ≈ 0.03 only).
+        assert(!beacon(px.inner), `beacon drawn too large: ${px.inner}`);
+        assert(
+          px.inner[0] > px.inner[2],
+          `inside the throat not the other (warm) sky: ${px.inner}`,
+        );
+        for (const [where, p] of [
+          ["outside the throat", px.outer],
+          ["corner", px.corner],
+        ]) {
+          assert(p[2] >= p[0], `${where} pixel not this side's sky: ${p}`);
+        }
+        await setExact(
+          L,
+          /observer distance from the throat, exact/i,
+          "3",
+          "Throat angular diameter",
+          (t) => /36\.9/.test(t),
+        );
+      },
+    );
+
     await step("TASK-0059: sliders work from the keyboard", async () => {
       const slider = lensing().getByRole("slider", { name: /observer distance.*slider/i });
       const before = await slider.getAttribute("aria-valuetext");

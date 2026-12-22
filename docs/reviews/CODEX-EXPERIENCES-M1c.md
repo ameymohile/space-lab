@@ -1,4 +1,6 @@
 # TASK-0055 review: experience pages and catalogue honesty (M1c)
+**Status (TASK-0065, 2026-12-22):** H1, M1 and L1–L5 fixed on branch task/0065-experience-fixes. The ADR-0003 gap is closed by the new `relativity-units` gate. See docs/tasks/TASK-0065-experience-fixes.md for the evidence.
+
 Reviewer: Claude "codex-exp", standing in for Codex (usage limit). Base 77601b9, branch review/0055-codex-exp. Read-only for product code.
 Scope: apps/web/src/relativity/**, stellar/**, stars/** with public/data/nearby-stars.json, education/**, plus galaxy/** and wormhole/** (they landed after the task was written). Also checked ADR-0003 compliance.
 Method: read the code and the docs (ADR-0003, docs/models/*, DATA_SOURCES.md). Ran float32 emulation and lab.wasm scratch scripts. Took Playwright screenshots with Chrome and SwiftShader, which uses IEEE float32, under a vite dev server. Used three web-fetch passes: the Gaia TAP archive, Wikipedia "List of nearest stars" oldid 1389954839, and six education sources. Scratch files are in /private/tmp/claude-501/s/519490341426/scratchpad/rev-exp/ (f32.mjs, ms.mjs, mw.mjs, shots.mjs, wh-*.png, bh-*.png).

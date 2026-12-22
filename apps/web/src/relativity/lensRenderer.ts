@@ -85,7 +85,7 @@ vec3 sky(vec3 dir) {
   col += stars(dir, 40.0, 0.35);
   col += 0.6 * stars(dir, 400.0, 0.08);
   if (uSource > 0.0) {
-    float ang = acos(clamp(-dir.z, -1.0, 1.0));
+    float ang = atan(length(dir.xy), -dir.z);
     col += vec3(1.0, 0.76, 0.42) * (1.0 - smoothstep(uSource * 0.6, uSource, ang));
   }
   return col;
@@ -93,7 +93,9 @@ vec3 sky(vec3 dir) {
 
 void main() {
   vec3 d = normalize(vec3(vNdc.x * uAspect * uTanHalf, vNdc.y * uTanHalf, -1.0));
-  float theta = acos(clamp(-d.z, -1.0, 1.0));
+  // atan, not acos(-d.z): in float32 -d.z rounds to 1 near the axis, so acos can only return
+  // 0, 4.9e-4, 6.9e-4 rad there, coarser than the shadow far away (CODEX-EXPERIENCES-M1c L1).
+  float theta = atan(length(d.xy), -d.z);
   float q = uD * sin(theta) / uBc;
   float u = q > 1.0 ? log(q - 1.0) : -1e30;
   if (u < uUMin) {

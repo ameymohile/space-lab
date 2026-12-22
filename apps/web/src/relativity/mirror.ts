@@ -39,8 +39,10 @@ export function aberrationCos(beta: number, cosTheta: number): number {
 
 /**
  * GLSL ES 3.00 twins of the functions above, for the relativity shaders. Same expressions, but in
- * 32-bit floats: near |β| → 1 they lose precision (γ is good to ~1e-7 relative only while
- * 1 − |β| ≳ 1e-3; float32 cannot represent β closer to 1 than ~6e-8). There is no input
+ * 32-bit floats: near |β| → 1 they lose precision, mostly from rounding β itself to float32
+ * (δγ/γ ≈ δβ / (2(1 − β))). Measured relative error in γ with β rounded to float32: 4.5e-7 at
+ * β = 0.99, 6.5e-6 at 0.998, 6.4e-6 at 0.999 (CODEX-EXPERIENCES-M1c L2); float32 cannot
+ * represent β closer to 1 than ~6e-8. There is no input
  * validation in GLSL, so callers must keep |β| < 1 and |cos θ| ≤ 1.
  * The TS twins, not this string, are what the golden gate checks.
  */

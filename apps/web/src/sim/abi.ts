@@ -1,7 +1,7 @@
 // Typed wrapper over the lab.wasm exports (docs/contracts/wasm-v1.md). Only the worker uses it.
 // Erasable TypeScript only (no enums or parameter properties) so Node can run it directly in tests.
 import type { Body, Snapshot, Vec3 } from "../model";
-import type { FailureCode, Limits } from "./protocol";
+import type { FailureCode, Limits, Preset } from "./protocol";
 
 /** Status codes returned by mutating exports. */
 export const Status = { ok: 0, invalid: 1, encounter: 2, numerical: 3, notReady: 4 } as const;
@@ -24,6 +24,11 @@ export type LabExports = Readonly<{
   lab_momentum_drift: () => number;
   lab_angular_drift: () => number;
   lab_limit: (kind: number) => number;
+  lab_preset_count: () => number;
+  lab_preset_name_ptr: (id: number) => number;
+  lab_preset_name_len: (id: number) => number;
+  lab_load_preset: (id: number) => number;
+  lab_epoch_jd_tdb: () => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -42,6 +47,11 @@ const FUNCTION_EXPORTS = [
   "lab_momentum_drift",
   "lab_angular_drift",
   "lab_limit",
+  "lab_preset_count",
+  "lab_preset_name_ptr",
+  "lab_preset_name_len",
+  "lab_load_preset",
+  "lab_epoch_jd_tdb",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -54,7 +64,7 @@ export function asLabExports(exports: WebAssembly.Exports): LabExports {
   return exports as unknown as LabExports;
 }
 
-export type Operation = "reset" | "setMass" | "addPlanet" | "removeBody" | "step";
+export type Operation = "reset" | "setMass" | "addPlanet" | "removeBody" | "loadPreset" | "step";
 
 export type Outcome = { ok: true } | { ok: false; code: FailureCode; message: string };
 
@@ -66,6 +76,7 @@ const INVALID_MESSAGES: Record<Operation, string> = {
     "Nova could not be added. Check that the orbit and mass are within the stated limits and that no planet has been added already. The run is unchanged.",
   removeBody:
     "That body cannot be removed. The Sun must stay, and at least two bodies must remain. The run is unchanged.",
+  loadPreset: "That starting system does not exist. The run is unchanged.",
   step: "The simulation refused the step request. Pause and reset to start again.",
 };
 
@@ -143,6 +154,14 @@ export type Lab = Readonly<{
   removeBody: (index: number) => Outcome;
   /** Advances up to `count` fixed steps. Returns the outcome and how many steps committed. */
   step: (count: number) => { outcome: Outcome; taken: number };
+  /** Builds preset `id` from t = 0 and makes it current. Atomic: INVALID leaves the run as is. */
+  loadPreset: (id: number) => Outcome;
+  /**
+   * Lists every preset with its epoch. The epoch is only readable while a preset is loaded, so
+   * this loads each one in turn and finishes by loading preset 0 (the startup default). Call it
+   * only at init. Throws a readable Error if any preset fails to build.
+   */
+  listPresets: () => Preset[];
   limits: () => Limits;
   /** A fresh snapshot, or null if the body count or any value is invalid (nothing is allocated
    * for an out-of-range count). */
@@ -152,6 +171,8 @@ export type Lab = Readonly<{
 /** Body count bounds of v1: the Sun plus at least one planet, and a small fixed ceiling. */
 export const MIN_BODIES = 2;
 export const MAX_BODIES = 16;
+/** Ceiling on presets read at init, so a corrupt count cannot drive an unbounded loop. */
+export const MAX_PRESETS = 16;
 
 /**
  * Wraps validated exports. Range limits stay in Rust (the single source of truth): this layer
@@ -160,13 +181,20 @@ export const MAX_BODIES = 16;
 export function createLab(x: LabExports): Lab {
   const decoder = new TextDecoder("utf-8", { fatal: false });
 
-  const name = (index: number): string => {
-    const ptr = x.lab_name_ptr(index) >>> 0;
-    const len = x.lab_name_len(index) >>> 0;
-    if (len === 0) return "";
-    // A fresh view each time: memory.grow detaches old buffers.
-    return decoder.decode(new Uint8Array(x.memory.buffer, ptr, len));
+  /** Reads a UTF-8 string from static memory. A fresh view each time: memory.grow detaches. */
+  const text = (ptr: number, len: number): string => {
+    const p = ptr >>> 0;
+    const n = len >>> 0;
+    if (n === 0 || n > 256 || p + n > x.memory.buffer.byteLength) return "";
+    return decoder.decode(new Uint8Array(x.memory.buffer, p, n));
   };
+  const name = (index: number): string => text(x.lab_name_ptr(index), x.lab_name_len(index));
+  const epoch = (): number | null => {
+    const jd = x.lab_epoch_jd_tdb();
+    return Number.isNaN(jd) ? null : jd;
+  };
+  /** The current preset. Only this wrapper calls lab_load_preset, so it can track it. */
+  let preset = 0;
 
   const vec = (index: number, first: number): Vec3 => [
     x.lab_body(index, first),
@@ -199,6 +227,39 @@ export function createLab(x: LabExports): Lab {
     addPlanet: (orbitM, massKg) => {
       if (!Number.isFinite(orbitM) || !Number.isFinite(massKg)) return notFinite;
       return outcome(x.lab_add_planet(orbitM, massKg), "addPlanet");
+    },
+    loadPreset: (id) => {
+      if (!isIndex(id)) return outcome(Status.invalid, "loadPreset");
+      const result = outcome(x.lab_load_preset(id), "loadPreset");
+      if (result.ok) preset = id;
+      return result;
+    },
+    listPresets: () => {
+      const count = x.lab_preset_count();
+      if (!Number.isInteger(count) || count < 1 || count > MAX_PRESETS) {
+        throw new Error(`The simulation engine reported ${count} starting systems.`);
+      }
+      const presets: Preset[] = [];
+      for (let id = 0; id < count; id++) {
+        const status = x.lab_load_preset(id);
+        if (status !== Status.ok) {
+          throw new Error(`Starting system ${id} could not be built (status ${status}).`);
+        }
+        const jd = epoch();
+        if (jd !== null && !Number.isFinite(jd)) {
+          throw new Error(`Starting system ${id} reported an invalid epoch.`);
+        }
+        presets.push({
+          id,
+          name: text(x.lab_preset_name_ptr(id), x.lab_preset_name_len(id)) || `System ${id}`,
+          epochJdTdb: jd,
+        });
+      }
+      if (x.lab_load_preset(0) !== Status.ok) {
+        throw new Error("The default starting system could not be rebuilt.");
+      }
+      preset = 0;
+      return presets;
     },
     removeBody: (index) => {
       if (!isIndex(index)) return notInteger;
@@ -239,6 +300,8 @@ export function createLab(x: LabExports): Lab {
         energyDrift: x.lab_energy_drift(),
         momentumDrift: x.lab_momentum_drift(),
         angularDrift: x.lab_angular_drift(),
+        preset,
+        epochJdTdb: epoch(),
       };
       return isValidSnapshot(snapshot) ? snapshot : null;
     },
@@ -260,6 +323,9 @@ export function isValidSnapshot(s: Snapshot): boolean {
     finite(s.energyDrift) &&
     finite(s.momentumDrift) &&
     finite(s.angularDrift) &&
+    Number.isInteger(s.preset) &&
+    s.preset >= 0 &&
+    (s.epochJdTdb === null || finite(s.epochJdTdb)) &&
     s.bodies.every(
       (b) =>
         positive(b.massKg) &&

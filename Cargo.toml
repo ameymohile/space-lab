@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/simulation-core", "crates/simulation-wasm"]
+members = ["crates/simulation-core", "crates/simulation-wasm", "crates/astro-models"]
 # TASK-0005 adds "crates/simulation-wasm".
 
 [profile.release]

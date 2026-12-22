@@ -7,6 +7,12 @@ const surfaces: Record<string, [number, number, number]> = {
   Venus: [1.0, 0.73, 0.35],
   Earth: [0.11, 0.52, 0.87],
   Mars: [0.96, 0.38, 0.21],
+  Jupiter: [0.86, 0.7, 0.52],
+  Saturn: [0.93, 0.82, 0.58],
+  Uranus: [0.6, 0.86, 0.9],
+  Neptune: [0.33, 0.52, 0.96],
+  Moon: [0.7, 0.7, 0.7],
+  Pluto: [0.85, 0.74, 0.62],
 };
 
 /** How a body is drawn. The star is snapshot index 0 by contract, not matched by name. */
@@ -18,7 +24,8 @@ export function lookOf(index: number, generated: boolean): Look {
 
 // Generated (user-added) bodies get a generic look that is not color-only: a banded
 // surface, a dashed reference guide and a diamond marker with a "generated" label.
-export const generatedStyle = { dashSize: 0.045, gapSize: 0.035, marker: "diamond" } as const;
+// Dash and gap lengths are CSS px, so the pattern looks the same at every zoom.
+export const generatedStyle = { dashSize: 16, gapSize: 12, marker: "diamond" } as const;
 const generic: [number, number, number] = [0.72, 0.62, 0.95];
 const fallback: [number, number, number] = [0.56, 0.87, 0.78];
 

@@ -4,6 +4,7 @@ export type Marker = {
   x: number;
   y: number;
   radius: number;
+  generated: boolean;
 };
 
 type Box = { left: number; top: number; width: number; height: number };
@@ -20,7 +21,7 @@ export function annotate(
   ctx: CanvasRenderingContext2D,
   width: number,
   height: number,
-  markers: Marker[],
+  markers: readonly Marker[],
   selected: number,
 ) {
   ctx.clearRect(0, 0, width, height);
@@ -34,7 +35,7 @@ export function annotate(
   const ordered = [...markers].sort(
     (a, b) => Number(b.index === selected) - Number(a.index === selected),
   );
-  for (const { x, y, name, index, radius } of ordered) {
+  for (const { x, y, name: bodyName, index, radius, generated } of ordered) {
     if (x < 0 || x > width || y < 0 || y > height) continue;
     const active = index === selected;
     const r = radius + (active ? 7 : 0);
@@ -48,11 +49,25 @@ export function annotate(
         ctx.stroke();
       }
     }
+    if (generated) {
+      // Diamond outline: generated bodies are marked by shape and text, not only by color.
+      const d = r + 6;
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = active ? "#ffc36b" : "#c9b8ff";
+      ctx.beginPath();
+      ctx.moveTo(x, y - d);
+      ctx.lineTo(x + d, y);
+      ctx.lineTo(x, y + d);
+      ctx.lineTo(x - d, y);
+      ctx.closePath();
+      ctx.stroke();
+    }
     if (radius < 1) {
       // A locator mark remains visible for bodies smaller than one CSS pixel.
       ctx.fillStyle = "#eef5ff";
       ctx.fillRect(x - 1, y - 1, 2, 2);
     }
+    const name = generated ? `${bodyName} (generated)` : bodyName;
     ctx.font = `${active ? 650 : 500} ${width < 480 ? 12 : 14}px system-ui`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";

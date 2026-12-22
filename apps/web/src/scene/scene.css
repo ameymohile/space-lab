@@ -5,6 +5,7 @@
   overflow: hidden;
   background: #080b12;
   color: #f5f1e8;
+  font: 400 1rem / 1.4 system-ui;
 }
 .orbit-plate canvas {
   position: absolute;
@@ -26,7 +27,7 @@
   align-items: center;
   margin: 0;
   padding: 0;
-  background: #0d131f;
+  background: #111824;
   border: 1px solid #697b91;
   border-radius: 9px;
 }
@@ -65,13 +66,89 @@
   opacity: 0.45;
   cursor: default;
 }
-.plate-tools button:focus-visible {
+.plate-action {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid #697b91;
+  border-radius: 7px;
+  color: #f5f1e8;
+  background: #111824;
+  font: 500 0.875rem system-ui;
+  cursor: pointer;
+}
+.plate-action:hover {
+  border-color: #f5f1e8;
+}
+.plate-tools button:focus-visible,
+.plate-action:focus-visible {
   outline: 3px solid #97deff;
-  outline-offset: 1px;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px #080b12;
 }
 .plate-tools button:hover:enabled {
   background: #263449;
 }
 .plate-tools button:active:enabled {
   color: #ffc36b;
+}
+.plate-legend {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  max-width: min(420px, calc(100% - 24px));
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+  background: #111824;
+  border: 1px solid #697b91;
+  border-radius: 9px;
+  color: #f5f1e8;
+  font: 500 0.8125rem / 1.35 system-ui;
+  pointer-events: none;
+}
+.plate-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.plate-legend li + li {
+  color: #aab7c9;
+}
+.legend-ring,
+.legend-diamond {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid #99b4da;
+  border-radius: 50%;
+}
+.legend-diamond {
+  width: 9px;
+  height: 9px;
+  border-color: #c9b8ff;
+  border-radius: 0;
+  transform: rotate(45deg);
+}
+.plate-notice {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - 32px);
+  margin: 0;
+  padding: 12px 16px;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  text-align: center;
+  background: #111824;
+  border: 1px solid #697b91;
+  border-radius: 9px;
+}
+.plate-notice p {
+  margin: 0;
+}
+.plate-legend .legend-error {
+  color: #ffa69d;
 }

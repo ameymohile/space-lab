@@ -399,11 +399,14 @@ fn star_default_mass(kind: u32) -> Result<f64, Status> {
 fn star_range(kind: u32) -> (f64, f64) {
     let m = star_default_mass(kind).unwrap_or(f64::NAN);
     let (min, max) = (MASS_SCALE_MIN * m, MASS_SCALE_MAX * m);
-    if kind <= 3 {
-        let sun = astro_models::SOLAR_MASS_KG;
-        (min.max(0.1 * sun), max.min(100.0 * sun))
-    } else {
-        (min, max)
+    let sun = astro_models::SOLAR_MASS_KG;
+    match kind {
+        0..=3 => (min.max(0.1 * sun), max.min(100.0 * sun)),
+        // wasm-v1.9: exactly 1 M☉ (not 0.1 × 10 M☉, which only happens to
+        // round to it), so `lab_replace_star` can turn the Sun into a black
+        // hole of the same mass.
+        BLACK_HOLE => (sun, max),
+        _ => (min, max),
     }
 }
 
@@ -463,30 +466,35 @@ fn model_status(error: astro_models::Error) -> Status {
     }
 }
 
-/// Builder names "<base> n" with the smallest unused n (n ≤ MAX_BODIES), kept
-/// in a bounded intern table so name pointers stay valid for the program.
-fn label(base: &'static str, taken: impl Fn(&str) -> bool) -> &'static str {
+/// Intern a generated name in a bounded table so name pointers stay valid for
+/// the program. Each distinct name is leaked once.
+fn intern(name: String) -> &'static str {
     thread_local! {
         static NAMES: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
     }
+    NAMES.with(|cell| {
+        let mut names = cell.borrow_mut();
+        match names.iter().find(|s| **s == name) {
+            Some(s) => *s,
+            None => {
+                let leaked: &'static str = Box::leak(name.into_boxed_str());
+                names.push(leaked);
+                leaked
+            }
+        }
+    })
+}
+
+/// Builder names "<base> n" with the smallest unused n (n ≤ MAX_BODIES).
+fn label(base: &'static str, taken: impl Fn(&str) -> bool) -> &'static str {
     (1..=MAX_BODIES + 1)
-        .map(|n| {
-            let name = format!("{base} {n}");
-            NAMES.with(|cell| {
-                let mut names = cell.borrow_mut();
-                match names.iter().find(|s| **s == name) {
-                    Some(s) => *s,
-                    None => {
-                        let leaked: &'static str = Box::leak(name.into_boxed_str());
-                        names.push(leaked);
-                        leaked
-                    }
-                }
-            })
-        })
+        .map(|n| intern(format!("{base} {n}")))
         .find(|name| !taken(name))
         .expect("at most MAX_BODIES names are taken")
 }
+
+/// wasm-v1.9 suffix for a star replaced by a black hole.
+const BLACK_HOLE_SUFFIX: &str = " (black hole)";
 
 /// Contract body kinds (`lab_body` field 10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1150,6 +1158,54 @@ impl Lab {
             star: None,
             age_s,
         })
+    }
+
+    /// Contract `lab_replace_star` (wasm-v1.9): turn star `index` (catalog,
+    /// Horizons or builder star, or a black hole) into star kind `kind` with
+    /// the same mass and initial state. Radius, L, T_eff and provenance follow
+    /// the new kind at that mass; the age resets (0 for kinds 0–3). The body
+    /// becomes a builder body. Kind 5 renames it "<name> (black hole)". Like
+    /// every edit it rebuilds from t = 0, atomically.
+    pub fn replace_star(&mut self, index: usize, kind: u32) -> Result<(), Status> {
+        let entry = self.entries.get(index).ok_or(Status::Invalid)?;
+        if !matches!(entry.origin, Origin::Star(_)) || kind as usize >= STAR_KINDS.len() {
+            return Err(Status::Invalid);
+        }
+        let mass_kg = entry.mass_kg;
+        let (min, max) = star_range(kind);
+        if !(min..=max).contains(&mass_kg) {
+            return Err(Status::Invalid);
+        }
+        let age_s = if kind <= 3 { 0.0 } else { f64::NAN };
+        let (radius_m, _, _) = star_model(kind, mass_kg, age_s)?;
+        let old_name = entry.name;
+        let name = if kind == BLACK_HOLE && !old_name.ends_with(BLACK_HOLE_SUFFIX) {
+            let name = intern(format!("{old_name}{BLACK_HOLE_SUFFIX}"));
+            // Names are identities (merge records, `Entry::star`).
+            if self.entries.iter().any(|e| e.name == name) {
+                return Err(Status::Invalid);
+            }
+            name
+        } else {
+            old_name
+        };
+        let mut entries = self.entries.clone();
+        for e in &mut entries {
+            if e.star == Some(old_name) {
+                e.star = Some(name);
+            }
+        }
+        let e = &mut entries[index];
+        e.name = name;
+        e.radius_m = radius_m;
+        e.origin = Origin::Star(kind);
+        // Field 9 becomes the new kind's default, as for `lab_add_star`; for
+        // kind 4 this keeps observed L and T_eff only at the observed mass.
+        e.catalog_mass_kg = Some(star_default_mass(kind)?);
+        e.builder = true;
+        e.age_s = age_s;
+        e.refresh_light();
+        self.rebuild(entries)
     }
 
     /// The star (or black hole) that `index` orbits: itself if it is one, the

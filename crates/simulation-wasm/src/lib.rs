@@ -338,6 +338,12 @@ mod exports {
     pub extern "C" fn lab_end_state(i: u32) -> u32 {
         with_lab(0, |lab| lab.end_state(index(i)))
     }
+    // wasm-v1.9 replace a star.
+
+    #[no_mangle]
+    pub extern "C" fn lab_replace_star(i: u32, kind: u32) -> i32 {
+        edit(|lab| lab.replace_star(index(i), kind))
+    }
 }
 
 pub use exports::*;

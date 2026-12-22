@@ -85,6 +85,11 @@ const gates = [
     fn: nodeTest("tests/e2e/worker-unit.mjs"),
   },
   {
+    id: "audio-unit",
+    name: "sonification mapping",
+    fn: nodeTest("tests/e2e/audio-unit.mjs"),
+  },
+  {
     id: "build-wasm",
     name: "build lab.wasm",
     fn: () =>

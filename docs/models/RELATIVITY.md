@@ -8,7 +8,7 @@ c = 299 792 458 m/s, exact (`C_M_S`; NIST CODATA "Value?c", "exact"). Velocities
 |---|---|
 | `EstablishedTheory` | Exact relation within special relativity or the vacuum Schwarzschild or Kerr metric. |
 | `Approximation` | Leading-order weak-field expansion (`weak_field_deflection_rad`). |
-| `NumericalApproximation` | Numerical solution of an exact equation, reported with an error estimate (`trace_light_ray`). |
+| `NumericalApproximation` | Numerical solution of an exact equation, reported with an error estimate (`trace_light_ray`) or a measured tolerance (`kerr_ray::trace_ray`). |
 
 ## Special relativity
 | Function | Relation | Domain |
@@ -80,7 +80,7 @@ To sample both halves without dividing by a or sin i, set p = a sin i and u = x�
 
 on √d < u ≤ 3. This covers the exterior spherical photon range up to the maximum retrograde radius. F/R is strictly increasing since its derivative is R′(x² + a² cos²i)/R². Bisection stops at adjacent floats or 80 halvings. Return m(R cos φ − p, R sin φ). At zero spin or on the axis the radius is independent of φ. This is a reparametrization of the same critical curve, with numerical inversion and finite polygon sampling.
 
-`shadow_outline_m` returns 3–16 384 vertices counterclockwise from the right, omitting the repeated endpoint. Join last to first. The cap bounds vertex storage to 256 KiB. `shadow_point_m` supplies the same indexed vertex for scalar Wasm reads. These are impact parameters in metres for an observer at infinity. Dividing by a large observer distance gives leading-order angles in radians. No finite-distance Kerr ray tracing, plasma, disk image or emission model is included.
+`shadow_outline_m` returns 3–16 384 vertices counterclockwise from the right, omitting the repeated endpoint. Join last to first. The cap bounds vertex storage to 256 KiB. `shadow_point_m` supplies the same indexed vertex for scalar Wasm reads. These are impact parameters in metres for an observer at infinity. Dividing by a large observer distance gives leading-order angles in radians. No finite-distance Kerr ray tracing, plasma or emission model is included; the ray-traced image for a distant observer is under "Kerr image".
 
 ### Kerr validation
 
@@ -91,6 +91,36 @@ Absolute test tolerances in `crates/relativity/tests/kerr.rs` (lengths normalize
 - At a = 1 − 2⁻⁵³, x_ms approaches 1 and 9 within 8e−6 and 1e−14 respectively. The prograde offset agrees with ∛[4(1−a)] within 1e−10 (BPT 2.22). Equatorial shadow endpoints approach −2 and 7 within 3e−8, the curved part agrees in β² within 1e−8 (Perlick & Tsupko Table II and eq. 63), and the polar radius approaches 2 + √8 within 1e−13.
 - For a = 0.5, 0.9, 0.998 and i = 0.1, π/3, π/2, 2.7, invert λ independently for each of 128 vertices. The direct η expression gives β² within 1e−11. Reflection symmetry holds within 2e−14.
 - `tests/e2e/abi-wasm.mjs` exercises all nine exports before reset, including equatorial α = −c/Ω at the light rings, and checks invalid selectors and inputs return NaN.
+
+### Kerr image
+
+TASK-0081, `relativity::kerr_ray::trace_ray` and the stateless wasm-v1.15 export `kerr_ray` (contract: docs/contracts/kerr-image-v1.md). Class `NumericalApproximation`. Units of m = GM/c² internally; the screen is Bardeen's (α, β) in metres at infinity, the same convention and centre as `kerr_shadow`: L_z = −α sin i (E = 1), Q = β² + (α² − a²) cos² i, α positive towards +φ̂ at the observer (the receding side of a prograde disk), β positive towards the projected spin axis. The observer sits at azimuth φ = 0 and colatitude i.
+
+Formulation. The ray is traced backwards from the observer in Mino time λ (dλ = dτ/Σ), with E, L_z and Q fixed exactly by (α, β). Three pieces, all smooth everywhere outside the horizon:
+- Radial: u = 1/r. (du/dλ)² = U(u) = u⁴R(1/u) = 1 + c₂u² + c₃u³ + c₄u⁴ with R = P² − Δ[Q + (L−a)²], P = r² + a² − aL, so c₂ = 2(a² − aL) − C, c₃ = 2C, c₄ = (a² − aL)² − a²C, C = Q + (L−a)². Integrated in second-order form ü = U′(u)/2 from exactly u = 0, u̇ = 1, so the start is at infinity (no finite starting radius) and turning points need no root-finding or sign flips.
+- Polar: the BL angles (θ, φ) are a point m on the unit sphere with velocity w, moving under the potential −½a²m_z²: ṁ = w, ẇ = −|w|²m + a²m_z(ẑ − m_z m). This reproduces (dθ/dλ)² = Θ(θ) = Q + a² cos²θ − L² cot²θ and dφ/dλ = L/sin²θ (checked by substitution), but has no pole singularity: face-on observers (i = 0, π, where every ray has L = 0 and passes over the axis) are ordinary. Initial m = (sin i, 0, cos i), w = −βθ̂ + αφ̂. m and w are re-projected onto the sphere and its tangent plane after each step.
+- Frame dragging: the remaining azimuth dφ/dλ = a(2r − aL)/Δ is a rotation about the spin axis that depends on r only and commutes with the axisymmetric sphere motion, so it is integrated as a separate angle Φ and added at the end: φ∞ = atan2(m_y, m_x) + Φ.
+
+Integrator: Dormand–Prince 5(4) with adaptive step, mixed absolute/relative tolerance 1e-11 per component (w scaled by max(1, √(α²+β²))). Events are located by Illinois iteration on the step length, re-stepping from the start of the step: equatorial crossings (sign change of m_z, then r = 1/u), escape (u back to 0 with u̇ < 0) and capture (r at or below the outer horizon r₊). Inside the prograde light ring with u̇ > 0, Φ (which diverges at r₊) is left out of step control, on the assumption (standard, not proved here) that a ray from infinity has no radial turning point inside the prograde light ring. If it did, only that ray's φ∞ would lose step control; its outcome, θ∞, crossings and disk fields do not depend on Φ. A ray still unresolved after 20 000 attempted steps returns `NumericalFailure` (NaN); none occurred in the 163 840 benchmark pixels below.
+
+Outputs. Escaped: the source direction at infinity (θ∞, φ∞), θ∞ in [0, π], φ∞ in [0, 2π). Disk: the first equatorial crossing with r in [disk_in, disk_out] (an opaque disk, so later crossings are not followed), its radius in m and g = ν_obs/ν_emit = 1/[u^t(1 − Ωλ)] for a prograde circular geodesic, u^t = (x^{3/2} + a)/(x^{3/4}√(x^{3/2} − 3x^{1/2} + 2a)), Ω = 1/(x^{3/2} + a), λ = L (BPT eqs. 2.15–16; `disk_redshift`). g is NaN at or inside the prograde light ring, where no circular orbit exists, even though the hit itself is reported (a disk inner edge between r₊ and the light ring is accepted by the contract). Crossing count: equatorial crossings before termination, not counting the disk hit, so 0 is the direct image and 1 the first ring. Crossings inside the hole (r < disk_in) and outside the disk count. A ray lying exactly in the equatorial plane (i = π/2 exactly and β = 0) never changes sign in m_z, so it has no crossings and never hits the disk; this case has zero measure on a pixel grid. At i = π/2 exactly the observer is placed exactly in the plane (cos i = 0, not the f64 value 6e-17).
+
+Validation (crates/relativity/tests/kerr_ray.rs and the module test; measured 2026-12-22, `cargo test -p relativity --release -- --nocapture`):
+
+| Clause | Check | Tolerance | Measured |
+|---|---|---|---|
+| Spin 0 vs `trace_light_ray` | 10 equatorial rays b/m = 5.25–999 (φ∞ = π + δ mod 2π, including loops) and 360 rays at i = 0, 0.3, π/3, π/2, 2.5, π × 12 screen angles × b/m = 6–1000 (angle between observer and source = π − δ) | 1e-6 rad | 1.67e-11 rad |
+| Capture boundary vs `kerr_shadow` | a = 0, 0.5, 0.9, 0.998 × i = 0, 0.1, π/3, π/2, 2.7, 64 vertex directions each about the centre (−a sin i, 0): bisect the captured/escaped boundary to 1e-7 R | 1e-3 of the mean shadow radius R | 4.77e-8 R |
+| Face-on disk g | a = 0, 0.5, 0.9, 0.998, i = 0, disk from the prograde ISCO to 100 m: g against 1/u^t evaluated independently from g_tt, g_tφ, g_φφ at the equator with Keplerian Ω (λ = 0 face-on); at a = 0 also against √(1 − 3/r) | 1e-13 (1e-14 at a = 0) | 2.2e-16 |
+| Self-convergence | 1152 rays (a = 0.5, 0.9, 0.998 × 4 inclinations × 24 angles × 4 radii, disk ISCO–30 m) at tolerance 1e-11 against 1e-13: same outcome and crossing count for all | sky 1e-7 rad, r 1e-8, g 1e-8 | sky 1.3e-11 rad, r 7.3e-10 relative, g 1.1e-10 |
+| Crossing count | face-on spin 0: count = ⌊(π + δ − π/2)/π⌋ + 1 from `trace_light_ray` at 7 impact parameters; non-decreasing towards b_c (2, 2, 4, 5 at b/b_c − 1 = 1e-1, 1e-2, 1e-4, 1e-6) | exact | exact |
+| Reflection symmetry | (i, β) → (π − i, −β) at a = 0.5: same outcome and count, θ∞ → π − θ∞, same φ∞, r and g | 1e-8 | passes |
+
+`tests/e2e/abi-wasm.mjs` checks the export through abi.ts before reset: captured at the shadow centre with NaN sky and disk fields, φ∞ = π + `rel_deflection` at spin 0 to 1e-6, the boundary straddling `kerr_shadow` at ±1e-3 (a = 0.9, edge-on, prograde edge), face-on g = √(1 − 3/r), the approaching (α < 0) side having higher g than the receding side, and NaN for invalid input and fields.
+
+Cost, release `lab.wasm` in Node 22 on the dev Mac (Apple M4, about 9 agents sharing it, load average 5.3), 128 × 128 grids over ±15 m and ±50 m for five configurations (a = 0 face-on; 0.9 at i = 1.3 with disk 6–30 m; 0.998 at i = 1.4 with disk from the ISCO; 0.5 edge-on with disk from the ISCO; 0.9 at i = 0.3 without disk): median 20.6–28.7 µs per pixel including all six fields, p90 28–46 µs, p99 50–89 µs, maximum 1.3 ms for rays winding near the critical curve. Contract budget: 50 µs median. The adapter keeps a one-entry memo of the last inputs, so reading fields 0–5 of one pixel in a row traces once; interleaving pixels traces again for every field.
+
+Not modelled: disk thickness, emission profile and limb darkening, light from the disk's far face or below an opaque disk, returning radiation, finite observer distance, plasma, time delays, and anything inside the horizon.
 
 ## Special relativity and Schwarzschild validation (crates/relativity/tests)
 Actual values are from the committed code. "Verified" means the value was read on the page named, on 2026-12-22, via the web-fetch agent.

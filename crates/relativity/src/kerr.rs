@@ -27,7 +27,7 @@ fn check_spin(spin: f64) -> Result<(), Error> {
     }
 }
 
-fn mass_length(gm: f64, spin: f64) -> Result<f64, Error> {
+pub(crate) fn mass_length(gm: f64, spin: f64) -> Result<f64, Error> {
     check_spin(spin)?;
     if !positive(gm) {
         return Err(Error::InvalidInput);

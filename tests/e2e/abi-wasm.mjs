@@ -75,6 +75,54 @@ test("Kerr observables work before reset and reject invalid scalar selectors", a
   assert.equal(instance.exports.lab_step(1), Status.notReady);
 });
 
+test("kerr_ray (wasm-v1.15) traces before reset and rejects invalid input", async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
+  const k = asKerrExports(instance.exports);
+  const c = 299_792_458;
+  const gm = c * c; // 1 m per GM/c²
+  const ray = (spin, inc, a, b, dIn, dOut) =>
+    [0, 1, 2, 3, 4, 5].map((f) => k.kerr_ray(gm, spin, inc, a, b, dIn, dOut, f));
+  // Centre of the shadow: captured, sky and disk fields NaN.
+  const cap = ray(0.9, 1, 0, 0, 0, 0);
+  assert.equal(cap[0], 1);
+  for (const f of [1, 2, 3, 4]) assert.ok(Number.isNaN(cap[f]));
+  // Spin 0, equatorial, b = 10: phi = pi + rel_deflection (wasm-v1.8).
+  const esc = ray(0, Math.PI / 2, 10, 0, 0, 0);
+  assert.equal(esc[0], 0);
+  assert.ok(Math.abs(esc[1] - Math.PI / 2) < 1e-12);
+  const delta = instance.exports.rel_deflection(2, 10);
+  assert.ok(Math.abs(esc[2] - (Math.PI + delta)) < 1e-6, `${esc[2]} vs ${Math.PI + delta}`);
+  assert.equal(esc[5], 0);
+  // Capture boundary straddles kerr_shadow (here spin 0.9, edge-on, prograde side).
+  const edge = k.kerr_shadow(gm, 0.9, Math.PI / 2, 64, 32, 0);
+  assert.equal(k.kerr_ray(gm, 0.9, Math.PI / 2, edge * 0.999, 0, 0, 0, 0), 1);
+  assert.equal(k.kerr_ray(gm, 0.9, Math.PI / 2, edge * 1.001, 0, 0, 0, 0), 0);
+  // Face-on disk hit: g = sqrt(1 - 3/r) at spin 0.
+  const hit = ray(0, 0, 0, 12, 6, 30);
+  assert.equal(hit[0], 2);
+  assert.ok(Math.abs(hit[4] - Math.sqrt(1 - 3 / hit[3])) < 1e-12);
+  assert.ok(Number.isNaN(hit[1]) && Number.isNaN(hit[2]));
+  assert.equal(hit[5], 0);
+  // Approaching (left, alpha < 0) side is blueshifted relative to the receding side.
+  const left = k.kerr_ray(gm, 0.5, 1.3, -8, -1, 6, 30, 4);
+  const right = k.kerr_ray(gm, 0.5, 1.3, 8, -1, 6, 30, 4);
+  assert.ok(left > right, `${left} vs ${right}`);
+  for (const args of [
+    [gm, 1, 1, 5, 5, 0, 0, 0],
+    [gm, 0.5, -0.1, 5, 5, 0, 0, 0],
+    [gm, 0.5, 1, 1001, 5, 0, 0, 0],
+    [gm, 0.5, 1, 5, Number.NaN, 0, 0, 0],
+    [gm, 0.5, 1, 5, 5, 1.5, 30, 0],
+    [gm, 0.5, 1, 5, 5, 30, 30, 0],
+    [gm, 0.5, 1, 5, 5, Number.NaN, 0, 0],
+    [gm, 0.5, 1, 5, 5, 0, 0, 6],
+    [gm, 0.5, 1, 5, 5, 0, 0, 0.5],
+    [0, 0.5, 1, 5, 5, 0, 0, 0],
+  ]) {
+    assert.ok(Number.isNaN(k.kerr_ray(...args)), JSON.stringify(args));
+  }
+});
+
 test("before reset the lab is NOT_READY", async () => {
   const { raw } = await load();
   assert.equal(raw.lab_body_count(), 0);

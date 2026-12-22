@@ -1,5 +1,5 @@
 # TASK-0016 Stellar and planetary physical models crate
-Assigned. Owner: **Codex** "science". Branch task/0016-models, worktree .tools/0016-models, base 49e88e7.
+In progress. Sole writer is **Codex** "science" on task/0016-models in .tools/0016-models. The assigned base is 49e88e7. The worktree started at c6d9d12, which adds the assignments and v2 merging contract without changing Rust sources.
 **Value.** It powers the M2 star types ("red dwarf, Sun-like, blue giant" from real relations), the equilibrium temperature and the habitable zone in the inspector.
 **Allowed:** a new crate crates/astro-models/** (no deps, `#![forbid(unsafe_code)]`), its entry in the root Cargo.toml members, docs/models/ASTRO_MODELS.md, this file.
 ## Acceptance

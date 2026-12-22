@@ -10,7 +10,16 @@ import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Snapshot } from "../model";
 import type { Edit } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
-import type { Command, FailureCode, Limits, Preset, Rate, WorkerEvent } from "../sim/protocol";
+import type {
+  BuilderOption,
+  Command,
+  FailureCode,
+  Limits,
+  Merge,
+  Preset,
+  Rate,
+  WorkerEvent,
+} from "../sim/protocol";
 import { daysText, elapsedDays } from "./format";
 
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
@@ -54,6 +63,14 @@ export type SimState = {
   /** True after any accepted change away from the default catalog configuration. */
   customized: boolean;
   recipe: Recipe;
+  /** TASK-0031: builder templates and star kinds from `ready`, for Learn's entry lookups. */
+  templates: readonly BuilderOption[];
+  starKinds: readonly BuilderOption[];
+  /**
+   * TASK-0031: merges reported in this run, oldest first, until dismissed or the run is rebuilt.
+   * `seq` increases with every `merged` event so the UI can react to each one once.
+   */
+  merges: { list: readonly Merge[]; seq: number; latest: readonly Merge[] };
   /** Text for the single polite live region. `seq` lets an identical message be re-announced. */
   announcement: { text: string; seq: number };
 };
@@ -65,9 +82,10 @@ type Action =
   | { type: "rate"; rate: Rate }
   | { type: "editStart"; edit: PendingEdit }
   | { type: "editAbort"; id: number; message: string }
-  | { type: "announce"; text: string };
+  | { type: "announce"; text: string }
+  | { type: "dismissMerges" };
 
-const initialState: SimState = {
+export const initialState: SimState = {
   phase: "loading",
   snapshot: null,
   limits: null,
@@ -80,6 +98,9 @@ const initialState: SimState = {
   completed: null,
   customized: false,
   recipe: { preset: 0, edits: [], rev: 0 },
+  templates: [],
+  starKinds: [],
+  merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
 };
 
@@ -111,6 +132,14 @@ function editSuccessText(edit: PendingEdit): string {
   }
 }
 
+/** "Earth absorbed the Moon at day 12.3", in the order the engine reported them. */
+export function mergeText(m: Merge): string {
+  return `${m.survivor} absorbed ${m.absorbed} at day ${daysText(elapsedDays(m.timeS))}.`;
+}
+
+const clearMerges = (state: SimState): SimState["merges"] =>
+  state.merges.list.length === 0 ? state.merges : { ...state.merges, list: [], latest: [] };
+
 function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" }>): SimState {
   const first = state.phase === "loading";
   const days = daysText(elapsedDays(e.snapshot.elapsedS));
@@ -134,6 +163,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       // A freshly loaded preset is its own default; Reset restores the current preset.
       customized: edit.kind !== "reset" && edit.kind !== "loadPreset",
       recipe: nextRecipe(state.recipe, edit, e.snapshot.preset),
+      // The merges belonged to the run this edit replaced.
+      merges: clearMerges(state),
       announcement: edit.quiet ? state.announcement : announce(state, editSuccessText(edit)),
     };
   }
@@ -183,6 +214,9 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
         transport: null,
         pendingRate: null,
         customized: false,
+        templates: e.templates,
+        starKinds: e.starKinds,
+        merges: clearMerges(state),
       };
     case "snapshot":
       return onSnapshot(state, e);
@@ -213,11 +247,22 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
       };
     }
     case "merged":
-      return state; // worker-v1.3; the UI's merge notice belongs to a UI task.
+      // TASK-0031: kept for the persistent notice; announced once here, never again.
+      if (e.merges.length === 0) return state;
+      return {
+        ...state,
+        merges: {
+          list: [...state.merges.list, ...e.merges],
+          latest: e.merges,
+          seq: state.merges.seq + 1,
+        },
+        announcement: announce(state, e.merges.map(mergeText).join(" ")),
+      };
   }
 }
 
-function reducer(state: SimState, action: Action): SimState {
+/** Exposed for tests (TASK-0031 derived.mjs); the app uses it only through useSim. */
+export function reducer(state: SimState, action: Action): SimState {
   switch (action.type) {
     case "event":
       return onEvent(state, action.event);
@@ -250,6 +295,8 @@ function reducer(state: SimState, action: Action): SimState {
         : state;
     case "announce":
       return { ...state, announcement: announce(state, action.text) };
+    case "dismissMerges":
+      return { ...state, merges: clearMerges(state) };
   }
 }
 
@@ -382,6 +429,8 @@ export function useSim() {
     ),
     /** Routes a local message (e.g. a field validation error) through the single live region. */
     announce: useCallback((text: string) => dispatch({ type: "announce", text }), []),
+    /** TASK-0031: hides the merge notice until the next merge. */
+    dismissMerges: useCallback(() => dispatch({ type: "dismissMerges" }), []),
     reset: useCallback(() => edit("reset", "", (id) => ({ type: "reset", id })), [edit]),
     // `quiet` is for library replay: it announces and moves focus once, for the whole recipe.
     setMass: useCallback(

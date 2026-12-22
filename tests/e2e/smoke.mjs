@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { runCompareTests } from "./compare.mjs";
+import { runDerivedTests } from "./derived.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
@@ -199,6 +200,8 @@ try {
   if (ready) await runLibraryTests({ browser, url, step });
   // TASK-0024: compare table and the remaining HCI-M1a items (fresh pages).
   if (ready) await runCompareTests({ browser, url, step });
+  // TASK-0031: derived values, compare period, Learn builder topics, merge notice.
+  if (ready) await runDerivedTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

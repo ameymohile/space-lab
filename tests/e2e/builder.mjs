@@ -42,7 +42,7 @@ export async function runBuilderTests({ browser, url, step }) {
     let ok = await step("builder: Empty space shows the guided start", async () => {
       await page.goto(url);
       await page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });
-      await page.getByRole("radio", { name: "Empty space" }).click();
+      await page.getByRole("button", { name: "Load Empty space…" }).click();
       await button("Load and restart").click();
       await page.getByRole("heading", { name: "Empty space", level: 2 }).waitFor();
       await page.getByRole("heading", { name: "Start with a star" }).waitFor();

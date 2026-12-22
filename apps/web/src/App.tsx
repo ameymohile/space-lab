@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { OverlayToggles, Placement } from "./model";
 import { DEFAULT_OVERLAYS } from "./scene/overlays";
 import { Viewport } from "./scene/Viewport";
@@ -25,11 +33,17 @@ import {
 } from "./ui/Editors";
 import { Experiments } from "./ui/Experiments";
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
-import { Learn } from "./ui/Learn";
-import { Library, type LibraryDeps, RestoreBanner, useLibrary } from "./ui/Library";
+import { LEARN_HEADING_ID, Learn } from "./ui/Learn";
+import {
+  LIBRARY_HEADING_ID,
+  Library,
+  type LibraryDeps,
+  RestoreBanner,
+  useLibrary,
+} from "./ui/Library";
 import { Merges } from "./ui/Merges";
 import { DerivedFacts, Diagnostics, Readout } from "./ui/Readout";
-import { Sound } from "./ui/Sound";
+import { SOUND_HEADING_ID, Sound } from "./ui/Sound";
 import { StarAge } from "./ui/StarAge";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
@@ -52,8 +66,31 @@ function gateReason(phase: Phase, busy: boolean): string | null {
 
 const radioId = (name: string) => `body-${name.replace(/\W+/g, "-")}`;
 
+/** wasm-v1.3 lists the builder's starting point as an idealized preset named "Empty space". */
+const isEmptyPreset = (p: Preset) => p.epochJdTdb === null && /^empty\b/i.test(p.name);
+
+/** Same breakpoint as the one-column layout in styles.css. */
+const NARROW_QUERY = "(max-width: 900px)";
+const subscribeNarrow = (onChange: () => void) => {
+  const query = window.matchMedia(NARROW_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+};
+const useNarrow = () =>
+  useSyncExternalStore(subscribeNarrow, () => window.matchMedia(NARROW_QUERY).matches);
+
+/** HCI-M1b N8: moves focus (and so the inner scroll) to a section heading of the inspector. */
+function jumpTo(e: ReactMouseEvent<HTMLAnchorElement>, id: string) {
+  const target = document.getElementById(id);
+  if (!target) return;
+  e.preventDefault();
+  target.focus();
+  target.scrollIntoView({ block: "start" });
+}
+
 export function App() {
   const sim = useSim();
+  const narrow = useNarrow();
   const { phase, snapshot, limits, halt, pending, transport, completed, customized } = sim.state;
   const rate = sim.state.pendingRate ?? sim.state.rate;
   const [selectedName, setSelectedName] = useState("Earth");
@@ -89,6 +126,9 @@ export function App() {
   const epochJd = snapshot?.epochJdTdb ?? null;
   const epoch = epochJd !== null;
   const epochDate = tdbCalendar(epochJd).slice(0, 10);
+  // HCI-M1b N4: an empty system, or one built only from the builder, is neither idealized
+  // circular orbits nor synthetic phases of a catalog system; the mode bar says what it is.
+  const built = snapshot !== null && !epoch && bodies.every((b) => b.generated);
   const canEdit = (phase === "paused" || phase === "halted") && !busy && transport === null;
   // TASK-0023: the library replays a recipe as a series of edits; nothing else edits meanwhile.
   const libraryDeps: LibraryDeps = {
@@ -277,6 +317,76 @@ export function App() {
     setFocusTarget(buildFieldId(next));
   };
 
+  const modelLabels =
+    built && bodies.length === 0 ? (
+      <li>Empty system, no bodies yet</li>
+    ) : built ? (
+      <>
+        <li>
+          Bodies you built, starting states from the builder <Tag kind="Generated" />
+        </li>
+        <li>No calendar date</li>
+      </>
+    ) : epoch ? (
+      <>
+        <li>
+          Initial state: JPL Horizons DE441 vectors at {epochDate} TDB{" "}
+          <Tag kind="Observed (JPL Horizons)" />
+        </li>
+        <li>
+          After day 0: Newtonian point masses <Tag kind="Simulated" />
+        </li>
+      </>
+    ) : (
+      <>
+        <li>
+          Idealized circular orbits <Tag kind="Idealized" />
+        </li>
+        <li>Synthetic starting phases, no calendar date</li>
+      </>
+    );
+  const presetField = presets.length > 1 && (
+    // HCI-M1b N2: loading a system commits (with a dialog), so it is a set of buttons,
+    // not selection-follows-focus radios. N10: the current system is text, not a
+    // disabled control, so it stays readable while running.
+    <fieldset className="preset-field" aria-describedby={gate.reason ? "preset-why" : undefined}>
+      <legend>Starting system</legend>
+      <div className="preset-row">
+        {preset && (
+          <span className="preset-current" id="preset-current">
+            <span aria-hidden="true">✓ </span>
+            <span className="sr-only">Current: </span>
+            {preset.name}
+          </span>
+        )}
+        {presets
+          .filter((p) => p.id !== preset?.id)
+          .map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="btn btn-small"
+              disabled={!gate.editable}
+              onClick={() => setAskPreset(p)}
+            >
+              Load {p.name}…
+            </button>
+          ))}
+      </div>
+      {gate.reason && (
+        <span id="preset-why" className="sr-only">
+          {gate.reason}
+        </span>
+      )}
+    </fieldset>
+  );
+  const sizeLabel = (
+    <li>
+      {trueScale ? "True scale" : "Enhanced markers"}
+      {!trueScale && <Tag kind="Visual exaggeration" />}
+    </li>
+  );
+
   return (
     <div className="app">
       <header className="masthead">
@@ -287,59 +397,30 @@ export function App() {
 
       <main className="stage" aria-label="Simulation">
         <div className="modebar">
-          <ul className="mode-labels" aria-label="Model and view labels">
-            <li className="mode-name">Sandbox</li>
-            {epoch ? (
-              <>
-                <li>
-                  Initial state: JPL Horizons DE441 vectors at {epochDate} TDB{" "}
-                  <Tag kind="Observed (JPL Horizons)" />
-                </li>
-                <li>
-                  After day 0: Newtonian point masses <Tag kind="Simulated" />
-                </li>
-              </>
-            ) : (
-              <>
-                <li>
-                  Idealized circular orbits <Tag kind="Idealized" />
-                </li>
-                <li>Synthetic starting phases, no calendar date</li>
-              </>
-            )}
-            <li>
-              {trueScale ? "True scale" : "Enhanced markers"}
-              {!trueScale && <Tag kind="Visual exaggeration" />}
-            </li>
-          </ul>
+          {narrow ? (
+            // HCI-M1b N9: at narrow widths the first screen keeps the mode, and the size mode with
+            // its tag at the Body size control; the provenance labels fold into a disclosure and
+            // the starting systems move below the transport, so the orbit view starts higher.
+            <>
+              <ul className="mode-labels" aria-label="Model and view labels">
+                <li className="mode-name">Sandbox</li>
+              </ul>
+              <details className="mode-more">
+                <summary>Model labels</summary>
+                <ul className="mode-labels" aria-label="Model labels">
+                  {modelLabels}
+                </ul>
+              </details>
+            </>
+          ) : (
+            <ul className="mode-labels" aria-label="Model and view labels">
+              <li className="mode-name">Sandbox</li>
+              {modelLabels}
+              {sizeLabel}
+            </ul>
+          )}
           <div className="view-toggles">
-            {presets.length > 1 && (
-              <fieldset
-                className="segmented-field"
-                disabled={!gate.editable}
-                aria-describedby={gate.reason ? "preset-why" : undefined}
-              >
-                <legend>Starting system</legend>
-                <div className="segmented">
-                  {presets.map((p) => (
-                    <label key={p.id} className="seg">
-                      <input
-                        type="radio"
-                        name="preset"
-                        checked={snapshot?.preset === p.id}
-                        onChange={() => setAskPreset(p)}
-                      />
-                      <span>{p.name}</span>
-                    </label>
-                  ))}
-                </div>
-                {gate.reason && (
-                  <span id="preset-why" className="sr-only">
-                    {gate.reason}
-                  </span>
-                )}
-              </fieldset>
-            )}
+            {!narrow && presetField}
             <fieldset className="segmented-field">
               <legend>Body size</legend>
               <div className="segmented">
@@ -362,6 +443,7 @@ export function App() {
                   <span>True scale</span>
                 </label>
               </div>
+              {narrow && !trueScale && <Tag kind="Visual exaggeration" />}
             </fieldset>
             <label className="check">
               <input
@@ -409,7 +491,14 @@ export function App() {
           </p>
         )}
 
-        <Merges merges={sim.state.merges.list} onDismiss={sim.dismissMerges} />
+        <Merges
+          merges={sim.state.merges.list}
+          onDismiss={() => {
+            sim.dismissMerges();
+            // HCI-M1b N5: the notice (and its button) unmount; land on the next frequent target.
+            setFocusTarget(PLAY_BUTTON_ID);
+          }}
+        />
 
         {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
         {snapshot && phase === "load-failed" && (
@@ -486,6 +575,7 @@ export function App() {
           selected={body}
           bodies={bodies}
         />
+        {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
       </main>
 
       <aside className="inspector" aria-label="Inspector">
@@ -516,6 +606,27 @@ export function App() {
             ))}
           </ul>
         </fieldset>
+        {snapshot && (
+          <nav className="section-index" aria-label="Inspector sections">
+            <ul>
+              {(
+                [
+                  [BODY_HEADING_ID, body ? "Selected body" : "Empty space"],
+                  [BUILD_SECTION_ID, "Build"],
+                  ...(body ? [[LEARN_HEADING_ID, "Learn"]] : []),
+                  [LIBRARY_HEADING_ID, "Library"],
+                  [SOUND_HEADING_ID, "Sound"],
+                ] as const
+              ).map(([id, text]) => (
+                <li key={id}>
+                  <a href={`#${id}`} onClick={(e) => jumpTo(e, id)}>
+                    {text}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         <Compare
           bodies={bodies}
           selected={body?.name ?? null}
@@ -663,7 +774,9 @@ export function App() {
         <p>
           {askPreset?.epochJdTdb != null
             ? `Starts from JPL Horizons state vectors at ${tdbCalendar(askPreset.epochJdTdb).slice(0, 10)} TDB, then simulates Newtonian point masses. Mars, the giant planets and Pluto carry system masses that include their moons.`
-            : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
+            : askPreset && isEmptyPreset(askPreset)
+              ? "Starts with no bodies. Add a star, then planets, moons or small bodies, with the Build section of the inspector."
+              : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
         </p>
         <p>
           Your current run and any changed masses, added planet or removed bodies are discarded.{" "}

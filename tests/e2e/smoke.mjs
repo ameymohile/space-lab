@@ -15,6 +15,7 @@ import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runExperimentTests } from "./experiments.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
+import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
@@ -213,6 +214,9 @@ try {
   if (ready) await runOverlayTests({ browser, url, step });
   // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
   if (ready) await runAgeTests({ browser, url, step });
+  // TASK-0045: HCI-M1b panel findings (preset buttons, focus, announcements, stability).
+  if (ready) await runHciUiTests({ browser, url, step });
+  // TASK-0040: viewport HCI-M1b findings (in-flow plate, scaled labels, camera controls).
   if (ready) await runHciSceneTests({ browser, url, step });
   if (loaded) await runRelativityTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.

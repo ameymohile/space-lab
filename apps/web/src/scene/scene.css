@@ -471,20 +471,7 @@
 }
 
 /* ---------- TASK-0040: narrow or enlarged-text plates in normal flow (HCI-M1b N1, M1a F6) ----------
-   The frame sizes to the plate: the plate fills it, and when the plate is in flow (below) the
-   frame grows with it instead of clipping it to 320 px. These two frame rules belong in
-   styles.css; TASK-0040 in docs/tasks carries the patch that moves them there. */
-.viewport-frame:has(> .orbit-plate) {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-}
-@media (max-width: 900px) {
-  .viewport-frame:has(> .orbit-plate) {
-    height: auto;
-    min-height: max(320px, 60vh);
-  }
-}
+   The frame rules that let it grow with the plate are in styles.css (.viewport-frame). */
 .orbit-plate {
   position: relative;
   inset: auto;

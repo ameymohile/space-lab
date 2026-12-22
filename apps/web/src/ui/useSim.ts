@@ -153,6 +153,11 @@ export function ageClampedText(code: AgeClamped, star: string): string {
     : `${star}'s age was reset to 0 because its mass is now outside the model's range (0.1 to 100 solar masses).`;
 }
 
+/** "1 simulated day per second", "5 simulated days per second" (HCI-M1b N12). */
+export function rateText(rate: number): string {
+  return `${rate} simulated ${rate === 1 ? "day" : "days"} per second`;
+}
+
 function announce(state: SimState, text: string): SimState["announcement"] {
   return { text, seq: state.announcement.seq + 1 };
 }
@@ -254,7 +259,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       state.transport === "pause" && !e.running
         ? announce(state, `Paused at day ${days}.`)
         : state.transport === "play" && e.running
-          ? announce(state, `Running at ${e.rate} simulated days per second.`)
+          ? // HCI-M1b N12: a rate chosen while Play was pending is the one in effect.
+            announce(state, `Running at ${rateText(next.pendingRate ?? e.rate)}.`)
           : state.announcement,
   };
 }
@@ -347,7 +353,7 @@ export function reducer(state: SimState, action: Action): SimState {
       return {
         ...state,
         pendingRate: action.rate === state.rate ? null : action.rate,
-        announcement: announce(state, `Rate set to ${action.rate} simulated days per second.`),
+        announcement: announce(state, `Rate set to ${rateText(action.rate)}.`),
       };
     case "editStart":
       return { ...state, pending: action.edit };

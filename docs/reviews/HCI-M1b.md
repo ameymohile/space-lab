@@ -22,11 +22,11 @@ Totals: **10 fixed, 3 partly fixed, 1 open.**
 | F2 | Field errors not announced | **Fixed** | Mass "lots" announces "Not applied. Enter a number…" and focus stays in the field. An invalid Nova announces both errors and focuses the orbit field. The Library name field repeats the bug (N3). |
 | F3 | Editing below the fold | **Fixed** | "Change starting conditions" sits directly under the body heading. `#mass-trigger` is at y=491 at 1440×900 (`01-ready-1440.png`). |
 | F4 | Comparing needs memory | **Fixed** | "Compare all bodies" is a `<table>` with sortable `aria-sort` headers and row buttons that select the body (`34-compare.png`). |
-| F5 | 320 px: clock and values apart | **Partly fixed** (viewport part fixed in TASK-0040; App part open) | The transport now shows "Earth: 29.785 km/s, 1.000 AU from the Sun". But the first 640 px screen still holds no orbit: the canvas starts at y=481 and Play at y=941 (N9). |
+| F5 | 320 px: clock and values apart | **Fixed (TASK-0040 viewport, TASK-0045 App: canvas at y=257 at 320×640)**, was Partly fixed | The transport now shows "Earth: 29.785 km/s, 1.000 AU from the Sun". But the first 640 px screen still holds no orbit: the canvas starts at y=481 and Play at y=941 (N9). |
 | F6 | 200% text: legend covers bodies, canvas text fixed | **Fixed (TASK-0040)**, was Open (worse) | The legend is now in flow, but the camera dock overlaps it and the orbital view collapses to 6 px (N1). Canvas labels are still a fixed 14/12 px (`labels.ts:125`). |
 | F7 | Mass editor ignores Escape, loses draft | **Fixed** | Escape closes the editor and focuses the trigger. "1e25" survives Earth → Mars → Earth. |
 | F8 | Tilt mapping ambiguous | **Fixed (TASK-0040)**, was Partly fixed | The glyphs became "Tilt −" and "Tilt +", but the meaning of 0° and the direction live only in `title` tooltips. Keyboard and touch users can't see them. The visible "View tilt 50°" never says what 0° is. |
-| F9 | Reset button shifts | **Partly fixed** | Reset no longer moves sideways (x=777 both ways). The whole transport now moves 21 px down on Play (N6). |
+| F9 | Reset button shifts | **Fixed (TASK-0045: Play and Pause both at y=735.8)**, was Partly fixed | Reset no longer moves sideways (x=777 both ways). The whole transport now moves 21 px down on Play (N6). |
 | F10 | Rate 5 d/s before load | **Fixed** | No rate is checked on the load-failed screen. |
 | F11 | Picker arrows not spatial | **Fixed** | The picker is one column (all `li` at x=1105). |
 | F12 | Unexplained disabled states, stray dashes | **Fixed** | Play is described by "The simulation engine stopped. Use Retry to reload it." The Reset hint reads "Available once the engine is running." The stray dashes and the caption are gone (`12-load-failed.png`). |
@@ -50,6 +50,8 @@ Totals: **10 fixed, 3 partly fixed, 1 open.**
   - The mode bar separates "Observed (JPL Horizons)" day-0 vectors from "Simulated" Newtonian motion.
 
 ## New findings (severity-ranked)
+
+Remediation status. TASK-0045 fixed N2, N3, N4 (re-verified, with the copy fixed), N5, N6, N7, N8, N9 (App part), N10, N11, N12, N13 and N14. The checks are in tests/e2e/hci-ui.mjs, and the evidence is in docs/tasks/TASK-0045-hci-ui-remediation.md. N1 and S1 were fixed by TASK-0040. "Center: Sun" with no Sun (N4) is still open in scene/.
 
 ### N1 (3, major): At 200% text the orbital view collapses and the camera dock covers the legend
 - **Criteria:** WCAG 1.4.4 Resize Text, 1.4.10 Reflow (loss of content through overlap). Nielsen 1.

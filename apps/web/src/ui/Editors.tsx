@@ -65,6 +65,9 @@ function massNote(body: Body, epoch: boolean): string {
   return `${radius}${system} ${orbits}`;
 }
 
+/** A limit as the chips fill it: 4 significant figures, trailing zeros dropped. */
+const limitText = (v: number) => draftText(v).replace(/\.?0+(e|$)/, "$1");
+
 export function closedDraft(body: Body): MassDraft {
   return { open: false, text: draftText(body.massKg), exact: body.massKg, error: null };
 }
@@ -97,6 +100,8 @@ export function MassEditor({
   const input = useRef<HTMLInputElement>(null);
   const catalog = body.catalogMassKg;
   const [min, max] = massLimits(body, limits);
+  const lo = limitText(min);
+  const hi = limitText(max);
   const presets =
     !body.generated && isNum(catalog)
       ? [
@@ -119,12 +124,15 @@ export function MassEditor({
     if (!gate.editable) return;
     const text = draft.text;
     // A preset's exact value is used only while the field still shows that preset.
-    const kg =
+    let kg =
       draft.exact !== null && text === draftText(draft.exact) ? draft.exact : parseDecimal(text);
+    // HCI-M1b N13: the label shows each limit to 4 significant figures, as the × chips fill it;
+    // typing that shown limit means the exact limit, so label, chip and typed value agree.
+    if (kg !== null && kg < min && draftText(kg) === draftText(min)) kg = min;
+    if (kg !== null && kg > max && draftText(kg) === draftText(max)) kg = max;
     if (text.trim() === "") return fail("Enter a mass in kilograms.");
     if (kg === null) return fail("Enter a number, for example 6.4e23 for 6.4 × 10²³ kg.");
-    if (kg < min || kg > max)
-      return fail(`Enter a mass from ${boundText(min, "min")} to ${boundText(max, "max")} kg.`);
+    if (kg < min || kg > max) return fail(`Enter a mass from ${lo} to ${hi} kg.`);
     if (kg === body.massKg)
       return fail("That is already the current mass. Enter a different value or cancel.");
     onDraft({ ...draft, error: null });
@@ -165,7 +173,7 @@ export function MassEditor({
   return (
     <form className="edit-form" noValidate onSubmit={submit} onKeyDown={onKeyDown}>
       <label htmlFor={`${uid}-mass`} className="field-label">
-        New starting mass in kg, from {boundText(min, "min")} to {boundText(max, "max")}
+        New starting mass in kg, from {lo} to {hi}
         {!body.generated && isNum(catalog) && (
           <span className="sub">
             {limits.massScaleMin} to {limits.massScaleMax} times the catalog mass

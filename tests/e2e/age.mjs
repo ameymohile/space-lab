@@ -70,7 +70,7 @@ export async function runAgeTests({ browser, url, step }) {
     let ok = await step("age: Empty space Play refusal is named in the transport", async () => {
       await page.goto(url);
       await ready();
-      await page.getByRole("radio", { name: "Empty space" }).click();
+      await page.getByRole("button", { name: "Load Empty space…" }).click();
       await button("Load and restart").click();
       await page.getByRole("heading", { name: "Start with a star" }).waitFor();
       await page.locator("#play-button").click();

@@ -329,7 +329,7 @@ export async function runUiStateTests({ browser, url, step }) {
       try {
         await page.goto(url);
         await ready(page);
-        await page.getByRole("radio", { name: /Solar System/ }).click({ force: true });
+        await button(page, /^Load Solar System/).click();
         await page.getByRole("dialog").waitFor();
         await button(page, "Load and restart").click();
         const bodies = page.getByRole("group", { name: /^Bodies$/ }).getByRole("radio");

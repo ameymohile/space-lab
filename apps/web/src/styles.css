@@ -147,10 +147,11 @@ p {
   gap: var(--s2);
 }
 
-.mode-labels li + li::before {
-  content: "·";
-  color: var(--text-2);
-  margin: 0 var(--s2);
+/* HCI-M1b N9: separators are a border, not a text "·" that can wrap onto its own line. */
+.mode-labels li + li {
+  margin-left: var(--s2);
+  padding-left: var(--s2);
+  border-left: 1px solid var(--edge);
 }
 
 .mode-labels .mode-name {
@@ -171,6 +172,9 @@ p {
 .viewport-frame {
   position: relative;
   flex: 1 1 auto;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   min-height: 320px;
   background: var(--ink);
 }
@@ -724,8 +728,7 @@ input[type="radio"] {
 
   .viewport-frame {
     flex: none;
-    height: 60vh;
-    min-height: 320px;
+    min-height: max(320px, 60vh);
   }
 
   .inspector {
@@ -1248,35 +1251,12 @@ input[type="radio"] {
   }
 }
 
-/* F6: when the plate is narrow for its text (narrow screens or enlarged text), the legend
-   moves out of the view into a band above it instead of covering bodies. Container em units
-   follow the frame's computed font size, so 200 % text triggers this as well. */
+/* F6: the frame is a size container; scene.css (TASK-0040) lays the plate out in flow when it is
+   narrow for its text, in container em units, so 200 % text triggers it as well. */
 .viewport-frame {
   container: plate-frame / inline-size;
 }
 
-@container plate-frame (max-width: 48em) {
-  .orbit-plate {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-plate > div[aria-hidden="true"] {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    order: 2;
-  }
-
-  .orbit-plate > .plate-legend {
-    position: static;
-    order: 1;
-    flex: none;
-    max-width: none;
-    border-width: 0 0 1px;
-    border-radius: 0;
-  }
-}
 /* ---------- end TASK-0024 ---------- */
 
 /* ---------- TASK-0031: derived values and merge notice ---------- */
@@ -1490,3 +1470,150 @@ input[type="radio"] {
   padding-left: var(--s4);
 }
 /* ---------- end TASK-0044 ---------- */
+/* ---------- TASK-0045: HCI-M1b panels ---------- */
+/* N2, N10: the starting system is a statement of the current one plus load buttons. The
+   current name keeps ink on amber in every phase, so it stays readable while running. */
+.preset-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.preset-field legend {
+  float: left;
+  margin: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.preset-current {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px var(--s2);
+  background: var(--accent);
+  color: var(--ink);
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* N7: every disclosure shows its state with a chevron drawn from borders. It has no text, so
+   it adds nothing to the summary's accessible name; it points right when closed, down when open. */
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  list-style: none;
+  cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::before {
+  content: "";
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  margin-inline: 0.15em 0.1em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.learn-more {
+  width: 100%;
+  display: grid;
+  gap: var(--s2);
+}
+
+.learn-more summary {
+  min-height: 32px;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+/* N8: in-page links to the inspector's sections, directly under the body picker. */
+.section-index ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.section-index a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+/* N6: all reset hints share one cell, so the transport keeps its height across Play/Pause. */
+.reset-hints {
+  display: grid;
+}
+
+.reset-hints > * {
+  grid-area: 1 / 1;
+}
+
+.reset-hint-ghost {
+  visibility: hidden;
+}
+
+.transport-selection-tag {
+  color: var(--text-2);
+}
+
+@media (pointer: coarse) {
+  .learn-more summary,
+  .section-index a {
+    min-height: 44px;
+  }
+}
+/* N9: the folded provenance labels at narrow widths, beside "Sandbox" until opened. */
+.mode-more {
+  flex: 0 1 auto;
+  font-size: 0.875rem;
+}
+
+.mode-more[open] {
+  flex-basis: 100%;
+}
+
+.narrow-presets {
+  padding: var(--s4);
+  background: var(--surface);
+  border-top: 1px solid var(--edge);
+}
+
+.mode-more summary {
+  min-height: 24px;
+  color: var(--text-2);
+}
+
+.mode-more .mode-labels {
+  padding: var(--s1) 0;
+}
+
+@media (pointer: coarse) {
+  .mode-more summary {
+    min-height: 44px;
+  }
+}
+/* ---------- end TASK-0045 ---------- */

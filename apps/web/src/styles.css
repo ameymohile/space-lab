@@ -1788,3 +1788,102 @@ details[open] > summary::before {
   border-left: 3px solid var(--focus);
   padding-left: var(--s2);
 }
+
+/* ---------- TASK-0061: first-visit tour ---------- */
+/* The card sits in the inspector's flow: it never covers a control and never takes focus. */
+.tour-card {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s4);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: var(--ink);
+}
+
+.tour-card h2 {
+  font: 600 1rem / 1.5 var(--sans);
+}
+
+.tour-card-actions,
+.tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* Whole-pixel heights, so the sections below keep whole-pixel offsets for scrollIntoView. */
+.tour-entry {
+  display: flex;
+  margin-top: calc(-1 * var(--s4));
+}
+
+/* Drawn around the step's area; it never takes pointer events, so the page stays usable. */
+.tour-ring {
+  position: fixed;
+  z-index: 40;
+  pointer-events: none;
+  border: 3px solid var(--accent);
+  border-radius: 6px;
+  box-shadow:
+    0 0 0 3px var(--ink),
+    inset 0 0 0 2px var(--ink);
+}
+
+.tour-bubble {
+  position: fixed;
+  z-index: 41;
+  display: grid;
+  gap: var(--s2);
+  width: min(22rem, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: var(--s4);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* Narrow screens, 200% text, or an area too tall to sit beside: a corner, at most half the
+   height, so the focused control (scrolled to the centre or top) stays visible (WCAG 2.4.11). */
+.tour-bubble[data-pinned] {
+  top: auto;
+  left: auto;
+  right: 8px;
+  bottom: 8px;
+  max-height: 45vh;
+}
+
+.tour-bubble:focus-visible {
+  outline-offset: 2px;
+}
+
+.tour-bubble h2 {
+  font: 600 1rem / 1.5 var(--sans);
+}
+
+.tour-count {
+  display: block;
+  color: var(--text-2);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.tour-end {
+  margin-left: auto;
+}
+
+/* Only an animated move when motion is welcome; under reduced motion each step just appears. */
+@media (prefers-reduced-motion: no-preference) {
+  .tour-ring,
+  .tour-bubble {
+    transition:
+      top 120ms ease-out,
+      left 120ms ease-out,
+      width 120ms ease-out,
+      height 120ms ease-out;
+  }
+}
+/* ---------- end TASK-0061 ---------- */

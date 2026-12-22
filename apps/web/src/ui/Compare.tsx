@@ -55,23 +55,6 @@ export function compareRow(bodies: readonly Body[], index: number): BodyRow {
   };
 }
 
-/**
- * Pre-TASK-0101 shape, kept only for Transport's SelectionSummary (TASK-0102 owns that file). It
- * still measures from a body named "Sun"; the patch to move it to `compareRow` is in
- * docs/tasks/TASK-0101-readout-identity.md.
- */
-export function bodyRow(body: Body, _index: number, sun: Body | undefined, _earthKg: null) {
-  const fromSun = sun && body !== sun ? distanceBetween(body.positionM, sun.positionM) : null;
-  const speed = norm(body.velocityMS);
-  return {
-    name: body.name,
-    distanceAu: isNum(fromSun) ? fromSun / AU_M : null,
-    speedKmS: isNum(speed) ? speed / 1000 : null,
-  };
-}
-
-export const sunOf = (bodies: readonly Body[]) => bodies.find((b) => b.name === "Sun");
-
 /** The distance column's heading: the one reference all rows share, if they do. */
 export function distanceLabel(rows: readonly BodyRow[]): string {
   const names = new Set(rows.flatMap((r) => (r.reference === null ? [] : [r.reference])));
@@ -136,8 +119,6 @@ type CompareProps = {
   selected: string | null;
   onSelect: (name: string) => void;
   running: boolean;
-  /** TASK-0101: unused; masses use fixed units (format.ts). Kept so App's call stays valid. */
-  earthKg?: number | null;
 };
 
 /**

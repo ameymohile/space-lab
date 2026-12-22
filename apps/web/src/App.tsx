@@ -21,7 +21,7 @@ import {
   buildFieldId,
 } from "./ui/Builder";
 import { ConfirmDialog, Tag } from "./ui/bits";
-import { isStar, placeBody, previewMu } from "./ui/builderFlow";
+import { isStar, placeBody, placeCircumbinary, previewMu } from "./ui/builderFlow";
 import { Compare } from "./ui/Compare";
 import {
   ADD_PLANET_ID,
@@ -34,7 +34,7 @@ import {
   RemoveBody,
 } from "./ui/Editors";
 import { Experiments } from "./ui/Experiments";
-import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
+import { daysText, elapsedDays, isNova, tdbCalendar } from "./ui/format";
 import { GRAPHS_HEADING_ID, Graphs } from "./ui/Graphs";
 import { LabsNav } from "./ui/LabsNav";
 import { LEARN_HEADING_ID, Learn } from "./ui/Learn";
@@ -317,6 +317,9 @@ export function App() {
   // TASK-0038: overlay toggles live here so scenario v2 can save and restore them.
   const [overlays, setOverlays] = useState<OverlayToggles>(DEFAULT_OVERLAYS);
   const [confirmReset, setConfirmReset] = useState(false);
+  // TASK-0105 (WALKTHROUGH-0100 L4): the recipe revision at which leaving for another lab paused
+  // the run, so coming back shows a visible note until Play or the next change.
+  const [pausedAway, setPausedAway] = useState<number | null>(null);
   const [askPreset, setAskPreset] = useState<Preset | null>(null);
   const [drafts, setDrafts] = useState<Record<string, MassDraft>>({});
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
@@ -357,26 +360,31 @@ export function App() {
   const found = bodies.findIndex((b) => b.name === selectedName);
   const selected = Math.max(found, 0);
   const body = bodies[selected];
-  const earthKg = catalogMass(bodies, "Earth");
-  const sunKg = catalogMass(bodies, "Sun");
   const busy = pending !== null;
   // Leaving for another experience (hash route) pauses a running sandbox: App stays mounted but
   // hidden, and a run nobody can see should not keep advancing.
   const runningRef = useRef(false);
   runningRef.current = phase === "running";
   const pauseSim = sim.pause;
+  const revRef = useRef(sim.state.recipe.rev);
+  revRef.current = sim.state.recipe.rev;
   useEffect(() => {
     const onHash = () => {
       if (
         window.location.hash.startsWith("#/") &&
         window.location.hash !== "#/" &&
         runningRef.current
-      )
+      ) {
         pauseSim();
+        setPausedAway(revRef.current);
+      }
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, [pauseSim]);
+  useEffect(() => {
+    if (phase === "running") setPausedAway(null);
+  }, [phase]);
   const stale = snapshot !== null && (phase === "load-failed" || phase === "loading");
   const days = elapsedDays(snapshot?.elapsedS);
   const presets = sim.state.presets;
@@ -659,6 +667,11 @@ export function App() {
           );
         },
       }),
+    // TASK-0103 M2: addBody, then setState about the binary's centre of mass, as one undo step.
+    onPlaceCircumbinary: (template, stars, orbitM, massKg) =>
+      void runPlaced(() =>
+        sim.asOneStep(() => placeCircumbinary(sim, { template, stars, massKg }, orbitM)),
+      ),
     addStar: (kind, positionM, velocityMS) => sim.addStar(kind, positionM, velocityMS),
     addCompanion: (kind, host, separationM) => sim.addCompanion(kind, host, separationM),
     addBody: (template, host, orbitM, massKg) => sim.addBody(template, host, orbitM, massKg),
@@ -894,6 +907,11 @@ export function App() {
             rateStatus={sim.state.rateStatus}
             undatedText={built ? "No calendar date (bodies you built)" : undefined}
           />
+          {pausedAway !== null && pausedAway === sim.state.recipe.rev && phase === "paused" && (
+            <p className="hint away-note">
+              Paused while you were on another lab. Your run is kept; Play continues it.
+            </p>
+          )}
           {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
         </main>
 
@@ -925,7 +943,6 @@ export function App() {
             selected={body?.name ?? null}
             onSelect={setSelectedName}
             running={phase === "running"}
-            earthKg={earthKg}
           />
 
           {body && draft ? (
@@ -971,7 +988,7 @@ export function App() {
                 </section>
               )}
               <Builder {...builderProps} />
-              <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
+              <Readout body={body} bodies={bodies} epoch={epoch} />
               <DerivedFacts
                 body={body}
                 bodies={bodies}
@@ -997,11 +1014,10 @@ export function App() {
                 <NovaPanel
                   bodies={bodies}
                   limits={limits}
-                  earthKg={earthKg}
                   gate={gate}
                   onAdd={(orbitM, kg) => sim.addPlanet(orbitM, kg)}
                   onSelectNova={() => {
-                    const nova = bodies.find((b) => b.generated);
+                    const nova = bodies.find(isNova);
                     if (nova) {
                       setSelectedName(nova.name);
                       setFocusTarget(radioId(nova.name));

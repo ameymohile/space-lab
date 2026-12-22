@@ -672,7 +672,13 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
           mimeType: "application/json",
           buffer: Buffer.from(JSON.stringify(recipe)),
         });
-        await button(page, "Load Pair").click();
+        // TASK-0106: each import adds a library row, so wait for the second "Load Pair" (else the
+        // click races the list refresh and is ambiguous on a loaded machine); both are the same.
+        const loads = button(page, "Load Pair");
+        await page.waitForFunction(
+          () => document.querySelectorAll('button[aria-label="Load Pair"]').length === 2,
+        );
+        await loads.first().click();
         await button(page, "Load and restart").click();
         await page.waitForFunction(() =>
           /^Loaded “Pair”/.test(document.getElementById("library-status")?.textContent ?? ""),

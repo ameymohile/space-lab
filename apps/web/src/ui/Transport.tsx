@@ -1,7 +1,7 @@
 import { memo } from "react";
 import type { Body } from "../model";
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
-import { bodyRow, sunOf } from "./Compare";
+import { compareRow } from "./Compare";
 import {
   DAYS_PER_YEAR,
   daysText,
@@ -238,7 +238,8 @@ const RateOptions = memo(function RateOptions({
  * the inspector is visible next to the transport.
  */
 function SelectionSummary({ body, bodies }: { body: Body; bodies: readonly Body[] }) {
-  const row = bodyRow(body, 0, sunOf(bodies), null);
+  // TASK-0101/0106: measured from the top of the body's host chain and named, as in Compare.
+  const row = compareRow(bodies, bodies.indexOf(body));
   return (
     <p className="transport-selection">
       <span className="transport-selection-name">{row.name}:</span>
@@ -247,7 +248,7 @@ function SelectionSummary({ body, bodies }: { body: Body; bodies: readonly Body[
       </span>
       {row.distanceAu !== null && (
         <span>
-          <span className="num">{fixed(row.distanceAu, 3)}</span> AU from the Sun
+          <span className="num">{fixed(row.distanceAu, 3)}</span> AU from {row.reference}
         </span>
       )}
       {/* HCI-M1b N11: these readings are simulated, like the compare table's. */}

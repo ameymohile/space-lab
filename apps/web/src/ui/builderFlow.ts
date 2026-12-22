@@ -9,7 +9,7 @@ import type { Body, Vec3 } from "../model";
 import { circularVelocity } from "../scene/conic";
 import type { Solution } from "../scene/placement";
 import type { BuilderOption } from "../sim/protocol";
-import { AU_M, distanceBetween, significant } from "./format";
+import { AU_M, distanceBetween, earthMassesText, significant } from "./format";
 import type { EditResult } from "./useSim";
 
 /** CODATA 2018 Newtonian constant, for the placement preview only. */
@@ -80,7 +80,7 @@ export const auText = (m: number) => significant(m / AU_M, 3);
 export const solarText = (kg: number) => `${significant(kg / SUN_KG, 3)} M☉`;
 export function massHint(kg: number): string {
   if (kg >= 0.01 * SUN_KG) return solarText(kg);
-  if (kg >= 1e-4 * EARTH_KG) return `${significant(kg / EARTH_KG, 3)} Earth masses`;
+  if (kg >= 1e-4 * EARTH_KG) return earthMassesText(significant(kg / EARTH_KG, 3));
   return "a small body";
 }
 

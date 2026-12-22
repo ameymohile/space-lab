@@ -95,6 +95,10 @@ export async function runReadoutTests({ browser, url, step }) {
       assert(/added with Build/.test(earth), `Earth 1 orbit source: ${earth}`);
       const now = await fact(page, "Distance from Star 1 now");
       assert(now && /1\.0\d{3}\s*AU/.test(now), `Earth 1 distance from Star 1: ${now}`);
+      // TASK-0106: the narrow-layout selection line beside the clock names the same reference
+      // (hidden at this width, so read its text content).
+      const line = await page.locator(".transport-selection").textContent();
+      assert(/1\.0\d\d AU from Star 1/.test(line ?? ""), `selection line: ${line}`);
 
       // Star 1: the dominant body. Solar masses, star-model radius, no distance rows.
       await select(page, "Star 1");
@@ -159,6 +163,45 @@ export async function runReadoutTests({ browser, url, step }) {
         );
         const earthRow = await row(page, "Earth");
         assert(/^(0\.9|1\.0)\d\d$/.test(earthRow[0]), `Earth distance cell ${earthRow[0]}`);
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "readout (TASK-0106): Select Nova picks Nova, not an earlier generated body",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await page.getByLabel(/Orbit radius in AU/).fill("1.3");
+        await page.getByLabel(/Mass in Earth masses/).fill("2");
+        await button(page, /Add Nova and restart/).click();
+        await page.locator(`#${radioId("Nova")}`).waitFor();
+        await page.waitForFunction(() =>
+          window.__last?.snapshot?.bodies?.some((b) => b.name === "Nova"),
+        );
+        // Stage a Build body listed before Nova (the engine's add rules prevent this today; the
+        // lookup must not rely on that order).
+        await page.evaluate(() => {
+          const e = structuredClone(window.__last);
+          const bodies = e.snapshot.bodies;
+          const nova = bodies.find((b) => b.name === "Nova");
+          const built = { ...nova, name: "Earth 1", originId: 3 };
+          const rest = bodies.filter((b) => b !== nova);
+          window.__deliver({
+            ...e,
+            snapshot: {
+              ...e.snapshot,
+              bodies: [...rest.slice(0, 3), built, ...rest.slice(3), nova],
+            },
+          });
+        });
+        await page.locator(`#${radioId("Earth 1")}`).waitFor();
+        await select(page, "Mercury");
+        await button(page, "Select Nova").click();
+        await page.locator("#body-heading", { hasText: "Nova" }).waitFor();
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();

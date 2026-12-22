@@ -207,6 +207,52 @@ export async function runBuilderTests({ browser, url, step }) {
       },
     );
 
+    await step(
+      "builder: a body placed around both stars of a binary; one Undo removes it (TASK-0103 M2, TASK-0106)",
+      async () => {
+        await page.goto(url);
+        await page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });
+        await page.getByRole("button", { name: "Load Empty space…" }).click();
+        await button("Load and restart").click();
+        await page.getByRole("heading", { name: "Start with a star" }).waitFor();
+        await button(/^Add a star/)
+          .first()
+          .click();
+        await button(/^Add Sun-like star at these coordinates/).click();
+        await waitLive(/Star 1 added/);
+        await button("Add a companion star…").click();
+        await page.getByRole("radio", { name: /Sun-like star/ }).check();
+        await page.getByLabel("Separation in au").fill("1");
+        await button("Add companion and restart").click();
+        await waitLive(/Star 2/);
+        await button("Add a planet, moon or small body…").click();
+        await page.getByLabel("Body", { exact: true }).selectOption({ label: "Earth" });
+        const host = page.getByLabel("Orbits", { exact: true });
+        const options = await host.locator("option").allInnerTexts();
+        assert(
+          options.includes("Both stars (circumbinary)"),
+          `no circumbinary host: ${options.join(" | ")}`,
+        );
+        await host.selectOption({ label: "Both stars (circumbinary)" });
+        const orbit = page.getByLabel(/^Circular orbit radius in au/);
+        assert((await orbit.inputValue()) === "4", `default ${await orbit.inputValue()} au`);
+        await button(/^Place on circular orbit at 4 au/).click();
+        await waitLive(/Earth 1 placed on a circular orbit 4 au from the centre of mass of Star 1/);
+        await page.locator("#body-Earth-1").waitFor();
+        const undo = page.locator("#undo-button");
+        const undoLabel = async () => (await undo.innerText()).replace(/\s+/g, " ").trim();
+        const label = await undoLabel();
+        assert(/\bUndo place Earth 1$/.test(label), `Undo label: ${label}`);
+        await undo.click();
+        await page.locator("#body-Earth-1").waitFor({ state: "detached" });
+        await page.locator("#body-Star-2").waitFor();
+        assert(
+          !/Undo place Earth 1$/.test(await undoLabel()),
+          "placement needed more than one Undo",
+        );
+      },
+    );
+
     await step("builder: no console errors", async () => {
       assert(errors.length === 0, errors.join(" | "));
     });

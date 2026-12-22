@@ -30,3 +30,5 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 **Known issues:** TASK-0002 finding 2 (encounters halt the run) remains until merging lands. The e2e test depends on UI copy ("N simulated days", the "Bodies" legend). vite.config.ts isn't typechecked.
 
 **Deferred review items:** M1a #4 (Nova radius on edit), adapter, after TASK-0011 merges. M1a #13: preset end-to-end wiring after TASK-0011.
+
+**02:06 EST: Codex usage limit reached (resets about 06:06).** The partial Codex work on 0011, 0012 and 0016 is preserved as WIP commits. Claude agents are finishing 0011, 0012, 0016 and 0020. After the reset, use Codex for the cross-reviews. TASK-0018 HCI evaluation is merged (reviews/HCI-M1a.md; F1–F7 go to the UI owner).

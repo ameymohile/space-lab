@@ -16,6 +16,7 @@
     "test:rust": "node scripts/check.mjs --only=cargo-test",
     "test:worker": "node tests/e2e/worker-unit.mjs && node tests/e2e/audio-unit.mjs && node tests/e2e/abi-wasm.mjs",
     "test:e2e": "node tests/e2e/smoke.mjs",
+    "test:relativity": "node tests/e2e/relativity-unit.mjs",
     "check": "node scripts/check.mjs"
   },
   "dependencies": {

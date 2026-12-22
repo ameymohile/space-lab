@@ -6,12 +6,14 @@
 //! module below: `#[no_mangle]` is reported by the `unsafe_code` lint because
 //! an unmangled symbol could clash with another at link time. These exports
 //! use a unique `lab_` prefix, take and return only scalars, and contain no
-//! `unsafe` blocks.
+//! `unsafe` blocks. The stateless wasm-v1.8 `rel_` exports live in `rel.rs`
+//! under the same rule.
 #![deny(unsafe_code)]
 
 mod horizons;
 pub mod lab;
 pub mod overlays;
+mod rel;
 
 pub use lab::{Lab, Preset, Status};
 
@@ -347,3 +349,4 @@ mod exports {
 }
 
 pub use exports::*;
+pub use rel::*;

@@ -193,6 +193,8 @@
 }
 
 .stars-scroll {
+  /* Positioned so the sr-only caption (absolute) stays inside the scroll box instead of widening the page at 320 px. */
+  position: relative;
   overflow-x: auto;
 }
 

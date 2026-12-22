@@ -456,3 +456,11 @@
     font-size: 16px;
   }
 }
+
+/* Orchestrator (after TASK-0076): at 320 px the 240 px min-height forced a 320 px-wide 4:3 canvas
+   plus padding, so the page scrolled sideways (353 px). Narrow screens size the canvas by width. */
+@media (max-width: 600px) {
+  .rel-canvas {
+    min-height: 0;
+  }
+}

@@ -1,0 +1,112 @@
+/* TASK-0048 "Life of a star". Layout, fields and tables come from relativity/relativity.css;
+   tokens from styles.css. Nothing here animates, so reduced motion needs no override. */
+
+/* The chosen preset: a heavier border and a check mark, not colour alone (WCAG 1.4.1). */
+.rel-presets .btn[aria-pressed="true"] {
+  border: 2px solid var(--accent);
+  font-weight: 600;
+}
+
+.rel-presets .btn[aria-pressed="true"]::before {
+  /* Empty alternative text: aria-pressed already announces the state. */
+  content: "✓" / "";
+}
+
+.rel-presets legend {
+  width: 100%;
+  margin-bottom: var(--s1);
+}
+
+/* HR diagram marks: line style and marker shape carry meaning as well as colour. */
+.star-zams,
+.star-track {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.star-zams {
+  stroke: var(--text-2);
+  stroke-width: 2;
+  stroke-dasharray: 6 4;
+}
+
+.star-track {
+  stroke: var(--accent);
+  stroke-width: 4;
+}
+
+.star-start {
+  fill: var(--ink);
+  stroke: var(--text);
+  stroke-width: 2;
+}
+
+.star-end {
+  fill: var(--text);
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.star-now {
+  fill: var(--focus);
+  stroke: var(--ink);
+  stroke-width: 2.5;
+}
+
+.star-sun {
+  fill: none;
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.star-stages {
+  display: grid;
+  gap: var(--s2);
+  max-width: 75ch;
+  margin: 0;
+  padding-left: var(--s6);
+}
+
+/* The post-main-sequence timeline: a rule joins the stages in order. */
+.star-timeline {
+  padding-left: var(--s6);
+  border-left: 2px dashed var(--edge);
+  margin-left: var(--s2);
+}
+
+.star-descriptive {
+  max-width: 75ch;
+  padding: var(--s2) var(--s4);
+  border: 1px dashed var(--edge);
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.star-uncertain {
+  max-width: 75ch;
+  padding: var(--s2) var(--s4);
+  border-left: 3px double var(--text-2);
+  background: var(--ink);
+}
+
+.star-build {
+  display: grid;
+  gap: var(--s1);
+}
+
+.star-build a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@media (pointer: coarse) {
+  .star-build a {
+    min-height: 44px;
+  }
+}

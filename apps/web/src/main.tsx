@@ -21,6 +21,12 @@ const ROUTES: readonly Route[] = [
     Page: lazy(() => import("./relativity/RelativityPage")),
   },
   {
+    pattern: /^#\/stars-life(\/|$)/,
+    title: "Space Lab · Life of a star",
+    loading: "Loading the life of a star…",
+    Page: lazy(() => import("./stellar/StellarPage")),
+  },
+  {
     pattern: /^#\/stars(\/|$)/,
     title: "Space Lab · Nearby stars",
     loading: "Loading nearby stars…",

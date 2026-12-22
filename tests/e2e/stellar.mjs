@@ -1,0 +1,261 @@
+// TASK-0048: "Life of a star" at #/stars-life, in Chrome against the real lab.wasm worker.
+// Called from smoke.mjs with its browser, URL and step(). Written against roles and labels.
+// Expected values are stated here independently of the app: t_MS(1 M☉) ≈ 11.0 Gyr and the Sun at
+// 4.57 Gyr (TASK-0034's recorded values), the literature ranges (ASTRO_MODELS.md "End states"),
+// and t_KH = GM²/(RL) recomputed from the page's own zero-age readouts.
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { readNumber } from "./relativity.mjs";
+
+const axeSource = readFileSync(
+  createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+  "utf8",
+);
+
+const G = 6.6743e-11;
+const MSUN = 1.327_124_400_412_794_2e20 / G;
+const LSUN = 3.828e26;
+const RSUN = 6.957e8;
+const YEAR = 365.25 * 86_400;
+
+export async function runStellarTests({ browser, url, step }) {
+  const assert = (ok, message) => {
+    if (!ok) throw new Error(message);
+  };
+  const near = (actual, expected, rel, what) =>
+    assert(
+      Math.abs(actual - expected) <= rel * Math.abs(expected),
+      `${what}: ${actual} vs ${expected} (rel tol ${rel})`,
+    );
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    reducedMotion: "reduce",
+  });
+  const page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
+
+  const section = (name) => page.getByRole("region", { name });
+  const choose = () => section(/^choose a star/i);
+  const birth = () => section(/^birth/i);
+  const main = () => section(/^main sequence/i);
+  const after = () => section(/^after the main sequence/i);
+  /** The <dd> after the <dt> whose text starts with `label`, once it has a value. */
+  const value = async (scope, label) => {
+    const dd = scope
+      .locator("dt", { hasText: new RegExp(`^${label}`) })
+      .first()
+      .locator("xpath=following-sibling::dd[1]");
+    await page.waitForFunction(
+      (el) => el && !/^…/.test(el.textContent ?? ""),
+      await dd.elementHandle(),
+    );
+    return (await dd.innerText()).trim();
+  };
+  /** Waits until `label`'s readout in `scope` satisfies `ok`. */
+  const until = async (scope, label, ok, what) => {
+    for (let i = 0; i < 100; i += 1) {
+      const text = await value(scope, label);
+      if (ok(text)) return text;
+      await page.waitForTimeout(50);
+    }
+    throw new Error(`${what}: "${await value(scope, label)}"`);
+  };
+  const years = (text) => {
+    const n = readNumber(text);
+    if (/trillion/.test(text)) return n * 1e12;
+    if (/billion/.test(text)) return n * 1e9;
+    if (/million/.test(text)) return n * 1e6;
+    return n;
+  };
+  const preset = async (label) => {
+    const b = choose().getByRole("button", { name: label, exact: true });
+    await b.click();
+    assert((await b.getAttribute("aria-pressed")) === "true", `${label} not pressed`);
+  };
+
+  try {
+    const loaded = await step("TASK-0048: #/stars-life loads the Life of a star page", async () => {
+      const response = await page.goto(`${url}#/stars-life`, { waitUntil: "load" });
+      assert(response?.ok(), `HTTP ${response?.status()}`);
+      await page.getByRole("heading", { level: 1, name: /life of a star/i }).waitFor();
+      const current = page
+        .getByRole("navigation", { name: "Labs" })
+        .getByRole("link", { name: "Life of a star" });
+      assert((await current.getAttribute("aria-current")) === "page", "link is not current");
+      await main().waitFor();
+      assert((await page.title()).includes("Life of a star"), `title ${await page.title()}`);
+    });
+    if (!loaded) return;
+
+    await step("TASK-0048: 1 M☉ lives ≈ 11.0 Gyr and ends as a white dwarf", async () => {
+      const life = await value(choose(), "Main-sequence lifetime");
+      near(years(life), 11.0e9, 0.01, "t_MS(1 M☉)");
+      assert((await value(choose(), "Likely remnant")) === "white dwarf", "remnant");
+      const tag = await choose()
+        .locator("dt", { hasText: /^Main-sequence lifetime/ })
+        .innerText();
+      assert(tag.includes("Hurley et al. 2000"), `lifetime label: ${tag}`);
+    });
+
+    await step("TASK-0048: the Sun at 4.57 Gyr (L 0.956, R 0.985 L☉/R☉, 5752 K)", async () => {
+      const M = main();
+      const box = M.getByRole("textbox", { name: /age, exact/i });
+      await box.fill("4570");
+      await box.blur();
+      await until(M, "Age", (t) => Math.abs(years(t) - 4.57e9) < 1e6, "age");
+      near(readNumber(await value(M, "Luminosity")), 0.955962, 2e-4, "L");
+      near(readNumber(await value(M, "Radius")), 0.984707, 2e-4, "R");
+      near(readNumber(await value(M, "Surface temperature")), 5751.5, 2e-4, "T_eff");
+      near(readNumber(await value(M, "Fraction of the main-sequence")), 0.415, 3e-3, "tau");
+      // The preset gives the same age.
+      await box.fill("0");
+      await box.blur();
+      await until(M, "Age", (t) => readNumber(t) === 0, "age reset");
+      await M.getByRole("button", { name: /sun’s age/i }).click();
+      await until(M, "Age", (t) => Math.abs(years(t) - 4.57e9) < 1e6, "Sun's age preset");
+      const label = await M.locator("dt", { hasText: /^Luminosity/ }).innerText();
+      assert(label.includes("Empirical fit"), `classification: ${label}`);
+    });
+
+    await step("TASK-0048: birth gives t_KH = GM²/(RL) as an order of magnitude", async () => {
+      const B = birth();
+      const L = readNumber(await value(B, "Zero-age luminosity")) * LSUN;
+      const R = readNumber(await value(B, "Zero-age radius")) * RSUN;
+      near(L / LSUN, 0.698, 2e-3, "ZAMS L");
+      const expected = (G * MSUN * MSUN) / (R * L) / YEAR; // ≈ 5.1e7 yr
+      const shown = await value(B, "Kelvin–Helmholtz time");
+      near(years(shown), expected, 0.25, "t_KH");
+      const text = await B.innerText();
+      for (const s of ["Order of magnitude", "Descriptive — not computed in this lab"]) {
+        assert(text.includes(s), `missing "${s}"`);
+      }
+    });
+
+    await step("TASK-0048: the HR diagram and its table alternatives", async () => {
+      const M = main();
+      await M.getByRole("img", { name: /hertzsprung–russell diagram/i }).waitFor();
+      const desc = await M.locator("svg desc").textContent();
+      assert(/track runs from/.test(desc ?? ""), `desc: ${desc}`);
+      for (const kind of ["zams", "track", "start", "end", "now", "sun"]) {
+        assert((await M.locator(`svg[role="img"] .star-${kind}`).count()) === 1, `mark ${kind}`);
+      }
+      await M.getByText("The track as a table").click();
+      await M.getByText("The zero-age main sequence as a table").click();
+      const tables = M.getByRole("table");
+      assert((await tables.nth(0).locator("tbody tr").count()) === 11, "track rows");
+      assert((await tables.nth(1).locator("tbody tr").count()) === 4, "ZAMS rows");
+      const firstRow = await tables.nth(0).locator("tbody tr").first().innerText();
+      assert(firstRow.startsWith("0"), `first row ${firstRow}`);
+      // Zoom to this star: the frame fits the 1 M☉ track (5465–5829 K), so 50k leaves the axis.
+      const ticks = () => M.locator("svg[role=img] .rel-axis text").allTextContents();
+      assert((await ticks()).includes("50k"), "whole frame lacks the 50k tick");
+      await M.getByRole("radio", { name: "Zoom to this star" }).check();
+      await M.getByRole("img", { name: /zoomed to this star/i }).waitFor();
+      const zoomed = await ticks();
+      assert(!zoomed.includes("50k") && zoomed.includes("5,500"), `zoomed ticks ${zoomed}`);
+      await M.getByRole("radio", { name: /all stars/i }).check();
+    });
+
+    await step("TASK-0048: 8 M☉ says “white dwarf or neutron star”, with 7–10 M☉", async () => {
+      await preset("8 M☉");
+      const A = after();
+      await A.getByText(/expected to end as a white dwarf or neutron star/).waitFor();
+      await A.getByText(/7–10 M☉ may form either a white dwarf or a neutron star/).waitFor();
+      const text = await A.innerText();
+      assert(text.includes("Descriptive — not computed in this lab"), "descriptive label");
+      for (const s of ["Super-AGB", "Heger", "Smartt", "Doherty", "Sukhbold", "Hurley"]) {
+        assert(text.includes(s), `missing "${s}"`);
+      }
+      const life = years(await value(choose(), "Main-sequence lifetime"));
+      near(life, 3.715e7, 0.01, "t_MS(8 M☉)");
+    });
+
+    await step("TASK-0048: 30 M☉ and 3 M☉ timelines", async () => {
+      await preset("30 M☉");
+      const A = after();
+      await A.getByText(/expected to end as a neutron star or black hole/).waitFor();
+      await A.getByText(/between 15 and 25 M☉/).waitFor();
+      await preset("3 M☉");
+      await A.getByText(/expected to end as a white dwarf\./).waitFor();
+      assert((await A.getByText(/^Uncertain/).count()) === 0, "uncertainty shown for 3 M☉");
+      await A.getByText("Planetary nebula and white dwarf.").waitFor();
+    });
+
+    await step(
+      "TASK-0048: keyboard — Home/End on the mass slider, invalid entry kept",
+      async () => {
+        const slider = choose().getByRole("slider", { name: /initial mass/i });
+        await slider.focus();
+        await page.keyboard.press("End");
+        assert((await slider.getAttribute("aria-valuetext")) === "100 M☉", "End is not 100 M☉");
+        await until(choose(), "Likely remnant", (t) => t === "neutron star or black hole", "100");
+        await page.keyboard.press("Home");
+        assert((await slider.getAttribute("aria-valuetext")) === "0.1 M☉", "Home is not 0.1 M☉");
+        await until(choose(), "Likely remnant", (t) => t === "white dwarf", "0.1");
+        await choose()
+          .getByText(/longer than the age of the universe/)
+          .waitFor();
+        const box = choose().getByRole("textbox", { name: /initial mass, exact/i });
+        await box.fill("200");
+        assert((await box.getAttribute("aria-invalid")) === "true", "200 M☉ accepted");
+        await choose()
+          .getByText(/Use a value from 0.1 to 100/)
+          .waitFor();
+        assert((await slider.getAttribute("aria-valuetext")) === "0.1 M☉", "invalid changed mass");
+        await box.fill("1");
+        await box.blur();
+        await until(choose(), "Main-sequence lifetime", (t) => /billion/.test(t), "back to 1");
+      },
+    );
+
+    await step("TASK-0048: section links focus their heading; nothing animates", async () => {
+      await page
+        .getByRole("navigation", { name: "On this page" })
+        .getByRole("link", { name: "After the main sequence" })
+        .click();
+      await page.waitForFunction(() => document.activeElement?.id === "star-after");
+      assert(page.url().endsWith("#/stars-life/after"), page.url());
+      const animations = await page.evaluate(() => document.getAnimations().length);
+      assert(animations === 0, `${animations} animation(s) under reduced motion`);
+    });
+
+    await step("TASK-0048: axe-core on #/stars-life (tables and details open)", async () => {
+      await page.evaluate(() => {
+        for (const d of document.querySelectorAll("details")) d.open = true;
+      });
+      await page.evaluate(axeSource);
+      const result = await page.evaluate(async () => {
+        const r = await window.axe.run(document);
+        return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      });
+      for (const v of result) console.log(`  axe ${v.impact}: ${v.id} (${v.nodes} nodes)`);
+      assert(result.length === 0, `${result.length} axe violation(s)`);
+    });
+
+    await step("TASK-0048: “Build this star in the Lab” goes to the App and back", async () => {
+      const link = choose().getByRole("link", { name: "Build this star in the Lab" });
+      assert((await link.getAttribute("href")) === "#/", "build link href");
+      await link.click();
+      await page.getByRole("button", { name: /^\W*play$/i }).waitFor({ state: "visible" });
+      assert(!(await page.title()).includes("Life of a star"), "title not restored");
+      await page.evaluate(() => {
+        window.location.hash = "#/stars-life";
+      });
+      await main().waitFor();
+      await page.evaluate(() => {
+        window.location.hash = "#/relativity";
+      });
+      await page.getByRole("heading", { level: 1, name: /black hole up close/i }).waitFor();
+      assert((await main().count()) === 0, "stellar page still shown on #/relativity");
+    });
+
+    await step("TASK-0048: no console errors on the Life of a star page", async () => {
+      assert(errors.length === 0, errors.join(" | "));
+    });
+  } finally {
+    await context.close();
+  }
+}

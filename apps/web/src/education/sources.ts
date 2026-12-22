@@ -237,3 +237,41 @@ export const exoplanets: Source = {
   url: "https://science.nasa.gov/exoplanets/",
   accessed: "2026-12-22",
 };
+
+// TASK-0048 "Life of a star". Checked 2026-12-22 (the URLs resolve to these titles).
+export const smartt2009: Source = {
+  title: "Smartt (2009), Progenitors of core-collapse supernovae, ARA&A 47, 63",
+  publisher: "arXiv (0908.0700)",
+  url: "https://arxiv.org/abs/0908.0700",
+  accessed: "2026-12-22",
+};
+
+export const sukhbold2016: Source = {
+  title:
+    "Sukhbold et al. (2016), Core-collapse supernovae from 9 to 120 solar masses based on neutrino-powered explosions, ApJ 821, 38",
+  publisher: "arXiv (1510.04643)",
+  url: "https://arxiv.org/abs/1510.04643",
+  accessed: "2026-12-22",
+};
+
+export const planck2018: Source = {
+  title:
+    "Planck Collaboration (2020), Planck 2018 results VI: cosmological parameters, A&A 641, A6",
+  publisher: "arXiv (1807.06209)",
+  url: "https://arxiv.org/abs/1807.06209",
+  accessed: "2026-12-22",
+};
+
+export const starFormation: Source = {
+  title: "Astronomy 2e, 21.1 Star Formation",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/21-1-star-formation",
+  accessed: "2026-12-22",
+};
+
+export const massiveStarDeaths: Source = {
+  title: "Astronomy 2e, 23.2 Evolution of Massive Stars: An Explosive Finish",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/23-2-evolution-of-massive-stars-an-explosive-finish",
+  accessed: "2026-12-22",
+};

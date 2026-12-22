@@ -20,6 +20,7 @@ import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runStarsTests } from "./stars.mjs";
+import { runStellarTests } from "./stellar.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -220,6 +221,7 @@ try {
   // TASK-0040: viewport HCI-M1b findings (in-flow plate, scaled labels, camera controls).
   if (ready) await runHciSceneTests({ browser, url, step });
   if (loaded) await runRelativityTests({ browser, url, step });
+  if (loaded) await runStellarTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });
   await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars

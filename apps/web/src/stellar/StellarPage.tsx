@@ -399,7 +399,7 @@ export default function StellarPage() {
   const [massMsun, setMass] = useState(1);
   useSectionHash(state.status === "ready");
   return (
-    <div className="rel-page">
+    <div className="rel-page star-life-page">
       <header className="rel-masthead">
         <h1>
           Space Lab <span className="masthead-sub">Life of a star</span>

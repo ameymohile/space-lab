@@ -238,6 +238,9 @@ export function createLensRenderer(canvas: HTMLCanvasElement): LensRenderer {
       geometry.dispose();
       material.dispose();
       renderer.dispose();
+      // Release the context at once when the canvas has left the document (a route change), as
+      // relativity/lensRenderer.ts does; a StrictMode remount keeps the canvas and its context.
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

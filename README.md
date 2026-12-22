@@ -25,9 +25,9 @@ export RUSTUP_HOME="$PWD/.tools/rustup" CARGO_HOME="$PWD/.tools/cargo" PATH="$PW
 npm ci                 # install the pinned dependencies
 npm run check          # every gate, in order, with PASS / FAIL / SKIPPED per gate
 npm run build:wasm     # cargo build simulation-wasm (release, wasm32) -> apps/web/public/lab.wasm
-npm run dev            # build lab.wasm, then the Vite dev server (http://127.0.0.1:5173)
+npm run dev            # build lab.wasm, then the Vite dev server (http://127.0.0.1:47120)
 npm run build          # lab.wasm, then tsc, then vite build -> dist/
-npm run preview        # serve dist/ (http://127.0.0.1:4173)
+npm run preview        # serve dist/ (http://127.0.0.1:47121)
 npm run typecheck      # tsc -p tsconfig.json
 npm run lint           # biome check .
 npm run test:rust      # cargo test --workspace (through check.mjs, so the .tools toolchain is used)

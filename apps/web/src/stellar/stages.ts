@@ -70,7 +70,7 @@ const STAGES: Record<EndCode, readonly Stage[]> = {
     },
     {
       name: "Core collapse",
-      text: "Iron cannot release energy by fusion. The iron core collapses in under a second.",
+      text: "Fusing iron releases no energy. Once the iron core passes about 1.4 solar masses, electron captures and the breakup of iron nuclei remove its pressure support, and it collapses in under a second.",
     },
     {
       name: "Supernova and neutron star",

@@ -217,3 +217,127 @@ flags with one stable handler (a ref to the newest `toggle`). Attribute writes o
 them on these checkboxes: 360 `name` + 180 `type` in the ui-perf run); after 0, 0, 0. ui-perf's
 "no input re-renders during play" assertion now counts the view's inputs too and fails on the
 old Viewport.
+
+## Experience pages (TASK-0088)
+
+Probe: `tests/e2e/perf-experiences.mjs` (informational, not a gate). It serves one or more builds
+with `vite preview` and alternates them run by run (A B, B A, ...). Same machine as above: Apple
+M4, Chrome 159.0.8154.113 headless (ANGLE Metal), Node 24.21.0, 1440×900 at DPR 1. **Load:**
+about 9 agents shared the Mac. The 1-minute load average was 3.8–13.2 (median 7.0, 10 cores)
+during the timing runs and 2.5–6.3 (median 3.5) during the memory, churn and formatter runs.
+Main-thread figures move by up to 2× between neighbouring runs, so compare medians and the
+paired runs, not single values. Base is 56a237a; after is the TASK-0088 commit.
+
+What each column means:
+- **First-load JS:** gzip -9 of every `.js` file the page fetched on a cold load of the route
+  (not counting workers), from the build's own files.
+- **Ready:** time from navigation until no loading message ("Loading…", "Starting…",
+  "Computing…", "Calculating…", "Preparing…") is shown, a control can be used, and a WebGL route
+  has drawn. Polled every frame, so ±16 ms.
+- **Interaction:** 5 s of the route's own activity. Galaxies: Play (it renders as fast as
+  frames arrive, 60/s). The others: a slider driven by arrow keys at 20 keys/s
+  (relativity: Observer distance; Kerr: Spin a*; Life of a star: Initial mass; wormhole:
+  Observer distance), and the star map by arrow keys.
+- **GPU frame:** from a frame's colour clear to the end of that task, with a 1-pixel readPixels
+  that waits for the GPU. It includes script that runs after the draw in the same task, so it is
+  an upper bound.
+
+### Load and interaction, median of 5 (base → after)
+
+| Route | First-load JS gzip | Ready ms | Main thread ms/s (runs) | Script ms/s | Draws/s | Long tasks | GPU frame p50 / p95 ms |
+|---|---|---|---|---|---|---|---|
+| #/relativity | 314.1 → 314.1 KB | 455 → 494 | 60.0 → 59.9 (B 65, 60, 57, 64, 57; A 55, 114, 59, 65, 60) | 25.2 → 25.0 | 18 | 0 → 0 | 1.4 / 1.6 → 1.3 / 1.8 |
+| #/relativity Kerr | 314.1 → 314.1 KB | 472 → 484 | 84.1 → 81.3 | 41.4 → 39.8 | 0 (SVG) | 0 → 0 | — |
+| #/stars-life | 309.4 → 309.4 KB | 385 → 400 | 136.6 → 150.0 (B 202, 128, 137, 182, 115; A 203, 132, 150, 191, 133) | 89.0 → 94.7 | 0 (SVG) | 0 → 0 | — |
+| #/stars | 305.1 → 305.1 KB | 398 → 406 | 22.0 → 23.8 | 11.2 → 12.7 | 18 | 0 → 0 | 2.0 / 2.7 → 2.0 / 2.6 |
+| #/galaxies (playing) | 309.6 → 309.7 KB | 440 → 425 | **117.1 → 78.8** (B 197, 96, 124, 117, 95; A 77, 76, 92, 85, 79) | **68.8 → 35.4** | 60 | 0 → 0 | 1.6 / 2.2 → 1.6 / 2.0 |
+| #/wormhole | 309.3 → 309.3 KB | 419 → 446 | 49.6 → 52.2 | 22.4 → 22.9 | 18 | 0 → 0 | 1.2 / 1.8 → 1.3 / 1.9 |
+
+Only the galaxy page's code changed in a way that runs on these paths. Its main-thread time
+fell in each of the 5 alternating pairs and script time halved. The other rows run identical
+code in both builds (only chunk file names differ), so their differences are the noise of this
+machine: for example relativity Ready ranged 427–465 ms in one build and 450–555 ms in the
+other. rAF p95 was 16.7–16.8 ms and no frame took over 33 ms on any route in either build. FCP
+was 56–80 ms everywhere. No route had a long task while loading.
+
+**Where first-load JS goes.** Every experience route downloads the whole index chunk (173.7 KB
+gzip: React plus the solar-system lab, App and its panels) and the three chunk (133.8 KB) before
+its own chunk (about 10 KB) and the shared relativity/parts chunk (3.1 KB). That is 307.5 of the
+305–314 KB. main.tsx imports App statically, so Vite can only put it in the entry chunk, and
+three comes with it. #/stars-life uses neither App nor three. See the findings below.
+
+### Memory after 60 s of interaction, and leaks over route round trips
+
+60 s of the same interaction, GC forced before each sample (1 run per build):
+
+| Route | JS heap start → 60 s | DOM nodes | Live GL objects (create − delete) |
+|---|---|---|---|
+| relativity / Kerr | 5.8 → 6.4 / 5.6 → 6.0 MB, both builds | constant | constant |
+| stars-life | 4.9 → 5.4 MB, both builds | constant | none (no WebGL) |
+| stars | 5.9 → 6.2 MB, both builds | constant | constant |
+| galaxies | base 5.5 → 6.4, after 5.4 → 6.3 MB | 470 → 472 (Play/Pause swap) | constant |
+| wormhole | 5.3 → 5.9 MB, both builds | constant | constant |
+
+Route round trips (route → #/ → route, after one warm-up round, 2 runs per build, identical):
+
+| Route | Live WebGL contexts, before → after 5 rounds | Heap | DOM / listeners / workers |
+|---|---|---|---|
+| #/galaxies | base **3 → 8**; after 2 → 2 | +0.9 MB both | constant |
+| #/wormhole | base **3 → 8**; after 2 → 2 | +1.0 MB both | constant |
+| relativity, stars-life, stars | unchanged (3, 1, 2) | +0.8 to +1.2 MB | constant |
+
+The galaxy and wormhole views never released their WebGL context, so each visit left one
+alive. Chrome caps the live contexts per page (16 in current versions) and then drops the
+oldest with a "too many active WebGL contexts" warning; the oldest can be the solar-system plate. The heap growth is the same on every
+route and in both builds. It levels off: 15 rounds gave +1.1 MB (stars-life) and +1.3 MB
+(galaxies), against +0.9 MB for 5, so it is warm-up (caches and compiled code), not a leak.
+Workers: one engine worker per visit, terminated on leave. The only workers left are the current
+page's and the solar-system lab's.
+
+### What changed
+
+1. **WebGL contexts released on route change** (`galaxy/GalaxyView.tsx`,
+   `wormhole/lensRenderer.ts`): `dispose()` calls `renderer.forceContextLoss()` when the canvas
+   has left the document, as TASK-0051 did for the plate, the relativity renderers and the star
+   map.
+2. **Galaxy playback re-renders less** (`galaxy/GalaxyPage.tsx`): the settings section (5
+   sliders with exact fields, presets) and the Learn more section are memoised, and `set` is a
+   stable callback, so a playback frame re-renders only the view, the transport and the summary.
+   The reduced-motion hook reads one cached `MediaQueryList` instead of calling `matchMedia` on
+   every render. Main thread 117 → 79 ms/s and script 69 → 35 ms/s while playing.
+3. **Galaxy view copies each frame once** (`galaxy/GalaxyView.tsx`): a camera move redraws
+   without copying the 2 × 2000 positions again, and the points skip frustum culling, which
+   also removes a bounding-sphere pass over every particle per frame. Both disks are always drawn
+   whole.
+
+### Findings outside this task's files (reported, not changed)
+
+- **`fmt()` in `relativity/units.ts` (TASK-0082) is the largest script cost on every
+  experience page.** Its fixed-point branch calls `Number.prototype.toLocaleString("en-US",
+  {...})`, which builds a new `Intl.NumberFormat` on each call (about 11 µs in Node, 20000 calls
+  218 ms against 7 ms for a cached formatter). In CPU profiles of unminified builds it was the top
+  JS self-time on #/stars-life (334 ms in 6 s of slider input), #/galaxies (138 ms in 6 s of
+  play), Kerr (114 ms) and #/wormhole (54 ms). Fix: one module-level
+  `const FIXED = new Intl.NumberFormat("en-US", { maximumFractionDigits: 10 })` and
+  `FIXED.format(Number(x.toPrecision(sig)))`. The output is identical (0 differences in 200000
+  random values). Measured with that patch in a scratch build (not committed), 5 alternating
+  runs each, script ms/s base → patched: stars-life 93.3 → 42.1, Kerr 45.4 → 11.9, galaxies (base
+  page) 58.8 → 32.7, relativity 27.0 → 19.1, wormhole 34.5 → 23.8. Main thread: stars-life 142 →
+  104, Kerr 91 → 38 ms/s.
+- **App and three on every experience route** (`main.tsx`, not owned by any running task). A
+  lazy `App` (`lazy(() => import("./App"))`, mounted only once `#/` has been seen, as now) would
+  take the solar-system lab and three out of the first load of the experience routes. three would
+  then load with the routes that draw with it. #/stars-life would load React and its own chunks
+  only. Estimate, not measured: from the source map, react-dom is about half of the index
+  chunk's source.
+- **#/relativity and #/stars** have no context or worker leaks and no long tasks. The star map
+  draws on demand at 18 draws/s for 20 keys/s.
+
+### Reproduce
+
+```
+npm run build
+node tests/e2e/perf-experiences.mjs                       # load + act, 5 runs, dist/
+node tests/e2e/perf-experiences.mjs load,act --dists=/tmp/base,dist   # A/B, interleaved
+node tests/e2e/perf-experiences.mjs memory,churn --runs=1 [--rounds=15]
+```

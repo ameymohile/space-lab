@@ -1,5 +1,5 @@
 # TASK-0073: fail visibly when a star's luminosity is unknown (CLAUDE-0069 M1)
-Base: task/0001-lab after TASK-0071 merges. Sole writer: TBD. Branch task/0073-unknown-luminosity.
+Base: fafaf1d (task/0001-lab). Sole writer: Codex. Branch task/0073-unknown-luminosity, worktree .tools/0073-unknown-luminosity. Do not touch apps/web/src/ui/Library.tsx or useSim.ts autosave code (TASK-0072 is editing them).
 
 ## Decision (orchestrator)
 A merged or generated star outside the luminosity model (e.g. > 100 M☉) has no luminosity, and today silently drops out of the flux sum: a planet 20 au from a 160 M☉ merger reads 15.86 K. Rule: if any star in the system other than a black hole (kind 4, luminosity NaN by design) has a non-finite luminosity, lab_derived fields 4 (T_eq) and 5 (HZ classification) are NaN for every body. Black holes still contribute nothing and do not trigger NaN.

@@ -46,3 +46,11 @@ All lengths in m, masses in kg, time in s, velocities in m/s. Frame: right-hande
 4. Before `lab_reset`: f64 getters return NaN, u32 getters return 0, edits return 4, and `lab_limit` still works.
 5. `lab_step` with an invalid count leaves `lab_steps_taken` = 0. A count of 0 returns OK.
 6. A removed catalog body returns only through `lab_reset`.
+
+## v1.2 additions: presets (accepted 2026-12-22, implemented by TASK-0011)
+- `lab_preset_count() -> u32`, `lab_preset_name_ptr(id) -> u32`, `lab_preset_name_len(id) -> u32`.
+- `lab_load_preset(id: u32) -> i32`: build preset `id` from t = 0 and make it the current preset. Atomic, and INVALID for an unknown id. `lab_reset` restores the **current** preset's default config. Preset 0 remains the idealized inner system, and it stays the startup default.
+- Preset 1, "Solar System (JPL Horizons)": Sun, Mercury–Neptune, the Moon and Pluto from Horizons barycentric state vectors at one fixed epoch (TDB), in the ICRF/ecliptic frame documented in DATA_SOURCES.md. No synthetic phases. The vectors are a static, cited dataset compiled into the adapter, with no runtime network.
+- `lab_epoch_jd_tdb() -> f64`: preset epoch as a TDB Julian date. NaN for idealized presets.
+- Edits under an epoch preset: `lab_set_mass` changes the mass and **keeps** the observed initial positions and velocities (it doesn't recompute velocities). It then rebuilds from t = 0 and re-zeroes the barycenter. The UI must say this. `lab_add_planet` places Nova on a circular heliocentric orbit in the reference plane at golden-angle slot 1 + body count. Field 8 (reference orbit) = initial heliocentric distance.
+- Field 9 (catalog mass) for epoch bodies = GM/G from the cited GM.

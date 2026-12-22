@@ -382,6 +382,32 @@ Identified by position only (inferred, not checked against SIMBAD): 187204660934
 - Marker sizes are fixed per kind and do not represent radius. Positions are not exaggerated.
 - Lab note: shown only for ordinary stars that are single or a system's primary, with a mass, or a whole mass range, inside the builder's 0.1–100 M☉ domain (see Builder above).
 
+## Gaia DR3 25 pc catalogue (catalog-v2, TASK-0083)
+
+Data: `apps/web/public/data/stars-v2/index.json` plus five distance-shell tiles, `shell-0-5.json` … `shell-20-25.json` (5312 rows; 1.32 MB raw, 427 KB gzip in total at level 9). Contract: docs/contracts/catalog-v2.md. Scripts (manual, run once by the agent, never by the app or the gate): `scripts/catalog/fetch-gaia.mjs` and `scripts/catalog/build-tiles.mjs`. Offline check: `tests/e2e/stars-v2-data.mjs` (gate `stars-v2-data`). The app never contacts the archive.
+
+### Source and licence (read on the ESA site on 2026-12-22)
+- Source: Gaia DR3, table `gaiadr3.gaia_source`, ESA Gaia archive TAP sync endpoint `https://gea.esac.esa.int/tap-server/tap/sync`, anonymous POST, `FORMAT=csv`, User-Agent `space-lab-catalog-fetch/1.0`, no credentials, cookies or personal data. Retrieved 2026-12-22T12:51:23Z, HTTP 200, 5312 data lines, response sha256 `c36c6814d698f919f025e8b8a811586df2e658c970cc41d8c7eae461d4a4f243` (804 342 bytes; the raw response is not committed, the tiles copy every value of it).
+- Licence: https://www.cosmos.esa.int/web/gaia-users/license reads, verbatim: "Gaia data are distributed under the CC BY-NC 3.0 IGO license. For details and guidelines concerning commercial use of the Gaia data, please see the Terms and Conditions for the use of data in the ESA space science archives." Licence deed: https://creativecommons.org/licenses/by-nc/3.0/igo/deed.en.
+- Terms: https://www.cosmos.esa.int/web/esdc/terms-and-conditions: data are "open and free to use by the User subject to proper acknowledgment"; commercial use needs prior written authorisation from ESA; Gaia credit line "Credit: ESA, Gaia DPAC".
+- This is **CC BY-NC 3.0 IGO, not CC BY-SA 3.0 IGO** as catalog-v2 and the TASK-0046 section above say. Space Lab is free, local and non-commercial, so the use is permitted; any commercial use would need ESA's authorisation.
+- Citation and acknowledgement, from https://gea.esac.esa.int/archive/documentation/GDR3/Miscellaneous/sec_credit_and_citation_instructions/: Gaia Collaboration, Prusti et al. 2016, A&A 595, A1 (the mission) and Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1 (DR3 summary), with the standard DPAC acknowledgement, copied into `index.json` `citation`.
+
+### Selection (exact ADQL)
+`SELECT source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, radial_velocity FROM gaiadr3.gaia_source WHERE ((parallax >= 40 AND parallax_over_error >= 10) OR source_id IN (<the 42 Gaia source_ids of the verified nearby-stars.json rows>)) AND phot_g_mean_mag IS NOT NULL ORDER BY source_id` (the full text, ids included, is `index.json` `adql`).
+- Without the last condition the query returns 5323 rows (first run, 12:50:28Z, sha256 `94964f25…`). 11 of them have no G magnitude, which the contract's non-nullable `phot_g_mean_mag` column cannot hold, so they are excluded; none is an index star. Their source_ids: 558122277038055808, 2916399449592697088, 4114677389434590720, 4145132555890838784, 4155202364362108544, 4371611781971072768, 5080543413173527424, 5443030200460964480, 5753687109122994048, 5888257161906604800, 6558741070485093632. The other 5312 rows of the two responses are identical.
+- All 42 index sources already pass the parallax cut, so the `IN` clause adds no rows. The 11 unverified index rows have no Gaia source_id in nearby-stars.json and get no name.
+- `parallax_over_error >= 10` was kept: the tiles are 427 KB gzip, well inside the 1.5 MB budget.
+
+### Files
+- Rows are arrays in `index.columns` order: `source_id` (string, since 64-bit ids do not fit a JS number), `ra_deg`, `dec_deg` (ICRS, epoch 2016.0), `parallax_mas`, `parallax_error_mas`, `pmra_masyr`, `pmdec_masyr`, `phot_g_mean_mag`, `bp_rp` (null in 148 rows), `radial_velocity_kms` (null in 1657 rows), `name` (only on the 42 index matches; the row's `name` in nearby-stars.json). Numbers are the archive's CSV literals parsed as doubles, not rounded.
+- Tile file: `{ "schema": 2, "minPc", "maxPc", "rows": [...] }`, written with `JSON.stringify(…, null, 2)` (which is also the Biome format the lint gate expects), rows nearest first. A row is in the shell with minPc < 1000/parallax ≤ maxPc. Counts: 0–5 pc 50, 5–10 pc 263, 10–15 pc 754, 15–20 pc 1553, 20–25 pc 2692.
+- Distance, absolute G and xyz are not stored; the view derives them from 1/ϖ with no bias correction.
+- Companions resolved by Gaia appear as their own unnamed rows (for example 61 Cyg B 1872046609345556480 and both Gliese 65 sources), unlike nearby-stars.json, which nests companions in their primary's row.
+
+### Cross-match with nearby-stars.json
+All 42 verified index rows are present by source_id. For each, the tile's parallax and error equal nearby-stars.json to 4 decimals (largest difference 4.9 × 10⁻⁵ mas), Gaia RA/Dec are within 0.005° of the transcribed 0.01° values, and the J2000 index position is within 0.06° (largest: Barnard's Star, 0.046°). `tests/e2e/stars-v2-data.mjs` enforces these on every run.
+
 ## Galaxy encounters (galaxy-v1, TASK-0057)
 Model and validation in docs/models/GALAXY.md. No catalogue data: every initial condition is generated from the user's parameters and labelled "Restricted N-body approximation (Toomre & Toomre 1972)".
 - Method: Toomre, A. & Toomre, J. 1972, "Galactic Bridges and Tails", ApJ 178, 623, doi:10.1086/151823. Bibliographic fields checked against Crossref on 2026-12-22; the abstract was not retrievable (ADS redirects to scixplorer.org, which refused automated fetches).

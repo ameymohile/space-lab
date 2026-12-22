@@ -115,6 +115,11 @@ const gates = [
   },
   { id: "stars-unit", name: "nearby-star catalogue", fn: nodeTest("tests/e2e/stars-unit.mjs") },
   {
+    id: "stars-v2-data",
+    name: "Gaia DR3 25 pc catalogue files",
+    fn: nodeTest("tests/e2e/stars-v2-data.mjs"),
+  },
+  {
     id: "graphs-unit",
     name: "graph ring buffer and ticks",
     fn: nodeTest("tests/e2e/graphs-unit.mjs"),

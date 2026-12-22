@@ -1,4 +1,4 @@
-# Scenario v1
+# Scenario v1 (accepted 2026-12-22 by orchestrator; v2 needed for builder bodies — see wasm-v1.3)
 
 Draft for Claude Code review, TASK-0012. The TypeScript types and codec live in
 `apps/web/src/persistence/scenario.ts`. The store interface and IndexedDB implementation

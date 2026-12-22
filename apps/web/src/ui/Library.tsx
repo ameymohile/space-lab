@@ -19,7 +19,7 @@ import {
   scenarioStore,
 } from "../persistence/store";
 import { ConfirmDialog, StableInput } from "./bits";
-import { describeEdit, replay, replaySteps } from "./replay";
+import { describeEdit, type ReplayOutcome, replay, replayOps, replaySteps } from "./replay";
 import { MERGED_REASON, recipeEditCount, type Sim } from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
@@ -28,7 +28,8 @@ const APP_VERSION = __APP_VERSION__;
 const AUTOSAVE_NAME = "Last session";
 
 type Status = { text: string; error: boolean } | null;
-type Replay = { name: string; step: number; steps: number } | null;
+/** `undo`: the replay rebuilds the run for Undo (TASK-0074), not a library load. */
+type Replay = { name: string; step: number; steps: number; undo?: boolean } | null;
 type StoreState = { ok: true } | { ok: false; reason: string } | null;
 
 export type LibraryDeps = {
@@ -266,44 +267,44 @@ export function useLibrary(deps: LibraryDeps) {
     };
   }, [recipe.rev, recipe.merged, replaying, storeOk, checkedStore, current, store]);
 
+  /**
+   * Replays a recipe through the worker with the library's replay state: autosave waits for the
+   * end (it is skipped while `replaying`), and a failed replay holds autosave until the next
+   * successful edit (STATE-M1c #4). Returns null if the library unmounted meanwhile.
+   */
+  const rebuild = useCallback(
+    async (scenario: Scenario, label: { name: string; undo?: boolean }) => {
+      const steps = replaySteps(scenario);
+      setProgress({ ...label, step: 0, steps });
+      const outcome: ReplayOutcome = await replay(
+        scenario,
+        replayOps(depsRef.current.sim),
+        (step) => {
+          if (live.current) setProgress({ ...label, step, steps });
+        },
+        () => !live.current,
+      );
+      if (!live.current) return null;
+      setProgress(null);
+      if (!outcome.ok) autosaveHeld.current = "failed";
+      return outcome;
+    },
+    [],
+  );
+
   const runLoad = useCallback(
     async (scenario: Scenario) => {
       const d = depsRef.current;
       const steps = replaySteps(scenario);
       setOffer(null);
-      setProgress({ name: scenario.name, step: 0, steps });
       const note = d.beforeLoad?.() ?? null;
       say(`${note ? `${note} ` : ""}Loading “${scenario.name}”, ${plural(steps, "step")}.`);
-      const outcome = await replay(
-        scenario,
-        {
-          presets: d.sim.state.presets,
-          templates: d.sim.state.templates,
-          starKinds: d.sim.state.starKinds,
-          latestSnapshot: d.sim.latestSnapshot,
-          loadPreset: d.sim.loadPreset,
-          setMass: d.sim.setMass,
-          addPlanet: d.sim.addPlanet,
-          removeBody: d.sim.removeBody,
-          addStar: d.sim.addStar,
-          addCompanion: d.sim.addCompanion,
-          addBody: d.sim.addBody,
-          setState: d.sim.setState,
-          setStarAge: d.sim.setStarAge,
-          replaceStar: d.sim.replaceStar,
-        },
-        (step) => {
-          if (live.current) setProgress({ name: scenario.name, step, steps });
-        },
-        () => !live.current,
-      );
-      if (!live.current) return;
-      setProgress(null);
+      const outcome = await rebuild(scenario, { name: scenario.name });
+      if (!outcome) return;
       if (outcome.ok) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
         say(`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
       } else {
-        autosaveHeld.current = "failed";
         // The engine's "The run is unchanged." describes the refused step only; with earlier
         // steps applied the run has changed, so say what the run holds instead.
         const reason = outcome.message.replace(/\s*The run is unchanged\.$/, "");
@@ -318,7 +319,7 @@ export function useLibrary(deps: LibraryDeps) {
         document.getElementById(STATUS_ID)?.focus();
       }
     },
-    [say],
+    [say, rebuild],
   );
 
   const requestLoad = useCallback(
@@ -370,6 +371,7 @@ export function useLibrary(deps: LibraryDeps) {
     current,
     say,
     guard,
+    rebuild,
     refresh,
     runLoad,
     requestLoad,
@@ -687,7 +689,8 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
       {progress && (
         <div className="lib-progress">
           <label htmlFor={`${uid}-progress`} className="field-label">
-            Loading “{progress.name}”: step {Math.max(progress.step, 1)} of {progress.steps}
+            {progress.undo ? "Undoing" : `Loading “${progress.name}”`}: step{" "}
+            {Math.max(progress.step, 1)} of {progress.steps}
           </label>
           <progress id={`${uid}-progress`} max={progress.steps} value={progress.step} />
         </div>

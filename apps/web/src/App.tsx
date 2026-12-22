@@ -52,6 +52,7 @@ import { StarAge } from "./ui/StarAge";
 import { SnapshotContext } from "./ui/snapshotContext";
 import { Tour } from "./ui/Tour";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
+import { UndoBar, useUndo } from "./ui/Undo";
 import { type Phase, type Sim, useSim } from "./ui/useSim";
 
 const BODY_HEADING_ID = "body-heading";
@@ -396,7 +397,24 @@ export function App() {
   const library = useLibrary(libraryDeps);
   const replaying = library.replaying;
   const editable = canEdit && !replaying && !building;
-  const reason = replaying ? "A saved scenario is loading…" : gateReason(phase, busy || building);
+  const reason = replaying
+    ? library.progress?.undo
+      ? "Undoing the last change…"
+      : "A saved scenario is loading…"
+    : gateReason(phase, busy || building);
+  // TASK-0074: undo and redo. A running run is paused by the undo itself, so running is no block.
+  const undo = useUndo({
+    sim,
+    lib: library,
+    blocked: replaying
+      ? "A saved scenario is loading…"
+      : phase === "loading" || phase === "load-failed"
+        ? gateReason(phase, false)
+        : busy || building
+          ? "Applying the previous change…"
+          : null,
+    beforeRebuild: libraryDeps.beforeLoad ?? (() => null),
+  });
   const gate: Gate = useMemo(() => ({ editable, reason, days }), [editable, reason, days]);
   /** The gate without the day count, which changes with every snapshot while running. */
   const editGate = useMemo(() => ({ editable, reason }), [editable, reason]);
@@ -863,6 +881,17 @@ export function App() {
           {snapshot && <SectionIndex hasBody={body !== undefined} />}
           {/* TASK-0061: first-visit card and the way back to the tour, under the section index. */}
           {snapshot && <Tour />}
+          {/* TASK-0074: one fixed place, so focus survives a rebuild that empties the system. */}
+          {snapshot && (
+            <UndoBar
+              undoLabel={undo.undoLabel}
+              redoLabel={undo.redoLabel}
+              undoReason={undo.undoReason}
+              redoReason={undo.redoReason}
+              onUndo={undo.onUndo}
+              onRedo={undo.onRedo}
+            />
+          )}
           <Compare
             bodies={bodies}
             selected={body?.name ?? null}

@@ -284,7 +284,7 @@ export async function runUiStateTests({ browser, url, step }) {
       try {
         await page.goto(url);
         await ready(page);
-        const live = page.locator('[aria-live="polite"]');
+        const live = page.locator('p.sr-only[aria-live="polite"]');
         // Out-of-range orbit is rejected in the learner's units, not snapped into range.
         await page.getByLabel(/Orbit radius in AU/).fill("2.0001");
         await button(page, /Add Nova and restart/).click();

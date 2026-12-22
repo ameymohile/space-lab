@@ -407,9 +407,12 @@ export function Viewport(props: ViewportProps) {
           </button>
         </div>
       )}
-      <p className="plate-live" role="status" aria-live="polite">
-        {said}
-      </p>
+      {placement && (
+        // Mounted only while placing, so the app keeps a single live region otherwise (DESIGN_SYSTEM).
+        <p className="plate-live" role="status" aria-live="polite">
+          {said}
+        </p>
+      )}
       {placement && (
         <section className="plate-place" aria-label={`Place ${placement.label}`} onKeyDown={keys}>
           <h2>

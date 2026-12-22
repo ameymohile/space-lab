@@ -72,7 +72,7 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
 - `lab_template_count() -> u32`, `lab_template_name_ptr/len(t)`, `lab_star_kind_count() -> u32`, `lab_star_kind_name_ptr/len(k)`.
 - `lab_body(index, field)` adds field 10, body kind (0 star, 1 planet, 2 moon, 3 small body, 4 black hole), and field 11, the template or star-kind id (NaN if none).
 - `lab_derived(index: u32, field: u32) -> f64` gives display-only diagnostics computed from the current state:
-  - 0: the host index (the body exerting the largest acceleration; NaN for the dominant body).
+  - 0: the host index (the v1.5 Hill-sphere rule, which replaced v1.3's "largest acceleration"; NaN for the dominant body).
   - 1, 2, 3: the osculating semi-major axis (m), eccentricity, and period (s) relative to that host (NaN if unbound).
   - 4: the equilibrium temperature (K), summing the flux from all stars at the current distances, with A = the template albedo (default 0.3) and f = 1/4.
   - 5: habitable-zone status relative to the brightest star: −1 too hot, 0 within, 1 too cold, NaN if not applicable (T_eff outside 2600–7200 K, or the body is a star).

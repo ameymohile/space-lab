@@ -114,3 +114,6 @@ In addition to the `name` rules above, a name (scenario `name` and any body/host
 
 ### Revision (accepted 2026-12-22, CLAUDE-0092 M2: preserve user work)
 The displayed-name safety rule applies when importing a file and when writing a scenario (save, autosave, export). Rows already stored in IndexedDB are read under the rule in force before the amendment, so an older save with, e.g., U+200F in a Hebrew name still loads, exports and can be renamed; its names are displayed isolated in `<bdi>`. Saving it again requires a name that satisfies the current rule, and the UI says so.
+
+### Revision 2 (accepted 2026-12-22): invisible fillers
+For the "consists only of whitespace and format characters" test, the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 also count as invisible (they are letters to Unicode but render blank). Same stored-row rule as Revision 1.

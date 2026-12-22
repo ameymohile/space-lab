@@ -1,7 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ViewportProps } from "../model";
 import { type Camera, createPlate, type Layers } from "./plate";
-import { baseOf, extentOf, fitAll, fitInner, fitSelected, scaleBar, step } from "./scale";
+import {
+  baseOf,
+  extentOf,
+  fitAll,
+  fitInner,
+  fitSelected,
+  kindOf,
+  originOf,
+  primariesOf,
+  scaleBar,
+  step,
+} from "./scale";
 import "./scene.css";
 
 const initial: Camera = { tilt: 50, span: null, follow: false };
@@ -134,9 +145,17 @@ export function Viewport(props: ViewportProps) {
   const invalid = snapshot.bodies
     .filter((b) => !b.positionM.every(Number.isFinite) || !Number.isFinite(b.radiusM))
     .map((b) => b.name);
-  // Follow falls back to the Sun when the selection is the Sun, missing or not drawable.
-  const target = selected > 0 ? snapshot.bodies[selected] : undefined;
-  const sunOk = snapshot.bodies[0]?.positionM.every(Number.isFinite) ?? false;
+  // Frame origin: the heaviest star; index 0 ("Sun") when bodies carry no kind.
+  const origin = originOf(snapshot.bodies);
+  const originName = snapshot.bodies[origin]?.name ?? "Sun";
+  const starColours = snapshot.bodies.some(
+    (b, i) => kindOf(snapshot.bodies, i) === "star" && typeof b.teffK === "number",
+  );
+  const multiStar = primariesOf(snapshot.bodies).length > 1;
+  const blackHoles = snapshot.bodies.some((b) => b.kind === "blackHole");
+  // Follow falls back to the origin when the selection is the origin, missing or not drawable.
+  const target = selected !== origin ? snapshot.bodies[selected] : undefined;
+  const sunOk = snapshot.bodies[origin]?.positionM.every(Number.isFinite) ?? false;
   const centred = follow && sunOk && target?.positionM.every(Number.isFinite) ? target : undefined;
   return (
     <div className="orbit-plate" key={generation}>
@@ -152,8 +171,10 @@ export function Viewport(props: ViewportProps) {
         </li>
         {guides && !empty && (
           <li>
-            <span className="legend-ring" aria-hidden="true" /> Initial reference circles (not
-            measured orbits)
+            <span className="legend-ring" aria-hidden="true" />
+            {multiStar
+              ? " Initial reference circles around each host star (not measured orbits)"
+              : " Initial reference circles (not measured orbits)"}
           </li>
         )}
         {trails && !empty && (
@@ -166,11 +187,23 @@ export function Viewport(props: ViewportProps) {
           <li>
             {centred
               ? `Centered on ${centred.name}`
-              : "Centered on the Sun (select a planet to follow it)"}
+              : `Centered on ${originName} (select another body to follow it)`}
           </li>
         )}
         {merged && !empty && (
           <li>Merged labels mark bodies drawn on top of each other; zoom in or use Fit selected</li>
+        )}
+        {starColours && (
+          <li>
+            <span className="legend-star" aria-hidden="true" /> Star colours: approximate perceived
+            colour from T_eff (blackbody, CIE 1931); glow is art
+          </li>
+        )}
+        {blackHoles && (
+          <li>
+            <span className="legend-hole" aria-hidden="true" /> Black hole: illustration, lensing
+            not simulated
+          </li>
         )}
         {hasGenerated && (
           <li>
@@ -252,7 +285,7 @@ export function Viewport(props: ViewportProps) {
             aria-pressed={!follow}
             onClick={() => setCamera({ ...camera, follow: false })}
           >
-            Sun
+            {originName}
           </button>
           <button
             type="button"
@@ -269,7 +302,7 @@ export function Viewport(props: ViewportProps) {
         <fieldset className="plate-tools plate-options plate-fit" aria-label="Fit view">
           <button
             type="button"
-            title="Centre on the Sun and show every body"
+            title={`Centre on ${originName} and show every body and star`}
             disabled={empty}
             onClick={() => setCamera({ ...camera, follow: false, span: fitAll(snapshot.bodies) })}
           >
@@ -277,7 +310,7 @@ export function Viewport(props: ViewportProps) {
           </button>
           <button
             type="button"
-            title="Centre on the Sun and show the bodies that started within 2.5 au"
+            title={`Centre on ${originName} and show the bodies that started within 2.5 au`}
             disabled={empty}
             onClick={() => setCamera({ ...camera, follow: false, span: fitInner(snapshot.bodies) })}
           >
@@ -290,7 +323,7 @@ export function Viewport(props: ViewportProps) {
             onClick={() =>
               setCamera({
                 ...camera,
-                follow: selected > 0,
+                follow: selected !== origin,
                 span: fitSelected(snapshot.bodies, selected),
               })
             }

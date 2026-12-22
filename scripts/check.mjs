@@ -128,6 +128,12 @@ const gates = [
     fn: nodeTest("tests/e2e/abi-wasm.mjs"),
   },
   {
+    id: "relativity-unit",
+    name: "relativity mirrors and deflection table against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/relativity-unit.mjs"),
+  },
+  {
     id: "vite-build",
     name: "vite build",
     after: ["tsc"],

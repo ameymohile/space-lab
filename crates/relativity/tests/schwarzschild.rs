@@ -234,3 +234,53 @@ fn periapsis_satisfies_the_turning_point_condition() {
         close(r.powi(3) / (r - 1.0), b * b, 1e-12);
     }
 }
+
+#[test]
+fn closed_form_closest_approach_matches_the_turning_point_and_the_tracer() {
+    let rs = 1.0;
+    let bc = critical_impact_parameter_m(rs).unwrap().value;
+    // b = 2.7 r_s gives r_p = 1.8 r_s exactly (see periapsis test above).
+    let r = closest_approach_m(rs, 2.7).unwrap();
+    assert_eq!(r.classification(), EstablishedTheory);
+    close(r.value, 1.8, 1e-14);
+    close(closest_approach_m(rs, bc).unwrap().value, 1.5, 1e-12);
+    for k in [1e-6, 1e-3, 0.1, 1.0, 10.0, 1e3, 1e6] {
+        let b = bc * (1.0 + k);
+        let rp = closest_approach_m(rs, b).unwrap().value;
+        // Turning-point condition b² = r³/(r − r_s).
+        close(rp.powi(3) / (rp - rs), b * b, 1e-10);
+        close(rp, deflection(rs, b).closest_approach_m, 1e-9);
+    }
+    assert_eq!(closest_approach_m(rs, 0.999 * bc), Err(Error::InvalidInput));
+    assert_eq!(
+        closest_approach_m(rs, f64::INFINITY),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(closest_approach_m(-1.0, 3.0), Err(Error::InvalidInput));
+}
+
+#[test]
+fn radial_tidal_acceleration_and_its_inverse() {
+    // Earth surface, 2 m body: 2GM·L/R³ ≈ 3.08e-6 m/s² (arithmetic).
+    let a = radial_tidal_acceleration(EARTH_GM, EARTH_EQUATORIAL_RADIUS_M, 2.0).unwrap();
+    assert_eq!(a.classification(), EstablishedTheory);
+    close(
+        a.value,
+        2.0 * EARTH_GM * 2.0 / EARTH_EQUATORIAL_RADIUS_M.powi(3),
+        1e-15,
+    );
+    let r = spaghettification_radius_m(EARTH_GM, 2.0, a.value).unwrap();
+    close(r.value, EARTH_EQUATORIAL_RADIUS_M, 1e-14);
+    assert_eq!(
+        radial_tidal_acceleration(EARTH_GM, 0.0, 2.0),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        spaghettification_radius_m(EARTH_GM, 2.0, -1.0),
+        Err(Error::InvalidInput)
+    );
+    assert_eq!(
+        spaghettification_radius_m(f64::NAN, 2.0, 1.0),
+        Err(Error::InvalidInput)
+    );
+}

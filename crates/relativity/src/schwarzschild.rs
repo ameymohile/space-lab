@@ -221,3 +221,58 @@ fn integrate(eps: f64, h: f64) -> Result<Outcome, Error> {
     }
     Err(Error::NumericalFailure)
 }
+
+/// Periapsis r_p of light from infinity with impact parameter b ≥ b_c: the
+/// largest root of r³ − b²r + b²r_s = 0 (the turning-point condition
+/// b² = r³/(r − r_s)), in trigonometric form
+/// r_p = (2b/√3) cos(⅓ arccos(−b_c/b)). Gives b as b → ∞ and the photon
+/// sphere 1.5 r_s at b = b_c. Refused for b < b_c (captured; no turning
+/// point).
+pub fn closest_approach_m(rs_m: f64, impact_parameter_m: f64) -> Result<Output<f64>, Error> {
+    let bc = critical_impact_parameter_m(rs_m)?.value;
+    let b = impact_parameter_m;
+    if !(b.is_finite() && b >= bc) {
+        return Err(Error::InvalidInput);
+    }
+    let theta = (-bc / b).clamp(-1.0, 1.0).acos();
+    let r = 2.0 * b / 3f64.sqrt() * (theta / 3.0).cos();
+    // Roundoff can put r a few ulps below 1.5 r_s at b = b_c.
+    positive_output(r.max(1.5 * rs_m), EstablishedTheory)
+}
+
+/// Difference in radial acceleration across a radial separation L (proper
+/// length, L ≪ r), Δa = 2GM·L/r³. This is the radial–time Riemann component
+/// of the Schwarzschild metric in the orthonormal frame of a static or
+/// radially moving (e.g. freely infalling) observer, which radial boosts
+/// leave unchanged (MTW §31.2), so it is exact in those frames for any
+/// r > 0, to first order in L/r (geodesic deviation).
+pub fn radial_tidal_acceleration(
+    gm_m3_s2: f64,
+    r_m: f64,
+    length_m: f64,
+) -> Result<Output<f64>, Error> {
+    if !(positive(gm_m3_s2) && positive(r_m) && positive(length_m)) {
+        return Err(Error::InvalidInput);
+    }
+    positive_output(
+        2.0 * gm_m3_s2 * length_m / (r_m * r_m * r_m),
+        EstablishedTheory,
+    )
+}
+
+/// Radius at which the radial tidal acceleration difference across L reaches
+/// `max_accel` (m/s²): r = (2GM·L / a_max)^(1/3), the inverse of
+/// `radial_tidal_acceleration`. Same frame and validity.
+pub fn spaghettification_radius_m(
+    gm_m3_s2: f64,
+    length_m: f64,
+    max_accel_m_s2: f64,
+) -> Result<Output<f64>, Error> {
+    if !(positive(gm_m3_s2) && positive(length_m) && positive(max_accel_m_s2)) {
+        return Err(Error::InvalidInput);
+    }
+    positive_output(
+        (2.0 * gm_m3_s2 * length_m / max_accel_m_s2).cbrt(),
+        EstablishedTheory,
+    )
+}

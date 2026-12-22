@@ -466,6 +466,41 @@ test("TASK-0103 M3: a placed body lands where it was placed relative to the othe
   }
 });
 
+test("TASK-0107: under preset 0 a canvas placement lands on the picked point relative to its host", async () => {
+  const h = await boot();
+  assert.ok((await h.sim.loadPreset(h.state.presets[0])).ok);
+  assert.equal(h.state.snapshot.preset, 0);
+  const jupiter = h.state.templates.find((t) => t.id === 4);
+  const before = h.state.snapshot.bodies;
+  const sun = before[0];
+  const earthBefore = before[h.index("Earth")];
+  const at = [sun.positionM[0] - 3 * AU_M, sun.positionM[1] + 4 * AU_M, 0];
+  const v = [sun.velocityMS[0] + 1.04e4, sun.velocityMS[1] + 7.8e3, 0];
+  const r = await placeBody(h.sim, { template: jupiter, host: 0, massKg: null }, at, v);
+  assert.ok(r.ok, r.message);
+  assert.deepEqual(historyOf(h).slice(-2), ["addBody", "setState"]);
+  const after = h.state.snapshot.bodies;
+  const [s2, j] = [after[0], after[h.index("Jupiter 1")]];
+  const e2 = after[h.index("Earth")];
+  for (const k of [0, 1, 2]) {
+    // Before the fix: off by the barycentre shift of the heliocentric preset (~5e8 m).
+    const dx = j.positionM[k] - s2.positionM[k] - (at[k] - sun.positionM[k]);
+    assert.ok(Math.abs(dx) < 1, `Jupiter 1 x${k} off by ${dx} m`);
+    const dv = j.velocityMS[k] - s2.velocityMS[k] - (v[k] - sun.velocityMS[k]);
+    assert.ok(Math.abs(dv) < 1e-6, `Jupiter 1 v${k} off by ${dv} m/s`);
+    // The rest of the system keeps its geometry.
+    const de = e2.positionM[k] - s2.positionM[k] - (earthBefore.positionM[k] - sun.positionM[k]);
+    assert.ok(Math.abs(de) < 1, `Earth x${k} moved by ${de} m`);
+  }
+  // The saved log replays to the same system.
+  const recipe = h.recipe();
+  assert.ok(recipe.ok, recipe.message);
+  const h2 = await boot();
+  const out = await h2.replayInto(recipe.value);
+  assert.ok(out.ok, out.message);
+  sameState(fingerprint(h2.state.snapshot), fingerprint(h.state.snapshot));
+});
+
 test("TASK-0103 M2: binary helpers, S-type warning and circumbinary advice", async () => {
   const h = await boot();
   await binary(h);

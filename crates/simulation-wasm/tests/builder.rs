@@ -652,3 +652,69 @@ fn abi_builder_round_trip() {
     assert_eq!(lab_runnable(), 1);
     assert_eq!(lab_set_state(1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0), 1);
 }
+
+/// TASK-0107 (TASK-0103 open issue 1): under preset 0 the stored circular
+/// orbits are heliocentric, but callers read and write the barycentric
+/// snapshot frame. A placed state must land where it was placed relative to
+/// the other bodies, as it already does in Empty space.
+#[test]
+fn preset0_placement_lands_on_target() {
+    const JUPITER_T: u32 = 4;
+    let mut lab = Lab::new().unwrap();
+    assert_eq!(lab.preset(), Preset::Inner);
+    lab.add_body(JUPITER_T, 0, 5.2 * AU_M, f64::NAN).unwrap();
+    let i = lab.body_count() - 1;
+    assert_eq!(lab.name(i), Some("Jupiter 1"));
+    let n = lab.body_count();
+    let before: Vec<([f64; 3], [f64; 3])> = (0..n)
+        .map(|j| (position(&lab, j), velocity(&lab, j)))
+        .collect();
+    let (sun_x, sun_v) = before[0];
+    let at = [sun_x[0] - 5.0 * AU_M, sun_x[1] + 2.0 * AU_M, 0.0];
+    let v = [sun_v[0] + 1.0e4, sun_v[1] - 3.0e3, 0.0];
+    lab.set_state(i, at, v).unwrap();
+    // Relative to every other body, as placed. Positions are ~1e12 m, so a
+    // few ulp of the two barycentre shifts is well under 1e-3 m; velocities
+    // under 1e-9 m/s.
+    for j in (0..n).filter(|&j| j != i) {
+        let (x, w) = (position(&lab, j), velocity(&lab, j));
+        let (x0, w0) = before[j];
+        let (p, u) = (position(&lab, i), velocity(&lab, i));
+        for k in 0..3 {
+            let dx = (p[k] - x[k]) - (at[k] - x0[k]);
+            let dv = (u[k] - w[k]) - (v[k] - w0[k]);
+            assert!(dx.abs() < 1e-3, "body {j} axis {k}: off by {dx} m");
+            assert!(dv.abs() < 1e-9, "body {j} axis {k}: off by {dv} m/s");
+            // The other bodies keep their geometry among themselves.
+            let s = position(&lab, 0);
+            let dd = (x[k] - s[k]) - (x0[k] - sun_x[k]);
+            assert!(dd.abs() < 1e-3, "body {j} axis {k} moved by {dd} m");
+        }
+    }
+    // Writing back what was read is a no-op up to rounding.
+    let (p, u) = (position(&lab, i), velocity(&lab, i));
+    let sun = position(&lab, 0);
+    lab.set_state(i, p, u).unwrap();
+    for k in 0..3 {
+        let rel_before = p[k] - sun[k];
+        let rel_after = position(&lab, i)[k] - position(&lab, 0)[k];
+        assert!((rel_after - rel_before).abs() < 1e-3, "axis {k}");
+    }
+
+    // A star placed in view under preset 0 lands on target too.
+    let mut lab = Lab::new().unwrap();
+    lab.add_body(JUPITER_T, 0, 5.2 * AU_M, f64::NAN).unwrap();
+    let n = lab.body_count();
+    let (sun_x, sun_v) = (position(&lab, 0), velocity(&lab, 0));
+    let (x, y) = (sun_x[0] + 60.0 * AU_M, sun_x[1] - 10.0 * AU_M);
+    let (vx, vy) = (sun_v[0] - 2.0e3, sun_v[1] + 1.0e3);
+    lab.add_star(SUN_LIKE, x, y, vx, vy).unwrap();
+    let (p, u) = (position(&lab, n), velocity(&lab, n));
+    let (s, w) = (position(&lab, 0), velocity(&lab, 0));
+    let want = [x - sun_x[0], y - sun_x[1], -sun_x[2]];
+    let want_v = [vx - sun_v[0], vy - sun_v[1], -sun_v[2]];
+    for k in 0..3 {
+        assert!(((p[k] - s[k]) - want[k]).abs() < 1e-3, "star axis {k}");
+        assert!(((u[k] - w[k]) - want_v[k]).abs() < 1e-9, "star v axis {k}");
+    }
+}

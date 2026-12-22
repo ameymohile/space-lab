@@ -568,6 +568,27 @@ impl Origin {
     }
 }
 
+/// Mass-weighted mean position and velocity: the barycentre shift `build`
+/// removes. The summation order is the one `build` has always used.
+fn barycenter(bodies: &[Body]) -> ([f64; 3], [f64; 3]) {
+    let total_mass: f64 = bodies.iter().map(|b| b.mass_kg).sum();
+    let center = std::array::from_fn(|i| {
+        bodies
+            .iter()
+            .map(|b| b.mass_kg * b.position_m[i])
+            .sum::<f64>()
+            / total_mass
+    });
+    let drift = std::array::from_fn(|i| {
+        bodies
+            .iter()
+            .map(|b| b.mass_kg * b.velocity_m_s[i])
+            .sum::<f64>()
+            / total_mass
+    });
+    (center, drift)
+}
+
 /// Circular orbits are relative to the catalog anchor. Fixed states are in
 /// the common frame before the barycenter shift.
 #[derive(Clone, Debug, PartialEq)]
@@ -868,22 +889,7 @@ impl Lab {
             return Ok(None);
         }
         let mut bodies: Vec<Body> = entries.iter().map(|e| e.body(entries)).collect();
-
-        let total_mass: f64 = bodies.iter().map(|b| b.mass_kg).sum();
-        let center: [f64; 3] = std::array::from_fn(|i| {
-            bodies
-                .iter()
-                .map(|b| b.mass_kg * b.position_m[i])
-                .sum::<f64>()
-                / total_mass
-        });
-        let drift: [f64; 3] = std::array::from_fn(|i| {
-            bodies
-                .iter()
-                .map(|b| b.mass_kg * b.velocity_m_s[i])
-                .sum::<f64>()
-                / total_mass
-        });
+        let (center, drift) = barycenter(&bodies);
         for b in &mut bodies {
             for i in 0..3 {
                 b.position_m[i] -= center[i];
@@ -916,7 +922,10 @@ impl Lab {
 
     /// Rebuild from t = 0 with new config; commit only on success. In the
     /// builder preset the stored states become the barycentric ones, so the
-    /// coordinates a caller reads are the ones `set_state` writes.
+    /// coordinates a caller reads are the ones `set_state` writes. The
+    /// catalog presets keep their stored frame (circular orbits are
+    /// recomputed about the anchor on every mass edit); `to_stored_frame`
+    /// maps caller coordinates into it instead.
     fn rebuild(&mut self, mut entries: Vec<Entry>) -> Result<(), Status> {
         let sim = Self::build(&entries)?;
         if let (Preset::Empty, Some(sim)) = (self.preset, &sim) {
@@ -1066,12 +1075,14 @@ impl Lab {
         self.rebuild(entries)
     }
 
-    /// Contract `lab_add_star`: a star of `kind` at (x, y, 0) with (vx, vy, 0).
+    /// Contract `lab_add_star`: a star of `kind` at (x, y, 0) with (vx, vy, 0),
+    /// given in the current snapshot frame (see `to_stored_frame`).
     pub fn add_star(&mut self, kind: u32, x: f64, y: f64, vx: f64, vy: f64) -> Result<(), Status> {
         if ![x, y, vx, vy].iter().all(|v| v.is_finite()) {
             return Err(Status::Invalid);
         }
-        let entry = self.star_entry(kind, [x, y, 0.0], [vx, vy, 0.0], 0.0)?;
+        let (position_m, velocity_m_s) = self.to_stored_frame([x, y, 0.0], [vx, vy, 0.0]);
+        let entry = self.star_entry(kind, position_m, velocity_m_s, 0.0)?;
         let mut entries = self.entries.clone();
         entries.push(entry);
         self.rebuild(entries)
@@ -1184,7 +1195,32 @@ impl Lab {
         Ok(())
     }
 
-    /// Contract `lab_set_state`: replace a builder body's initial state.
+    /// Map a state given in the current snapshot frame (the barycentric frame
+    /// every getter reports at t = 0) to the frame `Entry::initial` is stored
+    /// in. Empty space stores the barycentric states themselves (`rebuild`),
+    /// so there the map is the identity and its outputs stay bit for bit.
+    /// Preset 0 keeps its catalog bodies on circular orbits about the
+    /// heliocentric anchor, so the stored frame is offset by the current
+    /// barycentre (TASK-0107). Horizons refuses `set_state`, but its
+    /// sun-relative stored vectors take the same offset for `add_star`.
+    fn to_stored_frame(
+        &self,
+        position_m: [f64; 3],
+        velocity_m_s: [f64; 3],
+    ) -> ([f64; 3], [f64; 3]) {
+        if self.preset == Preset::Empty || self.entries.len() < 2 {
+            return (position_m, velocity_m_s);
+        }
+        let bodies: Vec<Body> = self.entries.iter().map(|e| e.body(&self.entries)).collect();
+        let (center, drift) = barycenter(&bodies);
+        (
+            std::array::from_fn(|k| position_m[k] + center[k]),
+            std::array::from_fn(|k| velocity_m_s[k] + drift[k]),
+        )
+    }
+
+    /// Contract `lab_set_state`: replace a builder body's initial state with
+    /// one given in the current snapshot frame.
     pub fn set_state(
         &mut self,
         index: usize,
@@ -1201,6 +1237,7 @@ impl Lab {
         {
             return Err(Status::Invalid);
         }
+        let (position_m, velocity_m_s) = self.to_stored_frame(position_m, velocity_m_s);
         let mut entries = self.entries.clone();
         entries[index].initial = Initial::Fixed {
             position_m,

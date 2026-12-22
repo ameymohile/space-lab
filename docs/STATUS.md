@@ -79,3 +79,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated: 0070 cross-reviews (Codex on 0068: M1 anchor identity, M2 merge attribution, L1 contracts; Claude on 0069: M1 unknown luminosity, L1–L4), 0071 catalog anchor through merges + interval-end merge reporting (Codex), 0072 autosave follow-ups (Claude), 0073 unknown luminosity withholds T_eq/HZ (Codex). Contract clarifications pasted (core v2 compact rule; wasm-v1 lab_merge survivor rule and field 1; T_eq NaN rule). Replay refusal text de-duplicated. Gates 22/22.
 - All review findings from STATE/CODEX-SCIENCE/CODEX-APP/CODEX-EXPERIENCES-M1c, CODEX-SECOND-M1c, CODEX-0068 and CLAUDE-0069 are fixed.
 - Open: real screen reader, Safari, Firefox; multi-tab autosave out of scope.
+
+## Update (morning, after TASK-0078)
+- Integrated: 0074 undo/redo (M2 gap), 0075 Kerr observables in Rust/Wasm (M4 gap; wasm-v1.14 accepted), 0076 spinning black hole view (#/relativity/kerr), 0077 Claude review of Kerr (approve; L1 contract sentence added), 0078 undo review (Claude covering Codex: M1 64-edit cap disables undo, L1–L4). Orchestrator: WCAG 1.4.10 reflow fixes on #/relativity, #/stars, #/galaxies (353/604/338 px → 320) + tests/e2e/reflow.mjs over all routes. Gates 22/22 at 3c2782f.
+- Running: TASK-0079 undo follow-ups (Claude). Codex usage-limited until 11:08.
+- Open: Kerr ray-traced image (outline only); M5 catalog streaming/LOD beyond the 53-star set; real screen reader, Safari, Firefox; placement = two undo steps; Reset/preset load not undoable.

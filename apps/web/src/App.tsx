@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Placement } from "./model";
+import type { OverlayToggles, Placement } from "./model";
+import { DEFAULT_OVERLAYS } from "./scene/overlays";
 import { Viewport } from "./scene/Viewport";
 import type { Preset } from "./sim/protocol";
 import {
@@ -28,6 +29,7 @@ import { Library, type LibraryDeps, RestoreBanner, useLibrary } from "./ui/Libra
 import { Merges } from "./ui/Merges";
 import { DerivedFacts, Diagnostics, Readout } from "./ui/Readout";
 import { Sound } from "./ui/Sound";
+import { StarAge } from "./ui/StarAge";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
 
@@ -56,6 +58,8 @@ export function App() {
   const [selectedName, setSelectedName] = useState("Earth");
   const [trueScale, setTrueScale] = useState(false);
   const [guides, setGuides] = useState(true);
+  // TASK-0038: overlay toggles live here so scenario v2 can save and restore them.
+  const [overlays, setOverlays] = useState<OverlayToggles>(DEFAULT_OVERLAYS);
   const [confirmReset, setConfirmReset] = useState(false);
   const [askPreset, setAskPreset] = useState<Preset | null>(null);
   const [drafts, setDrafts] = useState<Record<string, MassDraft>>({});
@@ -89,11 +93,12 @@ export function App() {
   const libraryDeps: LibraryDeps = {
     sim,
     presetName: (id) => presets.find((p) => p.id === id)?.name ?? `Starting system ${id}`,
-    view: () => ({ selected: selectedRef.current, trueScale, guides }),
+    view: () => ({ selected: selectedRef.current, trueScale, guides, overlays: { ...overlays } }),
     applyView: (view) => {
       if (view.selected) setSelectedName(view.selected);
       if (view.trueScale !== undefined) setTrueScale(view.trueScale);
       if (view.guides !== undefined) setGuides(view.guides);
+      if (view.overlays !== undefined) setOverlays(view.overlays);
     },
     canLoad: canEdit,
     loadReason: gateReason(phase, busy),
@@ -378,6 +383,8 @@ export function App() {
               onSelect={select}
               trueScale={trueScale}
               guides={guides}
+              overlays={overlays}
+              onOverlaysChange={setOverlays}
               {...(placement ? { placement } : {})}
             />
           ) : phase === "load-failed" ? (
@@ -469,6 +476,7 @@ export function App() {
           transport={transport}
           busy={busy || replaying}
           stale={stale}
+          needsBodies={phase === "halted" && halt?.code === "notReady"}
           onPlay={sim.play}
           onPause={sim.pause}
           onRate={sim.setRate}
@@ -559,7 +567,21 @@ export function App() {
             )}
             <Builder {...builderProps} />
             <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
-            <DerivedFacts body={body} bodies={bodies} />
+            <DerivedFacts
+              body={body}
+              bodies={bodies}
+              starAge={
+                body.kind === "star" || body.kind === "blackHole" ? (
+                  <StarAge
+                    key={`age-${body.name}-${body.ageS ?? "none"}-${body.msLifetimeS ?? "none"}`}
+                    body={body}
+                    index={selected}
+                    gate={gate}
+                    onApply={(index, name, ageS) => sim.setStarAge(index, name, ageS)}
+                  />
+                ) : undefined
+              }
+            />
             {limits && (
               <NovaPanel
                 bodies={bodies}

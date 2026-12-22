@@ -8,10 +8,7 @@ export type BodyKind = "star" | "planet" | "moon" | "small" | "blackHole";
 export type StellarProvenance = "observed" | "zeroAgeFit" | "evolved";
 /** worker-v1.5 `lab_end_state` 1-4: the likely remnant of a single star (approximation). */
 export type EndState =
-  | "whiteDwarf"
-  | "whiteDwarfOrNeutronStar"
-  | "neutronStar"
-  | "neutronStarOrBlackHole";
+  "whiteDwarf" | "whiteDwarfOrNeutronStar" | "neutronStar" | "neutronStarOrBlackHole";
 export type Vec3 = readonly [number, number, number];
 export type Body = Readonly<{
   name: string;

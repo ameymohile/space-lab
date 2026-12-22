@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runAgeTests } from "./age.mjs";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
@@ -207,6 +208,8 @@ try {
   // TASK-0030: builder flow from Empty space (fresh page).
   if (ready) await runBuilderTests({ browser, url, step });
   if (ready) await runOverlayTests({ browser, url, step });
+  // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
+  if (ready) await runAgeTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

@@ -193,3 +193,23 @@ export const factSheetNotes: Source = {
   publisher: "NASA Space Science Data Coordinated Archive",
   url: "https://nssdc.gsfc.nasa.gov/planetary/factsheet/fact_notes.html",
 };
+
+// TASK-0038: stellar ageing and end states (docs/models/ASTRO_MODELS.md).
+export const hurley2000: Source = {
+  title:
+    "Hurley, Pols & Tout (2000), Comprehensive analytic formulae for stellar evolution, MNRAS 315, 543",
+  publisher: "arXiv (astro-ph/0001295)",
+  url: "https://arxiv.org/abs/astro-ph/0001295",
+};
+
+export const heger2003: Source = {
+  title: "Heger et al. (2003), How massive single stars end their life, ApJ 591, 288",
+  publisher: "arXiv (astro-ph/0212469)",
+  url: "https://arxiv.org/abs/astro-ph/0212469",
+};
+
+export const doherty2015: Source = {
+  title: "Doherty et al. (2015), Super- and massive AGB stars IV: final fates, MNRAS 446, 2599",
+  publisher: "arXiv (1410.5431)",
+  url: "https://arxiv.org/abs/1410.5431",
+};

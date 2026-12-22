@@ -209,3 +209,26 @@
 .plate-legend .legend-error {
   color: #ffa69d;
 }
+/* Scale bar: true for the current zoom, horizontal distances in the reference plane. */
+.plate-scale {
+  margin: 0 0 0 auto;
+  padding: 6px 10px;
+  display: grid;
+  justify-items: end;
+  gap: 4px;
+  background: #111824;
+  border: 1px solid #697b91;
+  border-radius: 9px;
+  font: 500 12px / 1.2 system-ui;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+.plate-scale figcaption span {
+  color: #aab7c9;
+}
+.scale-bar {
+  display: block;
+  height: 6px;
+  border: 1.5px solid #f5f1e8;
+  border-top: 0;
+}

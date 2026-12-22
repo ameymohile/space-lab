@@ -3,7 +3,7 @@
 //! concerns, so it is tested natively. Seed provenance: docs/DATA_SOURCES.md.
 #![forbid(unsafe_code)]
 
-use crate::horizons;
+use crate::{horizons, overlays};
 use simulation_core::{Body, Error, System, G};
 
 /// Result codes shared with the ABI layer (wasm-v1 "Status codes").
@@ -306,6 +306,16 @@ pub fn template_default(template: u32) -> Option<(f64, f64)> {
         return Some((seed.gm_m3_s2 / G, seed.radius_m));
     }
     archetype(template).map(|a| (a.mass_kg, a.radius_m))
+}
+
+/// Contract `lab_template_default(t)`: the default mass in kg, NaN if unknown.
+pub fn template_default_mass(template: u32) -> f64 {
+    template_default(template).map_or(f64::NAN, |(m, _)| m)
+}
+
+/// Contract `lab_star_kind_default(k)`: the default mass in kg, NaN if unknown.
+pub fn star_kind_default(kind: u32) -> f64 {
+    star_default_mass(kind).unwrap_or(f64::NAN)
 }
 
 /// Contract `lab_star_kind_limit(kind, which)`: 0 min, 1 max mass in kg.
@@ -1194,6 +1204,8 @@ impl Lab {
             9 => entry.catalog_mass_kg.unwrap_or(f64::NAN),
             10 => f64::from(entry.origin.kind() as u8),
             11 => entry.origin.id(),
+            // wasm-v1.6: added by a builder export or as Nova.
+            12 => f64::from(u8::from(entry.builder || entry.origin == Origin::Nova)),
             _ => f64::NAN,
         }
     }
@@ -1272,6 +1284,91 @@ impl Lab {
         } else {
             0.0
         })
+    }
+
+    /// Contract `lab_hz_edges(star, edge)`: Kopparapu et al. (2014)
+    /// conservative edge in metres from the star (0 inner runaway greenhouse,
+    /// 1 outer maximum greenhouse) at its current L and T_eff. NaN for
+    /// non-luminous bodies and outside 2600–7200 K.
+    pub fn hz_edge(&self, star: usize, edge: u32) -> f64 {
+        let Some((l, teff)) = self.entries.get(star).and_then(|e| e.light) else {
+            return f64::NAN;
+        };
+        let Ok(zone) = astro_models::habitable_zone(l, teff) else {
+            return f64::NAN;
+        };
+        match edge {
+            0 => zone.inner_m.value,
+            1 => zone.outer_m.value,
+            _ => f64::NAN,
+        }
+    }
+
+    /// Contract `lab_roche_limit(primary, satellite, rigid)`: Roche limit in
+    /// metres from the primary's centre, from both bodies' current bulk
+    /// densities (astro-models `tides`). `rigid` 0 fluid, 1 rigid.
+    pub fn roche_limit(&self, primary: usize, satellite: usize, rigid: u32) -> f64 {
+        let states = self.states();
+        if primary == satellite || primary >= states.len() || satellite >= states.len() {
+            return f64::NAN;
+        }
+        let density =
+            |b: &Body| astro_models::bulk_density_kg_m3(b.mass_kg, b.radius_m).map(|d| d.value);
+        let (p, s) = (&states[primary], &states[satellite]);
+        let (Ok(rho_p), Ok(rho_s)) = (density(p), density(s)) else {
+            return f64::NAN;
+        };
+        let limit = match rigid {
+            0 => astro_models::roche_limit_fluid_m(p.radius_m, rho_p, rho_s),
+            1 => astro_models::roche_limit_rigid_m(p.radius_m, rho_p, rho_s),
+            _ => return f64::NAN,
+        };
+        limit.map_or(f64::NAN, |d| d.value)
+    }
+
+    /// Contract `lab_lagrange(primary, secondary, point, axis)`: L1–L5 in the
+    /// current snapshot frame for the pair's instantaneous separation, in the
+    /// circular restricted approximation. The rotating frame's +y follows
+    /// the secondary's motion relative to the primary, so L4 leads it. NaN for
+    /// bad arguments, zero separation, or a pair at relative rest or moving
+    /// along its line of centres (no orbital plane).
+    pub fn lagrange(&self, primary: usize, secondary: usize, point: u32, axis: u32) -> f64 {
+        let states = self.states();
+        if primary == secondary || primary >= states.len() || secondary >= states.len() || axis > 2
+        {
+            return f64::NAN;
+        }
+        let (p, s) = (&states[primary], &states[secondary]);
+        let total = p.mass_kg + s.mass_kg;
+        let mu = s.mass_kg / total;
+        let Some([x, y]) = overlays::lagrange_unit(mu, point) else {
+            return f64::NAN;
+        };
+        let r = difference(s.position_m, p.position_m);
+        let d = norm(r);
+        let h = cross(r, difference(s.velocity_m_s, p.velocity_m_s));
+        let hn = norm(h);
+        if !(d > 0.0 && hn > 0.0 && hn.is_finite()) {
+            return f64::NAN;
+        }
+        let x_hat = r.map(|c| c / d);
+        // ĥ × x̂ points along the secondary's motion in the orbital plane.
+        let y_hat = cross(h.map(|c| c / hn), x_hat);
+        let k = axis as usize;
+        let barycenter = (p.mass_kg * p.position_m[k] + s.mass_kg * s.position_m[k]) / total;
+        barycenter + d * (x * x_hat[k] + y * y_hat[k])
+    }
+
+    /// Contract `lab_lagrange_stable(primary, secondary)`: 1 if L4/L5 are
+    /// linearly stable by Routh's criterion (smaller mass fraction below
+    /// 0.03852), else 0. Bad indices also give 0; `lagrange` then reads NaN.
+    pub fn lagrange_stable(&self, primary: usize, secondary: usize) -> bool {
+        let states = self.states();
+        primary != secondary
+            && primary < states.len()
+            && secondary < states.len()
+            && overlays::routh_stable(states[primary].mass_kg, states[secondary].mass_kg)
+                .unwrap_or(false)
     }
 
     pub fn name(&self, index: usize) -> Option<&'static str> {

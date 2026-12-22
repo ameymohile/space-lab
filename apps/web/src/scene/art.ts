@@ -1,0 +1,115 @@
+import { CanvasTexture, ShaderMaterial, SRGBColorSpace, Vector3 } from "three";
+
+// Artistic colors and textures only. None of the rendering inputs feed the model.
+const surfaces: Record<string, [number, number, number]> = {
+  Mercury: [0.73, 0.67, 0.59],
+  Venus: [1.0, 0.73, 0.35],
+  Earth: [0.11, 0.52, 0.87],
+  Mars: [0.96, 0.38, 0.21],
+};
+
+export function surface(name: string) {
+  return new ShaderMaterial({
+    uniforms: {
+      pigment: { value: new Vector3(...(surfaces[name] ?? [0.56, 0.87, 0.78])) },
+      toSun: { value: new Vector3() },
+    },
+    defines: { [name === "Sun" ? "STAR" : name === "Earth" ? "OCEAN" : "ROCK"]: 1 },
+    vertexShader: `
+      varying vec3 sphere;
+      void main() {
+        sphere = normal;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 sphere;
+      uniform vec3 pigment, toSun;
+      float hash(vec3 p) {
+        p = fract(p * vec3(.1031, .11369, .13787));
+        return fract(dot(p, p.yzx + 19.19));
+      }
+      float noise(vec3 p) {
+        vec3 a = floor(p), f = smoothstep(0., 1., fract(p));
+        vec3 x = vec3(1.,0.,0.), y = x.zxy, z = x.yzx;
+        return mix(
+          mix(mix(hash(a), hash(a+x), f.x), mix(hash(a+y),hash(a+y+x),f.x), f.y),
+          mix(mix(hash(a+z), hash(a+z+x), f.x), mix(hash(a+z+y),hash(a+z+y+x),f.x), f.y),
+          f.z);
+      }
+      void main() {
+        vec3 n = normalize(sphere);
+        float rim = 1. - max(dot(n, vec3(viewMatrix[0].z,viewMatrix[1].z,viewMatrix[2].z)), 0.);
+        float terrain = .55*noise(n*4.) + .3*noise(n*11.) + .15*noise(n*29.);
+        #ifdef STAR
+          float plasma = terrain + .26*noise(n*56.) - .31*rim;
+          vec3 rgb = mix(vec3(1.,.35,.03), vec3(1.,1.,.88), smoothstep(.18,.9,plasma));
+          rgb += vec3(.1,.28,.06)*pow(rim,4.);
+        #else
+          vec3 rgb = pigment * (.42 + terrain);
+          #ifdef OCEAN
+            rgb = mix(rgb, vec3(.46,.69,.45), smoothstep(.51,.56,terrain));
+            float cloud = noise(n*vec3(9.,9.,18.)+terrain);
+            rgb = mix(rgb, vec3(.94,.98,1.), smoothstep(.57,.8,cloud));
+          #endif
+          // Soft fill keeps the far side identifiable in the diagram.
+          float light = dot(n,toSun);
+          rgb *= .22 + .93*smoothstep(-.3,.83,light);
+          rgb += (.14 + .72*max(light,0.))*pigment*rim*rim;
+        #endif
+        gl_FragColor = vec4(rgb, 1.);
+      }`,
+  });
+}
+
+export function starField() {
+  const tile = document.createElement("canvas");
+  tile.width = 1920;
+  tile.height = 1200;
+  const ctx = tile.getContext("2d");
+  if (!ctx) throw new Error("Background canvas unavailable");
+  const dusk = ctx.createRadialGradient(960, 600, 0, 960, 600, 1100);
+  dusk.addColorStop(0, "#121b2b");
+  dusk.addColorStop(1, "#060911");
+  ctx.fillStyle = dusk;
+  ctx.fillRect(0, 0, tile.width, tile.height);
+
+  // Fixed seed avoids flicker when remounting. Stars are illustrative.
+  let seed = 392;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 2 ** 32;
+  }
+  for (let i = 0; i < 2400; i++) {
+    const intensity = random() ** 4;
+    ctx.fillStyle = random() < 0.8 ? "#c1d6ff" : "#ffe2b8";
+    ctx.globalAlpha = 0.15 + 0.65 * intensity;
+    ctx.beginPath();
+    ctx.arc(random() * tile.width, random() * tile.height, 0.55 + intensity, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const texture = new CanvasTexture(tile);
+  texture.colorSpace = SRGBColorSpace;
+  return texture;
+}
+
+export function corona() {
+  return new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      varying vec2 offset;
+      void main() {
+        offset = uv*2.-1.;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.);
+      }`,
+    fragmentShader: `
+      varying vec2 offset;
+      void main() {
+        float r = length(offset);
+        float d = max(0., r-.2);
+        float ray = sin(atan(offset.y,offset.x)*53.);
+        float a = (.68*exp(-37.*d) + .4*exp(-6.*d))*(.97+.03*ray);
+        gl_FragColor = vec4(1.,.47+.32*exp(-24.*d),.12,a*(1.-smoothstep(.7,1.,r)));
+      }`,
+  });
+}

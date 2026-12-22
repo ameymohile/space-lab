@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
@@ -199,6 +200,8 @@ try {
   if (ready) await runLibraryTests({ browser, url, step });
   // TASK-0024: compare table and the remaining HCI-M1a items (fresh pages).
   if (ready) await runCompareTests({ browser, url, step });
+  // TASK-0030: builder flow from Empty space (fresh page).
+  if (ready) await runBuilderTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

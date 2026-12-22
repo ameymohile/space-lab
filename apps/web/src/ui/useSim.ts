@@ -7,14 +7,34 @@
 // - a fatal `halted`/`load` makes the retained snapshot stale, settles pending edits and ignores
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import type { Snapshot } from "../model";
+import type { Snapshot, Vec3 } from "../model";
 import type { Edit } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
-import type { Command, FailureCode, Limits, Preset, Rate, WorkerEvent } from "../sim/protocol";
+import type {
+  BuilderOption,
+  Command,
+  FailureCode,
+  Limits,
+  Preset,
+  Rate,
+  WorkerEvent,
+} from "../sim/protocol";
 import { daysText, elapsedDays } from "./format";
 
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
-export type EditKind = "reset" | "setMass" | "addPlanet" | "removeBody" | "loadPreset";
+export type EditKind =
+  | "reset"
+  | "setMass"
+  | "addPlanet"
+  | "removeBody"
+  | "loadPreset"
+  // worker-v1.3 builder edits (TASK-0030). They are not scenario-v1 steps, so they add no record.
+  | "addStar"
+  | "addCompanion"
+  | "addBody"
+  | "setState";
+/** Builder edits that append one body; it is the last body of their rebuilt snapshot. */
+const APPENDS: ReadonlySet<EditKind> = new Set(["addStar", "addCompanion", "addBody"]);
 export type EditResult = { ok: true } | { ok: false; code: FailureCode; message: string };
 /**
  * `acked` is set by `edit ok`; the edit completes only when the following snapshot lands.
@@ -29,6 +49,8 @@ export type PendingEdit = {
   quiet?: boolean;
   record?: Edit;
   presetId?: number;
+  /** Success announcement override; `{name}` becomes the appended body's name. */
+  text?: string | undefined;
 };
 /**
  * The experiment as a reproducible recipe: the preset plus the edits actually applied since,
@@ -42,6 +64,9 @@ export type SimState = {
   snapshot: Snapshot | null;
   limits: Limits | null;
   presets: readonly Preset[];
+  /** worker-v1.3 builder options from `ready`. */
+  templates: readonly BuilderOption[];
+  starKinds: readonly BuilderOption[];
   /** Rate confirmed by the worker's latest snapshot. */
   rate: Rate;
   /** Rate the user chose that no snapshot has confirmed yet (e.g. changed while paused). */
@@ -72,6 +97,8 @@ const initialState: SimState = {
   snapshot: null,
   limits: null,
   presets: [],
+  templates: [],
+  starKinds: [],
   rate: 5,
   pendingRate: null,
   halt: null,
@@ -96,7 +123,8 @@ function announce(state: SimState, text: string): SimState["announcement"] {
   return { text, seq: state.announcement.seq + 1 };
 }
 
-function editSuccessText(edit: PendingEdit): string {
+function editSuccessText(edit: PendingEdit, added: string): string {
+  if (edit.text) return edit.text.replaceAll("{name}", added);
   switch (edit.kind) {
     case "reset":
       return "Starting system restored. Run restarted at day 0, paused.";
@@ -108,6 +136,12 @@ function editSuccessText(edit: PendingEdit): string {
       return `${edit.subject} removed. Run restarted at day 0, paused.`;
     case "loadPreset":
       return `${edit.subject} loaded. Run restarted at day 0, paused.`;
+    case "addStar":
+    case "addCompanion":
+    case "addBody":
+      return `${added} added. Run restarted at day 0, paused.`;
+    case "setState":
+      return `${edit.subject} placed. Run restarted at day 0, paused.`;
   }
 }
 
@@ -124,17 +158,21 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
   // The rebuilt snapshot of an acknowledged edit: commit everything at once.
   if (state.pending?.acked) {
     const edit = state.pending;
+    // An appended body is named by the engine ("Star 1"); the UI selects it by that name.
+    const added = APPENDS.has(edit.kind)
+      ? (e.snapshot.bodies.at(-1)?.name ?? edit.subject)
+      : edit.subject;
     return {
       ...next,
       phase: "paused",
       halt: null,
       pending: null,
       transport: null,
-      completed: { id: edit.id, kind: edit.kind, subject: edit.subject, quiet: !!edit.quiet },
+      completed: { id: edit.id, kind: edit.kind, subject: added, quiet: !!edit.quiet },
       // A freshly loaded preset is its own default; Reset restores the current preset.
       customized: edit.kind !== "reset" && edit.kind !== "loadPreset",
       recipe: nextRecipe(state.recipe, edit, e.snapshot.preset),
-      announcement: edit.quiet ? state.announcement : announce(state, editSuccessText(edit)),
+      announcement: edit.quiet ? state.announcement : announce(state, editSuccessText(edit, added)),
     };
   }
 
@@ -177,6 +215,8 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
         ...state,
         limits: e.limits,
         presets: e.presets,
+        templates: e.templates,
+        starKinds: e.starKinds,
         phase: "loading",
         halt: null,
         pending: null,
@@ -338,7 +378,7 @@ export function useSim() {
       kind: EditKind,
       subject: string,
       build: (id: number) => Command,
-      extra: Pick<PendingEdit, "quiet" | "record" | "presetId"> = {},
+      extra: Pick<PendingEdit, "quiet" | "record" | "presetId" | "text"> = {},
     ): Promise<EditResult> => {
       const c = client.current;
       if (!c || failed.current) return Promise.resolve(ABORTED);
@@ -413,6 +453,53 @@ export function useSim() {
         edit("removeBody", name, (id) => ({ type: "removeBody", id, index }), {
           quiet,
           record: { type: "removeBody", name },
+        }),
+      [edit],
+    ),
+    // worker-v1.3 builder edits (TASK-0030). Subjects are option names; the appended body's
+    // engine name arrives with the rebuilt snapshot (`completed.subject`).
+    addStar: useCallback(
+      (kind: BuilderOption, positionM: Vec3, velocityMS: Vec3, text?: string) =>
+        edit(
+          "addStar",
+          kind.name,
+          (id) => ({ type: "addStar", id, kind: kind.id, positionM, velocityMS }),
+          {
+            text,
+          },
+        ),
+      [edit],
+    ),
+    addCompanion: useCallback(
+      (kind: BuilderOption, host: number, separationM: number, text?: string) =>
+        edit(
+          "addCompanion",
+          kind.name,
+          (id) => ({ type: "addCompanion", id, kind: kind.id, host, separationM }),
+          { text },
+        ),
+      [edit],
+    ),
+    addBody: useCallback(
+      (
+        template: BuilderOption,
+        host: number,
+        orbitM: number,
+        massKg: number | null,
+        opts: { quiet?: boolean; text?: string | undefined } = {},
+      ) =>
+        edit(
+          "addBody",
+          template.name,
+          (id) => ({ type: "addBody", id, template: template.id, host, orbitM, massKg }),
+          opts,
+        ),
+      [edit],
+    ),
+    setState: useCallback(
+      (index: number, name: string, positionM: Vec3, velocityMS: Vec3, text?: string) =>
+        edit("setState", name, (id) => ({ type: "setState", id, index, positionM, velocityMS }), {
+          text,
         }),
       [edit],
     ),

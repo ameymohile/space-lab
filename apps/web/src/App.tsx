@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Placement } from "./model";
 import { Viewport } from "./scene/Viewport";
 import type { Preset } from "./sim/protocol";
+import {
+  BUILD_SECTION_ID,
+  Builder,
+  type BuilderProps,
+  type BuildMode,
+  buildFieldId,
+} from "./ui/Builder";
 import { ConfirmDialog, Tag } from "./ui/bits";
+import { isStar, placeBody, previewMu } from "./ui/builderFlow";
 import { Compare } from "./ui/Compare";
 import {
   ADD_PLANET_ID,
@@ -52,6 +61,11 @@ export function App() {
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const afterRemove = useRef<string | null>(null);
   const retrying = useRef(false);
+  // TASK-0030 builder: the open form, the canvas placement, and a two-step add in progress.
+  const [buildMode, setBuildMode] = useState<BuildMode>(null);
+  const [placement, setPlacement] = useState<Placement | undefined>(undefined);
+  const [building, setBuilding] = useState(false);
+  const placeTrigger = useRef<string | null>(null);
   const selectedRef = useRef(selectedName);
   selectedRef.current = selectedName;
 
@@ -87,8 +101,8 @@ export function App() {
   const library = useLibrary(libraryDeps);
   const replaying = library.replaying;
   const gate: Gate = {
-    editable: canEdit && !replaying,
-    reason: replaying ? "A saved scenario is loading…" : gateReason(phase, busy),
+    editable: canEdit && !replaying && !building,
+    reason: replaying ? "A saved scenario is loading…" : gateReason(phase, busy || building),
     days,
   };
 
@@ -124,8 +138,25 @@ export function App() {
       case "loadPreset":
         setFocusTarget(BODY_HEADING_ID);
         break;
+      // TASK-0030: the new (or placed) body is selected and its radio takes focus.
+      case "addStar":
+      case "addCompanion":
+      case "addBody":
+      case "setState":
+        setBuildMode(null);
+        setSelectedName(completed.subject);
+        setFocusTarget(radioId(completed.subject));
+        break;
     }
   }, [completed]);
+
+  // Leaving the editable state (e.g. Play) ends a canvas placement; nothing was sent yet.
+  useEffect(() => {
+    if (placement && !gate.editable && !building) {
+      setPlacement(undefined);
+      sim.announce("Placement cancelled. Pause the run to place bodies.");
+    }
+  }, [placement, gate.editable, building, sim.announce]);
 
   // After Retry, land on Play once the engine is ready again.
   useEffect(() => {
@@ -159,6 +190,77 @@ export function App() {
   const askReset = () => (customized ? setConfirmReset(true) : doReset());
 
   const draft = body ? (drafts[body.name] ?? closedDraft(body)) : null;
+
+  const endPlacement = (text: string | null) => {
+    setPlacement(undefined);
+    if (text) sim.announce(text);
+    const back = placeTrigger.current;
+    placeTrigger.current = null;
+    if (back) setFocusTarget(back);
+  };
+  const startPlacement = (p: Omit<Placement, "onCancel">) => {
+    placeTrigger.current =
+      document.activeElement instanceof HTMLElement && document.activeElement.id
+        ? document.activeElement.id
+        : BUILD_SECTION_ID;
+    setPlacement({ ...p, onCancel: () => endPlacement("Placement cancelled.") });
+  };
+  /** Runs a placed add with the builder busy, so nothing else edits between its steps. */
+  const runPlaced = async (work: () => Promise<{ ok: boolean; added?: string }>) => {
+    setPlacement(undefined);
+    placeTrigger.current = null;
+    setBuilding(true);
+    try {
+      const result = await work();
+      if (!result.ok && result.added) {
+        setSelectedName(result.added);
+        setFocusTarget(radioId(result.added));
+      } else if (!result.ok) setFocusTarget(BUILD_SECTION_ID);
+    } finally {
+      setBuilding(false);
+    }
+  };
+  const builderProps: BuilderProps = {
+    bodies,
+    selected,
+    starKinds: sim.state.starKinds,
+    templates: sim.state.templates,
+    gate,
+    epoch,
+    mode: buildMode,
+    onMode: setBuildMode,
+    placing: placement?.label ?? null,
+    onCancelPlace: () => placement?.onCancel(),
+    onPlaceStar: (kind) =>
+      startPlacement({
+        label: kind.name,
+        host: null,
+        muM3S2: null,
+        onPlace: (positionM, velocityMS) =>
+          void runPlaced(async () => {
+            const r = await sim.addStar(kind, positionM, velocityMS);
+            return { ok: r.ok };
+          }),
+      }),
+    onPlaceBody: (template, host, massKg) =>
+      startPlacement({
+        label: template.name,
+        host,
+        muM3S2: previewMu(bodies, host, massKg ?? template.defaultKg),
+        onPlace: (positionM, velocityMS) =>
+          void runPlaced(() => placeBody(sim, { template, host, massKg }, positionM, velocityMS)),
+      }),
+    addStar: (kind, positionM, velocityMS) => sim.addStar(kind, positionM, velocityMS),
+    addCompanion: (kind, host, separationM) => sim.addCompanion(kind, host, separationM),
+    addBody: (template, host, orbitM, massKg) => sim.addBody(template, host, orbitM, massKg),
+    announce: sim.announce,
+  };
+  /** The Play refusal's way forward: open the right Build form. */
+  const openBuild = () => {
+    const next = bodies.some((b) => isStar(b)) ? "body" : "star";
+    setBuildMode(next);
+    setFocusTarget(buildFieldId(next));
+  };
 
   return (
     <div className="app">
@@ -267,6 +369,7 @@ export function App() {
               onSelect={select}
               trueScale={trueScale}
               guides={guides}
+              {...(placement ? { placement } : {})}
             />
           ) : phase === "load-failed" ? (
             <div className="frame-state">
@@ -310,7 +413,25 @@ export function App() {
           </div>
         )}
 
-        {phase === "halted" && halt && (
+        {/* TASK-0030: Play refused (or a merge left one body) is not a failure; say what to do. */}
+        {phase === "halted" && halt?.code === "notReady" && (
+          <div className="halted halted-info build-refusal">
+            <h2>Add another body to run</h2>
+            <p>{halt.message}</p>
+            <p className="hint">
+              A run needs at least two bodies, so that something can orbit. Nothing was lost.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!gate.editable}
+              onClick={openBuild}
+            >
+              {bodies.some((b) => isStar(b)) ? "Add a planet, moon or small body…" : "Add a star…"}
+            </button>
+          </div>
+        )}
+        {phase === "halted" && halt && halt.code !== "notReady" && (
           <div className="halted">
             <h2>Run halted at day {daysText(days)}</h2>
             <p>{halt.message}</p>
@@ -350,7 +471,13 @@ export function App() {
       <aside className="inspector" aria-label="Inspector">
         <fieldset className="picker" disabled={bodies.length === 0}>
           <legend>Bodies</legend>
-          {bodies.length === 0 && <p className="hint">Bodies appear once the engine loads.</p>}
+          {bodies.length === 0 && (
+            <p className="hint">
+              {snapshot
+                ? "No bodies yet. Add a star below to begin."
+                : "Bodies appear once the engine loads."}
+            </p>
+          )}
           <ul>
             {bodies.map((b, i) => (
               <li key={b.name}>
@@ -419,6 +546,7 @@ export function App() {
                 </p>
               </section>
             )}
+            <Builder {...builderProps} />
             <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
             {limits && (
               <NovaPanel
@@ -439,6 +567,13 @@ export function App() {
               />
             )}
             <Learn key={`learn-${body.name}`} bodyName={body.name} />
+          </>
+        ) : snapshot && bodies.length === 0 ? (
+          <>
+            <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
+              Empty space
+            </h2>
+            <Builder {...builderProps} />
           </>
         ) : (
           <>

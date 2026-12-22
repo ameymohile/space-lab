@@ -1,20 +1,25 @@
 # Project state
-Updated 2026-12-22 by the Claude Code orchestrator.
+Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 
-- **Orchestrator:** Claude Code (Opus 5.5). Accepted from Codex on 2026-12-22 at 01:42 EST at the user's direction. See handoffs/2026-12-22-codex-to-claude.md. Codex may contribute or review only through assigned tasks until a recorded handoff back.
-- **Milestone:** M0 foundation → M1a inner-system vertical slice.
-- **Integration branch:** task/0001-lab (main still holds only the brief commit). Last verified revision: 7076e90.
-- **Verified at 7076e90:** `cargo test --workspace` 9/9 pass; renderer draft passes `tsc` and `biome check apps`. Not run: wasm build, browser.
+- **Orchestrator:** Claude Code (Opus 5.5), accepted from Codex at 01:42 (handoffs/2026-12-22-codex-to-claude.md). Codex runs as a CLI contributor and reviewer via `.tools/logs/run-codex.sh <id> <worktree> <taskfile>`. Logs go to .tools/logs/.
+- **Milestone:** M1a inner-system vertical slice is **integrated and gate-green**, with its independent review in progress. M1b has started.
+- **Integration branch:** task/0001-lab. main still holds only the brief.
+- **Last verified:** cf37ab0, `node scripts/check.mjs` gave 10/10 PASS: fmt, clippy, cargo test, tsc, biome, worker unit, wasm build, ABI against the real wasm, vite build, and the Chrome e2e smoke (axe 0 serious/critical).
+- **Run it:** `npm run dev` (builds the wasm, then Vite). Full gates: `npm run check`.
 
-| Task | State | Owner | Branch |
-|---|---|---|---|
-| 0001 platform/integration | In progress | Claude orchestrator | task/0001-lab |
-| 0002 dynamics core | Integrated (review: approve, 2 medium follow-ups) | Codex physics | merged |
-| 0003 interaction design | Integrated (spec only; browser evaluation pending) | Codex HCI | merged |
-| 0004 renderer | In progress (draft integrated) | Claude "render" | task/0004-render |
-| 0005 Wasm adapter + seed data | Assigned | Claude "adapter" | task/0005-adapter |
-| 0006 UI shell | Assigned | Claude "ui" | task/0006-ui |
-| 0007 runtime + gates | Assigned | Claude "runtime" | task/0007-runtime |
+| Task | State | Owner |
+|---|---|---|
+| 0002 core dynamics / 0008 hardening (RK4 ref, 1000-yr drift) | Integrated | Codex |
+| 0003 interaction spec | Integrated | Codex HCI |
+| 0004 renderer | Integrated | Codex draft + Claude |
+| 0005 Wasm adapter + cited seed data | Integrated | Claude |
+| 0006 UI shell | Integrated | Claude |
+| 0007 worker runtime + gates + e2e | Integrated | Claude |
+| 0009 education content (data only, not yet rendered) | Integrated | Codex |
+| 0010 history trails + follow camera | In progress | Claude "render2" |
+| 0011 JPL Horizons epoch preset (wasm-v1.2) | In progress | Codex |
+| 0012 scenarios: schema, validation, IndexedDB | In progress | Codex |
+| 0013 independent M1a review | In progress | Codex |
 
-**Next:** integrate 0004–0007, run the end-to-end browser smoke, independent review, then the DESIGN_SYSTEM evaluation protocol.
-**Known issues:** review TASK-0002 findings 1 to 2 (momentum-drift normalization is now fixed in wasm-v1; encounter halts are a product limitation until M2). DATA_SOURCES.md is pending (TASK-0005).
+**Next (in order):** resolve M1a review findings. Then UI: preset picker (wasm-v1.2), education panel using apps/web/src/education, save/load UI over 0012. Then M2 builder: empty scene, star types from mass–luminosity relations, planet archetype templates, undo/redo, collision merging (this needs a core contract change). Then M3 thermal/habitable zone, then sonification.
+**Known issues:** TASK-0002 finding 2 (encounters halt the run) remains until merging lands. The e2e test depends on UI copy ("N simulated days", the "Bodies" legend). vite.config.ts isn't typechecked.

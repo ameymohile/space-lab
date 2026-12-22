@@ -212,6 +212,8 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
         ),
       };
     }
+    case "merged":
+      return state; // worker-v1.3; the UI's merge notice belongs to a UI task.
   }
 }
 

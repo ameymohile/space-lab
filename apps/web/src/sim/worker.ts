@@ -2,10 +2,21 @@
 // The runtime is a plain factory so tests can drive it in Node with fake timers and a fake loader;
 // it only attaches to `self` when it is running inside a real worker.
 import type { Snapshot } from "../model";
-import { accrue, asLabExports, createLab, type Lab, type Outcome, planTick, TICK_MS } from "./abi";
 import {
+  accrue,
+  asLabExports,
+  createLab,
+  type Lab,
+  type Outcome,
+  planTick,
+  TICK_BUDGET_MS,
+  TICK_MS,
+} from "./abi";
+import {
+  type BuilderOption,
   type Command,
   type Limits,
+  type Merge,
   type Preset,
   RATES_DAYS_PER_S,
   type Rate,
@@ -28,6 +39,9 @@ export type Runtime = Readonly<{
 }>;
 
 const PAUSE_FIRST = "Pause before editing.";
+const NOT_RUNNABLE = "Add at least two bodies to run.";
+const MERGED_TO_ONE =
+  "Only one body is left after a merge, so the run stopped. Add another body to run again.";
 const NOT_LOADED = "The simulation is not ready yet. Wait for it to load, then try again.";
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -36,6 +50,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   let lab: Lab | null = null;
   let limits: Limits | null = null;
   let presets: readonly Preset[] = [];
+  let templates: readonly BuilderOption[] = [];
+  let starKinds: readonly BuilderOption[] = [];
   let loading = false;
   let running = false;
   let rate: Rate = RATES_DAYS_PER_S[0];
@@ -98,7 +114,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   const init = async (): Promise<void> => {
     if (lab !== null && limits !== null) {
       // Idempotent: a repeated init re-announces the current state.
-      deps.post({ type: "ready", limits, presets });
+      deps.post({ type: "ready", limits, presets, templates, starKinds });
       try {
         report(lab);
       } catch (err) {
@@ -114,15 +130,18 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       if (!reset.ok) throw new Error(reset.message);
       const freshLimits = fresh.limits();
       const freshPresets = fresh.listPresets(); // ends with preset 0 loaded at t = 0
+      const builder = fresh.listBuilder(); // also ends with preset 0 loaded at t = 0
       const snapshot = fresh.snapshot();
       if (!snapshot) throw new Error("The default system contains an invalid value.");
       lab = fresh;
       limits = freshLimits;
       presets = freshPresets;
+      templates = builder.templates;
+      starKinds = builder.starKinds;
       running = false;
       carry = 0;
       halt = null;
-      deps.post({ type: "ready", limits: freshLimits, presets: freshPresets });
+      deps.post({ type: "ready", limits: freshLimits, presets: freshPresets, ...builder });
       sendSnapshot(snapshot);
     } catch (err) {
       deps.post({
@@ -147,14 +166,40 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         if (announce) report(current);
         return;
       }
-      const { outcome } = current.step(plan.steps);
-      if (outcome.ok) {
-        report(current);
+      // The engine may commit fewer steps than asked once its work budget is spent (wasm-v1.4):
+      // that is not an error, so keep calling until the plan is done, the tick's time budget is
+      // spent, or fewer than two bodies remain. Any rest is dropped (the run falls behind).
+      const merges: Merge[] = [];
+      let remaining = plan.steps;
+      let failure: Outcome | null = null;
+      while (remaining > 0) {
+        const { outcome, taken, merges: found } = current.step(remaining);
+        merges.push(...found);
+        remaining -= taken;
+        if (!outcome.ok) {
+          failure = outcome;
+          break;
+        }
+        if (taken === 0 || !current.runnable() || deps.now() - now >= TICK_BUDGET_MS) break;
+      }
+      if (merges.length > 0) deps.post({ type: "merged", merges });
+      if (failure && !failure.ok) {
+        // Committed steps before the failure are kept by the ABI; report that last valid state.
+        const code = failure.code === "encounter" ? "encounter" : "numerical";
+        stop(code, failure.message, current.snapshot());
         return;
       }
-      // Committed steps before the failure are kept by the ABI; report that last valid state.
-      const code = outcome.code === "encounter" ? "encounter" : "numerical";
-      stop(code, outcome.message, current.snapshot());
+      if (!current.runnable()) {
+        // A merge left one body: stop like a pause, then say why. Play stays refused until an
+        // edit makes the system runnable again, so no halt flag is needed.
+        stopTimer();
+        running = false;
+        carry = 0;
+        report(current);
+        if (lab !== null) deps.post({ type: "halted", code: "notReady", message: MERGED_TO_ONE });
+        return;
+      }
+      report(current);
     } catch (err) {
       fatal(err);
     }
@@ -164,6 +209,15 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     if (lab === null || running) return;
     if (halt) {
       deps.post({ type: "halted", ...halt });
+      return;
+    }
+    try {
+      if (!lab.runnable()) {
+        deps.post({ type: "halted", code: "notReady", message: NOT_RUNNABLE });
+        return;
+      }
+    } catch (err) {
+      fatal(err);
       return;
     }
     running = true;
@@ -270,6 +324,14 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return edit(cmd.id, (l) => l.removeBody(cmd.index));
       case "loadPreset":
         return edit(cmd.id, (l) => l.loadPreset(cmd.preset));
+      case "addStar":
+        return edit(cmd.id, (l) => l.addStar(cmd.kind, cmd.positionM, cmd.velocityMS));
+      case "addCompanion":
+        return edit(cmd.id, (l) => l.addCompanion(cmd.kind, cmd.host, cmd.separationM));
+      case "addBody":
+        return edit(cmd.id, (l) => l.addBody(cmd.template, cmd.host, cmd.orbitM, cmd.massKg));
+      case "setState":
+        return edit(cmd.id, (l) => l.setState(cmd.index, cmd.positionM, cmd.velocityMS));
     }
   };
 

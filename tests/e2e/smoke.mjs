@@ -1,0 +1,163 @@
+// Browser smoke test against the production build (dist/) served by `vite preview`, in installed
+// Google Chrome via playwright-core. Written against roles and labels, not CSS classes.
+// Prints "SKIPPED: ..." and exits 0 if dist/ or Chrome is missing. Run: node tests/e2e/smoke.mjs
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const distIndex = fileURLToPath(new URL("../../dist/index.html", import.meta.url));
+const PLAY_MS = 1000;
+const STILL_MS = 700;
+
+if (!existsSync(distIndex)) {
+  console.log("SKIPPED: dist/index.html not found. Run npm run build first.");
+  process.exit(0);
+}
+
+const { chromium } = await import("playwright-core");
+const { preview } = await import("vite");
+const axeSource = readFileSync(
+  createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+  "utf8",
+);
+
+let browser;
+try {
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+} catch (err) {
+  console.log(`SKIPPED: Google Chrome could not be launched (${String(err).split("\n")[0]}).`);
+  process.exit(0);
+}
+
+const server = await preview({
+  root,
+  configFile: fileURLToPath(new URL("../../vite.config.ts", import.meta.url)),
+  logLevel: "warn",
+  preview: { port: 0, strictPort: false, open: false },
+});
+const url = server.resolvedUrls?.local[0];
+
+const failures = [];
+const consoleErrors = [];
+const step = async (name, fn) => {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+    return true;
+  } catch (err) {
+    failures.push(name);
+    console.log(`FAIL ${name}: ${String(err?.message ?? err).split("\n")[0]}`);
+    return false;
+  }
+};
+
+try {
+  if (!url) throw new Error("vite preview did not report a local URL");
+  const page = await (await browser.newContext()).newPage();
+  page.on("console", (msg) => {
+    if (msg.type() === "error")
+      consoleErrors.push(`${msg.text()} [${msg.location().url || "page"}]`);
+  });
+  page.on("pageerror", (err) => consoleErrors.push(`pageerror: ${err.message}`));
+
+  /** Reads elapsed simulated days from the transport text ("12.3 simulated days"). */
+  const elapsedDays = async () => {
+    const text = await page.locator("body").innerText();
+    const m =
+      /(-?[\d,]+(?:\.\d+)?)\s*simulated\s+days?/i.exec(text) ??
+      /elapsed[^\d-]*(-?[\d,]+(?:\.\d+)?)/i.exec(text);
+    if (!m?.[1]) throw new Error("no elapsed simulated days text found");
+    const value = Number(m[1].replaceAll(",", ""));
+    if (!Number.isFinite(value)) throw new Error(`elapsed days not a number: ${m[1]}`);
+    return value;
+  };
+  const playButton = page.getByRole("button", { name: /^\W*play$/i });
+  const pauseButton = page.getByRole("button", { name: /^\W*pause$/i });
+
+  const loaded = await step("page loads", async () => {
+    const response = await page.goto(url, { waitUntil: "load" });
+    if (!response?.ok()) throw new Error(`HTTP ${response?.status()}`);
+  });
+
+  const ready =
+    loaded &&
+    (await step("reaches ready (Play enabled)", async () => {
+      await playButton.waitFor({ state: "visible", timeout: 15_000 });
+      await page.waitForFunction(
+        () =>
+          [...document.querySelectorAll("button")].some(
+            (b) => /^\W*play$/i.test(b.textContent?.trim() ?? "") && !b.disabled,
+          ),
+        undefined,
+        { timeout: 15_000 },
+      );
+    }));
+
+  if (ready) {
+    await step("select Mercury with the keyboard in the named body picker", async () => {
+      const group = page
+        .getByRole("radiogroup", { name: /bod/i })
+        .or(page.getByRole("group", { name: /^bodies$/i }))
+        .first();
+      const radios = group.getByRole("radio");
+      const count = await radios.count();
+      if (count < 2) throw new Error(`body picker has ${count} radios`);
+      const checked = group.getByRole("radio", { checked: true });
+      await ((await checked.count()) > 0 ? checked.first() : radios.first()).focus();
+      const mercury = group.getByRole("radio", { name: /mercury/i });
+      for (let i = 0; i < count && !(await mercury.isChecked()); i++) {
+        await page.keyboard.press("ArrowDown");
+      }
+      if (!(await mercury.isChecked())) throw new Error("Mercury never became checked");
+      await page
+        .getByRole("heading", { name: /^\s*mercury\b/i })
+        .first()
+        .waitFor({ state: "visible", timeout: 3000 });
+    });
+
+    await step("play for 1 s increases elapsed days, pause stops them", async () => {
+      const before = await elapsedDays();
+      await playButton.focus();
+      await page.keyboard.press("Space");
+      await pauseButton.waitFor({ state: "visible", timeout: 3000 });
+      await page.waitForTimeout(PLAY_MS);
+      const during = await elapsedDays();
+      if (!(during > before)) throw new Error(`elapsed did not increase (${before} -> ${during})`);
+      await pauseButton.focus();
+      await page.keyboard.press("Space");
+      await playButton.waitFor({ state: "visible", timeout: 3000 });
+      await page.waitForTimeout(150);
+      const stopped = await elapsedDays();
+      await page.waitForTimeout(STILL_MS);
+      const later = await elapsedDays();
+      if (later !== stopped)
+        throw new Error(`elapsed kept moving after pause (${stopped} -> ${later})`);
+      console.log(`  elapsed days: ${before} -> ${during} (playing) -> ${later} (paused)`);
+    });
+  }
+
+  if (loaded) {
+    await step("axe-core: no serious or critical violations", async () => {
+      await page.evaluate(axeSource);
+      const result = await page.evaluate(async () => {
+        const r = await window.axe.run(document);
+        return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+      });
+      for (const v of result) console.log(`  axe ${v.impact}: ${v.id} (${v.nodes} nodes)`);
+      const blocking = result.filter((v) => v.impact === "serious" || v.impact === "critical");
+      if (blocking.length > 0) throw new Error(`${blocking.length} serious/critical violation(s)`);
+      if (result.length === 0) console.log("  axe: 0 violations");
+    });
+
+    await step("no console errors", async () => {
+      if (consoleErrors.length > 0) throw new Error(consoleErrors.join(" | "));
+    });
+  }
+} finally {
+  await browser.close();
+  await server.close();
+}
+
+console.log(failures.length === 0 ? "e2e smoke: PASS" : `e2e smoke: FAIL (${failures.join("; ")})`);
+process.exit(failures.length === 0 ? 0 : 1);

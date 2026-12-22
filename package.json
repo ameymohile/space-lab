@@ -6,6 +6,18 @@
   "engines": {
     "node": ">=22.18"
   },
+  "scripts": {
+    "build:wasm": "node scripts/build-wasm.mjs",
+    "dev": "node scripts/build-wasm.mjs && vite",
+    "build": "node scripts/build-wasm.mjs && tsc -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "biome check .",
+    "test:rust": "node scripts/check.mjs --only=cargo-test",
+    "test:worker": "node tests/e2e/worker-unit.mjs && node tests/e2e/abi-wasm.mjs",
+    "test:e2e": "node tests/e2e/smoke.mjs",
+    "check": "node scripts/check.mjs"
+  },
   "dependencies": {
     "react": "19.3.1",
     "react-dom": "19.3.1",

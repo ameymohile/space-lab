@@ -38,3 +38,11 @@ All lengths in m, masses in kg, time in s, velocities in m/s. Frame: right-hande
 - All planets are coplanar (z = 0) and prograde (counter-clockwise seen from +z) on **circular** orbits at the semi-major axis. **Phases are synthetic**: body k (k ≥ 1, catalog order, then Nova) starts at angle `k × 2.399963 rad` (the golden angle) from +x. This is deterministic and not an ephemeris. The UI must label it.
 - Planet speed relative to the Sun is `√(G(M_sun + m)/a)`, with direction ẑ × r̂. Then shift every position and velocity so the barycenter sits at rest at the origin.
 - Baselines E₀, P₀, L₀ and Σm|v|₀ are captured right after a successful rebuild.
+
+## Clarifications (v1.1, accepted 2026-12-22 from TASK-0005)
+1. Phase index k is the body's **catalog slot** (Mercury 1 … Mars 4, Nova 5), not its current array index. Removing a body never shifts the others' starting phases.
+2. "At most one added body" means one Nova at a time. A new one may be added after the previous one is removed.
+3. Nova's radius assumes Earth's bulk density: R = R⊕ (m/M⊕)^(1/3).
+4. Before `lab_reset`: f64 getters return NaN, u32 getters return 0, edits return 4, and `lab_limit` still works.
+5. `lab_step` with an invalid count leaves `lab_steps_taken` = 0. A count of 0 returns OK.
+6. A removed catalog body returns only through `lab_reset`.

@@ -1,33 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { LABS, type LabId, labFor } from "../routes";
 
-// TASK-0052: one navigation across the experiences (TASK-0058 added Galaxy collisions), used in every page header.
-// The patterns mirror the routes in main.tsx (#/stars-life before #/stars); anything else is
-// the solar system lab.
-export type LabId = "solar" | "relativity" | "stellar" | "stars" | "galaxies" | "wormhole";
-const LABS: readonly { id: LabId; href: string; label: string; pattern: RegExp | null }[] = [
-  { id: "solar", href: "#/", label: "Solar system lab", pattern: null },
-  {
-    id: "relativity",
-    href: "#/relativity",
-    label: "Black hole lab",
-    pattern: /^#\/relativity(\/|$)/,
-  },
-  { id: "stellar", href: "#/stars-life", label: "Life of a star", pattern: /^#\/stars-life(\/|$)/ },
-  { id: "stars", href: "#/stars", label: "Nearby stars", pattern: /^#\/stars(\/|$)/ },
-  {
-    id: "galaxies",
-    href: "#/galaxies",
-    label: "Galaxy collisions",
-    pattern: /^#\/galaxies(\/|$)/,
-  },
-  {
-    id: "wormhole",
-    href: "#/wormhole",
-    label: "Wormholes (hypothetical)",
-    pattern: /^#\/wormhole(\/|$)/,
-  },
-];
-const labFor = (hash: string): LabId => LABS.find((l) => l.pattern?.test(hash))?.id ?? "solar";
+// TASK-0052: one navigation across the experiences, used in every page header. The labs, their
+// order and hash patterns come from routes.ts, which main.tsx routes with (TASK-0063).
+export type { LabId };
 
 /** Narrow widths, or wide ones at 200% text (em in a media query follows the user's text size). */
 const NARROW_QUERY = "(max-width: 900px), (max-width: 56.25em)";
@@ -85,7 +61,7 @@ export function LabsNav({ current }: { current: LabId }) {
       {LABS.map((lab) => (
         <li key={lab.id}>
           <a
-            href={lab.href}
+            href={lab.hash}
             aria-current={lab.id === current ? "page" : undefined}
             onClick={() => close(false)}
           >

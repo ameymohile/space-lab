@@ -477,9 +477,11 @@ export function Viewport(props: ViewportProps) {
   const invalid = snapshot.bodies
     .filter((b) => !b.positionM.every(Number.isFinite) || !Number.isFinite(b.radiusM))
     .map((b) => b.name);
-  // Frame origin: the heaviest star; index 0 ("Sun") when bodies carry no kind.
+  // Frame origin: the heaviest star or black hole, else body 0 (the "Sun" of kindless snapshots).
+  // The Center control and legend name that body as it is called now (a builder star, "Sun (black
+  // hole)" after a swap); with no bodies the plate is centred on the coordinate origin (TASK-0063).
   const origin = originOf(snapshot.bodies);
-  const originName = snapshot.bodies[origin]?.name ?? "Sun";
+  const originName = snapshot.bodies[origin]?.name ?? "Origin";
   const starColours = snapshot.bodies.some(
     (b, i) => kindOf(snapshot.bodies, i) === "star" && typeof b.teffK === "number",
   );

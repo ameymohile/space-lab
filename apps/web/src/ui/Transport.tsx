@@ -1,12 +1,16 @@
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
 import { daysText, elapsedDays } from "./format";
-import type { Phase } from "./useSim";
+import type { Transport as Pending, Phase } from "./useSim";
+
+export const PLAY_BUTTON_ID = "play-button";
 
 type Props = {
   phase: Phase;
   elapsedS: number | null;
   rate: Rate;
+  transport: Pending;
   busy: boolean;
+  stale: boolean;
   onPlay: () => void;
   onPause: () => void;
   onRate: (rate: Rate) => void;
@@ -19,7 +23,7 @@ const STATE_TEXT: Record<Phase, string> = {
   paused: "Paused",
   running: "Running",
   halted: "Halted",
-  "load-failed": "Not loaded",
+  "load-failed": "Engine stopped",
 };
 
 /** Media-style transport: the button names the next action, the text gives the current state. */
@@ -27,7 +31,9 @@ export function Transport({
   phase,
   elapsedS,
   rate,
+  transport,
   busy,
+  stale,
   onPlay,
   onPause,
   onRate,
@@ -36,38 +42,63 @@ export function Transport({
 }: Props) {
   const running = phase === "running";
   const ready = phase === "paused" || phase === "running";
-  const canReset = (phase === "paused" || phase === "halted") && !busy;
-  const playHint =
-    phase === "halted"
-      ? "Halted. Reset, or change a starting value, to continue."
-      : busy
-        ? "Applying a change."
-        : null;
+  const canReset = (phase === "paused" || phase === "halted") && !busy && transport === null;
+  const playReason =
+    phase === "loading"
+      ? "Waiting for the simulation engine to load."
+      : phase === "load-failed"
+        ? "The simulation engine stopped. Use Retry to reload it."
+        : phase === "halted"
+          ? "Halted. Reset, or change a starting value, to continue."
+          : busy
+            ? "Applying a change."
+            : null;
+  const resetReason =
+    phase === "loading" || phase === "load-failed"
+      ? "Available once the engine is running."
+      : running || transport === "play"
+        ? "Pause to reset."
+        : "Restarts at day 0 with catalog masses.";
+  // While the worker confirms Play or Pause the button stays focusable but inert (aria-disabled),
+  // so keyboard focus is not dropped and a second press cannot race the first.
+  const waiting = transport !== null;
+  const label = transport === "play" ? "Starting…" : transport === "pause" ? "Pausing…" : null;
 
   return (
     <section className="transport" aria-label="Playback">
       <div className="transport-main">
         <button
+          id={PLAY_BUTTON_ID}
           type="button"
           className="btn btn-primary btn-play"
           disabled={!ready || busy}
-          aria-describedby={playHint ? "play-hint" : undefined}
-          onClick={running ? onPause : onPlay}
+          aria-disabled={waiting ? true : undefined}
+          aria-describedby={playReason ? "play-hint" : undefined}
+          onClick={() => {
+            if (waiting) return;
+            if (running) onPause();
+            else onPlay();
+          }}
         >
           <span aria-hidden="true" className="play-glyph">
             {running ? "❚❚" : "▶"}
           </span>
-          {running ? "Pause" : "Play"}
+          {label ?? (running ? "Pause" : "Play")}
         </button>
         <p className="clock">
           <span className="clock-state">{STATE_TEXT[phase]}</span>
           <span className="clock-days">
             <span className="num">{daysText(elapsedDays(elapsedS))}</span> simulated days
+            {stale && <span className="sub">Last values received, now stale</span>}
           </span>
         </p>
       </div>
 
-      <fieldset className="rates" disabled={!ready}>
+      <fieldset
+        className="rates"
+        disabled={!ready}
+        aria-describedby={ready ? undefined : "rate-hint"}
+      >
         <legend>Rate, simulated days per real second</legend>
         <div className="segmented">
           {RATES_DAYS_PER_S.map((r) => (
@@ -83,6 +114,13 @@ export function Transport({
             </label>
           ))}
         </div>
+        {!ready && (
+          <p id="rate-hint" className="hint">
+            {phase === "halted"
+              ? "Available after a restart."
+              : "Available once the engine is running."}
+          </p>
+        )}
       </fieldset>
 
       <div className="transport-reset">
@@ -96,13 +134,13 @@ export function Transport({
           {resetNeedsConfirm ? "Reset to catalog system…" : "Reset to catalog system"}
         </button>
         <p id="reset-hint" className="hint">
-          {running ? "Pause to reset." : "Restarts at day 0 with catalog masses."}
+          {resetReason}
         </p>
       </div>
 
-      {playHint && (
+      {playReason && (
         <p id="play-hint" className="hint transport-hint">
-          {playHint}
+          {playReason}
         </p>
       )}
     </section>

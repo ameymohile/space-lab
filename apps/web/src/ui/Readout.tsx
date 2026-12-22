@@ -36,7 +36,7 @@ export function Readout({
                 ? "Generated"
                 : edited
                   ? "Edited starting value"
-                  : "Measured (JPL/NASA)"
+                  : "Derived from JPL GM and G"
             }
           />
           <FieldHelp field="mass" label="mass" />
@@ -48,7 +48,7 @@ export function Readout({
           </span>
           {edited && (
             <span className="sub">
-              Catalog: <Sci value={body.catalogMassKg} unit="kg" /> (Measured, JPL/NASA)
+              Catalog: <Sci value={body.catalogMassKg} unit="kg" /> (derived from JPL GM and G)
             </span>
           )}
         </dd>
@@ -61,7 +61,9 @@ export function Readout({
         </dt>
         <dd>
           <span className="num">{fixed(body.radiusM / 1000, 0)}</span> km
-          <span className="sub">Fixed. Mass edits do not change it.</span>
+          <span className="sub">
+            {body.generated ? "Set when Nova was added." : "Fixed. Mass edits do not change it."}
+          </span>
         </dd>
       </div>
 

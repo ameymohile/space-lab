@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const distIndex = fileURLToPath(new URL("../../dist/index.html", import.meta.url));
@@ -190,6 +191,8 @@ try {
       if (consoleErrors.length > 0) throw new Error(consoleErrors.join(" | "));
     });
   }
+  // Timing, recovery, focus and input regressions from the M1a reviews (fresh pages).
+  if (ready) await runUiStateTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

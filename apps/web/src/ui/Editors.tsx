@@ -1,20 +1,31 @@
-import { type FormEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 import type { Body } from "../model";
 import type { Limits } from "../sim/protocol";
 import { ConfirmDialog, Tag } from "./bits";
 import {
   AU_M,
+  boundText,
+  clampRoundoff,
   daysText,
   draftText,
+  inRange,
   isNum,
+  MAX_NUMBER_INPUT,
   parseDecimal,
-  sciText,
-  significant,
-  snapToBounds,
 } from "./format";
 import type { EditResult } from "./useSim";
 
-type Gate = { editable: boolean; reason: string | null; days: number | null };
+export type Gate = { editable: boolean; reason: string | null; days: number | null };
+
+/**
+ * A body's mass draft, held by the App per body name so it survives selection changes.
+ * `exact` keeps a preset's full-precision value until the user types (review M1a #5).
+ */
+export type MassDraft = { open: boolean; text: string; exact: number | null; error: string | null };
+
+/** Stable element ids that the App focuses after an edit completes. */
+export const MASS_TRIGGER_ID = "mass-trigger";
+export const ADD_PLANET_ID = "add-planet";
 
 function lossText(days: number | null): string {
   return isNum(days) && days > 0
@@ -31,32 +42,43 @@ function GateNote({ gate, id }: { gate: Gate; id: string }) {
   );
 }
 
+function massLimits(body: Body, limits: Limits): [number, number] {
+  const catalog = body.catalogMassKg;
+  return !body.generated && isNum(catalog)
+    ? [limits.massScaleMin * catalog, limits.massScaleMax * catalog]
+    : [limits.addMassMinKg, limits.addMassMaxKg];
+}
+
+export function closedDraft(body: Body): MassDraft {
+  return { open: false, text: draftText(body.massKg), exact: body.massKg, error: null };
+}
+
 /** Mass edit with a draft kept apart from live values. Invalid input keeps the draft and the run. */
 export function MassEditor({
   body,
   index,
   limits,
   gate,
+  draft,
+  onDraft,
+  onCancel,
   onApply,
+  announce,
 }: {
   body: Body;
   index: number;
   limits: Limits;
   gate: Gate;
+  draft: MassDraft;
+  onDraft: (draft: MassDraft) => void;
+  onCancel: () => void;
   onApply: (index: number, massKg: number) => Promise<EditResult>;
+  announce: (text: string) => void;
 }) {
   const uid = useId();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(() => draftText(body.massKg));
-  const [error, setError] = useState<string | null>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
-
   const catalog = body.catalogMassKg;
-  const [min, max] =
-    !body.generated && isNum(catalog)
-      ? [limits.massScaleMin * catalog, limits.massScaleMax * catalog]
-      : [limits.addMassMinKg, limits.addMassMaxKg];
+  const [min, max] = massLimits(body, limits);
   const presets =
     !body.generated && isNum(catalog)
       ? [
@@ -68,129 +90,121 @@ export function MassEditor({
         ]
       : [];
 
-  function close() {
-    setOpen(false);
-    setError(null);
-    setDraft(draftText(body.massKg));
-    queueMicrotask(() => trigger.current?.focus());
+  function fail(message: string) {
+    onDraft({ ...draft, error: message });
+    announce(`Not applied. ${message}`);
+    input.current?.focus();
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const parsed = parseDecimal(draft);
-    if (draft.trim() === "") return fail("Enter a mass in kilograms.");
-    if (parsed === null) return fail("Enter a number, for example 6.4e23 for 6.4 × 10²³ kg.");
-    let kg = snapToBounds(parsed, min, max);
+    if (!gate.editable) return;
+    const text = draft.text;
+    // A preset's exact value is used only while the field still shows that preset.
+    const kg =
+      draft.exact !== null && text === draftText(draft.exact) ? draft.exact : parseDecimal(text);
+    if (text.trim() === "") return fail("Enter a mass in kilograms.");
+    if (kg === null) return fail("Enter a number, for example 6.4e23 for 6.4 × 10²³ kg.");
     if (kg < min || kg > max)
-      return fail(`Enter a mass from ${sciText(min)} to ${sciText(max)} kg.`);
-    // Drafts show 4 significant digits; map a typed catalog value back to the exact catalog mass.
-    if (isNum(catalog) && kg === Number(draftText(catalog))) kg = catalog;
-    if (kg === body.massKg || kg === Number(draftText(body.massKg)))
+      return fail(`Enter a mass from ${boundText(min, "min")} to ${boundText(max, "max")} kg.`);
+    if (kg === body.massKg)
       return fail("That is already the current mass. Enter a different value or cancel.");
-    setError(null);
+    onDraft({ ...draft, error: null });
     const result = await onApply(index, kg);
-    if (result.ok) {
-      setOpen(false);
-      queueMicrotask(() => trigger.current?.focus());
-    } else fail(result.message);
+    // On success the App discards drafts and moves focus once the rebuilt snapshot is installed.
+    if (!result.ok) onDraft({ ...draft, error: result.message });
   }
 
-  function fail(message: string) {
-    setError(message);
-    input.current?.focus();
+  function onKeyDown(e: KeyboardEvent) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      onCancel();
+    }
   }
 
   const disabled = !gate.editable;
+  if (!draft.open)
+    return (
+      <div className="editor-entry">
+        <button
+          id={MASS_TRIGGER_ID}
+          type="button"
+          className="btn"
+          aria-expanded="false"
+          disabled={disabled}
+          aria-describedby={gate.reason ? `${uid}-gate` : undefined}
+          onClick={() => {
+            onDraft({ ...closedDraft(body), open: true });
+            queueMicrotask(() => input.current?.focus());
+          }}
+        >
+          Change {body.name}'s starting mass…
+        </button>
+        <GateNote gate={gate} id={`${uid}-gate`} />
+      </div>
+    );
+
   return (
-    <section className="editor" aria-labelledby={`${uid}-h`}>
-      <h3 id={`${uid}-h`}>Starting mass</h3>
-      {!open && (
-        <>
-          <button
-            ref={trigger}
-            type="button"
-            className="btn"
-            aria-expanded="false"
-            disabled={disabled}
-            aria-describedby={gate.reason ? `${uid}-gate` : undefined}
-            onClick={() => {
-              setDraft(draftText(body.massKg));
-              setOpen(true);
-              queueMicrotask(() => input.current?.focus());
-            }}
-          >
-            Change {body.name}'s mass…
-          </button>
-          <GateNote gate={gate} id={`${uid}-gate`} />
-        </>
-      )}
-      {open && (
-        <form className="edit-form" noValidate onSubmit={submit}>
-          <label htmlFor={`${uid}-mass`} className="field-label">
-            New mass in kg, from {sciText(min)} to {sciText(max)}
-            {!body.generated && isNum(catalog) && (
-              <span className="sub">
-                {limits.massScaleMin} to {limits.massScaleMax} times the catalog mass
-              </span>
-            )}
-          </label>
-          <input
-            ref={input}
-            id={`${uid}-mass`}
-            className="field num"
-            type="text"
-            inputMode="decimal"
-            autoComplete="off"
-            spellCheck={false}
-            value={draft}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={`${uid}-err ${uid}-note`}
-            onChange={(e) => {
-              setDraft(e.target.value);
-              setError(null);
-            }}
-          />
-          <p id={`${uid}-err`} className="field-error">
-            {error}
-          </p>
-          {presets.length > 0 && (
-            <fieldset className="presets">
-              <legend>Fill from the catalog mass</legend>
-              {presets.map((p) => (
-                <button
-                  key={p.label}
-                  type="button"
-                  className="btn btn-small"
-                  onClick={() => {
-                    setDraft(draftText(p.kg));
-                    setError(null);
-                  }}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </fieldset>
-          )}
-          <p id={`${uid}-note`} className="hint">
-            The radius stays fixed. Every orbit is rebuilt as an idealized circle at its starting
-            distance, so starting speeds are recalculated. {lossText(gate.days)}
-          </p>
-          <div className="form-actions">
-            <button type="submit" className="btn btn-primary" disabled={disabled}>
-              Apply and restart
+    <form className="edit-form" noValidate onSubmit={submit} onKeyDown={onKeyDown}>
+      <label htmlFor={`${uid}-mass`} className="field-label">
+        New starting mass in kg, from {boundText(min, "min")} to {boundText(max, "max")}
+        {!body.generated && isNum(catalog) && (
+          <span className="sub">
+            {limits.massScaleMin} to {limits.massScaleMax} times the catalog mass
+          </span>
+        )}
+      </label>
+      <input
+        ref={input}
+        id={`${uid}-mass`}
+        className="field num"
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        spellCheck={false}
+        maxLength={MAX_NUMBER_INPUT}
+        value={draft.text}
+        aria-invalid={draft.error ? true : undefined}
+        aria-describedby={`${uid}-err ${uid}-note`}
+        onChange={(e) => onDraft({ ...draft, text: e.target.value, exact: null, error: null })}
+      />
+      <p id={`${uid}-err`} className="field-error">
+        {draft.error}
+      </p>
+      {presets.length > 0 && (
+        <fieldset className="presets">
+          <legend>Fill from the catalog mass</legend>
+          {presets.map((p) => (
+            <button
+              key={p.label}
+              type="button"
+              className="btn btn-small"
+              onClick={() => onDraft({ ...draft, text: draftText(p.kg), exact: p.kg, error: null })}
+            >
+              {p.label}
             </button>
-            <button type="button" className="btn" onClick={close}>
-              Cancel
-            </button>
-          </div>
-          <GateNote gate={gate} id={`${uid}-gate`} />
-        </form>
+          ))}
+        </fieldset>
       )}
-    </section>
+      <p id={`${uid}-note`} className="hint">
+        {body.generated ? "" : "The radius stays fixed. "}Every orbit is rebuilt as an idealized
+        circle at its starting distance, so starting speeds are recalculated. {lossText(gate.days)}
+      </p>
+      <div className="form-actions">
+        <button type="submit" className="btn btn-primary" disabled={disabled}>
+          Apply and restart
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+      <p className="hint">Escape also cancels.</p>
+      <GateNote gate={gate} id={`${uid}-gate`} />
+    </form>
   );
 }
 
-/** Removal with confirmation. Selection is restored by the caller. */
+/** Removal with confirmation. Selection and focus are restored by the App. */
 export function RemoveBody({
   body,
   index,
@@ -215,8 +229,7 @@ export function RemoveBody({
         : null;
   const reason = blocked ?? gate.reason;
   return (
-    <section className="editor" aria-labelledby={`${uid}-h`}>
-      <h3 id={`${uid}-h`}>Remove</h3>
+    <div className="editor-entry">
       <button
         type="button"
         className="btn btn-danger"
@@ -229,7 +242,7 @@ export function RemoveBody({
       >
         Remove {body.name}…
       </button>
-      <p id={`${uid}-why`} className="hint">
+      <p id={`${uid}-why`} className={reason ? "hint gate" : "hint"}>
         {reason ?? "Reset to catalog system brings removed catalog bodies back."}
       </p>
       <p id={`${uid}-err`} className="field-error">
@@ -252,7 +265,7 @@ export function RemoveBody({
             : "Reset to catalog system brings it back."}
         </p>
       </ConfirmDialog>
-    </section>
+    </div>
   );
 }
 
@@ -264,6 +277,7 @@ export function NovaPanel({
   gate,
   onAdd,
   onSelectNova,
+  announce,
 }: {
   bodies: readonly Body[];
   limits: Limits;
@@ -271,6 +285,7 @@ export function NovaPanel({
   gate: Gate;
   onAdd: (orbitM: number, massKg: number) => Promise<EditResult>;
   onSelectNova: () => void;
+  announce: (text: string) => void;
 }) {
   const uid = useId();
   const [orbit, setOrbit] = useState("1.25");
@@ -280,6 +295,7 @@ export function NovaPanel({
   const massInput = useRef<HTMLInputElement>(null);
   const hasNova = bodies.some((b) => b.generated);
 
+  // Validation happens in the units the learner typed; conversion roundoff alone is absorbed.
   const minAu = limits.addOrbitMinM / AU_M;
   const maxAu = limits.addOrbitMaxM / AU_M;
   const minE = earthKg === null ? null : limits.addMassMinKg / earthKg;
@@ -287,35 +303,28 @@ export function NovaPanel({
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (earthKg === null) return;
+    if (earthKg === null || minE === null || maxE === null || !gate.editable) return;
     const next: typeof errors = {};
     const au = parseDecimal(orbit);
     const earths = parseDecimal(mass);
-    let orbitM =
-      au === null ? null : snapToBounds(au * AU_M, limits.addOrbitMinM, limits.addOrbitMaxM);
-    let massKg =
-      earths === null
-        ? null
-        : snapToBounds(earths * earthKg, limits.addMassMinKg, limits.addMassMaxKg);
-    if (orbitM === null || orbitM < limits.addOrbitMinM || orbitM > limits.addOrbitMaxM) {
-      next.orbit = `Enter an orbit radius from ${significant(minAu)} to ${significant(maxAu)} AU.`;
-      orbitM = null;
-    }
-    if (massKg === null || massKg < limits.addMassMinKg || massKg > limits.addMassMaxKg) {
-      next.mass = `Enter a mass from ${significant(minE)} to ${significant(maxE)} Earth masses.`;
-      massKg = null;
-    }
+    if (au === null || !inRange(au, minAu, maxAu))
+      next.orbit = `Enter an orbit radius from ${boundText(minAu, "min")} to ${boundText(maxAu, "max")} AU.`;
+    if (earths === null || !inRange(earths, minE, maxE))
+      next.mass = `Enter a mass from ${boundText(minE, "min")} to ${boundText(maxE, "max")} Earth masses.`;
     setErrors(next);
-    if (orbitM === null || massKg === null) {
+    if (au === null || earths === null || next.orbit || next.mass) {
+      announce(`Not applied. ${[next.orbit, next.mass].filter(Boolean).join(" ")}`);
       (next.orbit ? orbitInput : massInput).current?.focus();
       return;
     }
+    const orbitM = clampRoundoff(au * AU_M, limits.addOrbitMinM, limits.addOrbitMaxM);
+    const massKg = clampRoundoff(earths * earthKg, limits.addMassMinKg, limits.addMassMaxKg);
     const result = await onAdd(orbitM, massKg);
     if (!result.ok) setErrors({ form: result.message });
   }
 
   return (
-    <section className="editor nova" aria-labelledby={`${uid}-h`}>
+    <section className="editor nova" aria-labelledby={`${uid}-h`} id={ADD_PLANET_ID} tabIndex={-1}>
       <h3 id={`${uid}-h`}>
         Add a planet <Tag kind="Generated" />
       </h3>
@@ -339,7 +348,7 @@ export function NovaPanel({
       ) : (
         <form className="edit-form" noValidate onSubmit={submit}>
           <label htmlFor={`${uid}-orbit`} className="field-label">
-            Orbit radius in AU, from {significant(minAu)} to {significant(maxAu)}
+            Orbit radius in AU, from {boundText(minAu, "min")} to {boundText(maxAu, "max")}
           </label>
           <input
             ref={orbitInput}
@@ -348,6 +357,7 @@ export function NovaPanel({
             type="text"
             inputMode="decimal"
             autoComplete="off"
+            maxLength={MAX_NUMBER_INPUT}
             value={orbit}
             aria-invalid={errors.orbit ? true : undefined}
             aria-describedby={`${uid}-orbit-err`}
@@ -360,7 +370,8 @@ export function NovaPanel({
             {errors.orbit}
           </p>
           <label htmlFor={`${uid}-mass`} className="field-label">
-            Mass in Earth masses, from {significant(minE)} to {significant(maxE)}
+            Mass in Earth masses, from {boundText(minE ?? Number.NaN, "min")} to{" "}
+            {boundText(maxE ?? Number.NaN, "max")}
           </label>
           <input
             ref={massInput}
@@ -369,6 +380,7 @@ export function NovaPanel({
             type="text"
             inputMode="decimal"
             autoComplete="off"
+            maxLength={MAX_NUMBER_INPUT}
             value={mass}
             aria-invalid={errors.mass ? true : undefined}
             aria-describedby={`${uid}-mass-err`}

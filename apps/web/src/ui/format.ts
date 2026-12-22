@@ -103,24 +103,55 @@ export function catalogMass(bodies: readonly Body[], name: string): number | nul
   return isNum(kg) && kg > 0 ? kg : null;
 }
 
+/** Longest accepted numeric draft. Bounded in the field (maxLength) and in the parser. */
+export const MAX_NUMBER_INPUT = 32;
+
+// Linear-time: the decimal point is required before optional fraction digits, so two digit runs
+// can never split the same text (review M1a #7).
+const DECIMAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
 /**
- * Parse a user-entered decimal (accepts 1.5, 1,5e3 is rejected, 6.4e23 accepted).
- * Returns null when the text is not a finite number.
+ * Parse a user-entered decimal such as 1.5, .5, 6.4e23 or 6.4E-3. Leading and trailing spaces are
+ * ignored; embedded spaces, commas and over-long text are rejected. Returns null when the text is
+ * not a finite number.
  */
 export function parseDecimal(text: string): number | null {
-  const t = text.trim().replace(/\s+/g, "");
-  if (t === "" || !/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(t)) return null;
+  if (text.length > MAX_NUMBER_INPUT * 2) return null;
+  const t = text.trim();
+  if (t === "" || t.length > MAX_NUMBER_INPUT || !DECIMAL.test(t)) return null;
   const v = Number(t);
   return Number.isFinite(v) ? v : null;
 }
 
 /**
- * Snap a value within 0.05 % of a bound to the exact bound, so a learner typing the
- * rounded limit shown in a label is not rejected by floating-point rounding.
+ * Round a limit for display so that typing the displayed number is always accepted:
+ * minimums round up, maximums round down.
  */
-export function snapToBounds(v: number, min: number, max: number): number {
-  const tol = 5e-4;
-  if (Math.abs(v - min) <= Math.abs(min) * tol) return min;
-  if (Math.abs(v - max) <= Math.abs(max) * tol) return max;
-  return v;
+export function boundText(v: number, side: "min" | "max", digits = 4): string {
+  if (!isNum(v) || v === 0) return String(v);
+  const unit = 10 ** (Math.floor(Math.log10(Math.abs(v))) - digits + 1);
+  const scaled = v / unit;
+  const nearest = Math.round(scaled);
+  // Values already at a short decimal (e.g. 0.3 or 2) display as-is despite binary roundoff.
+  const r =
+    Math.abs(scaled - nearest) < 1e-9
+      ? nearest
+      : side === "min"
+        ? Math.ceil(scaled)
+        : Math.floor(scaled);
+  return draftText(r * unit, digits).replace(/\.?0+(e|$)/, "$1");
+}
+
+/**
+ * True when `v` lies in [min, max], allowing only binary roundoff from a unit conversion
+ * (a few parts in 10^12), never a genuine out-of-range value.
+ */
+export function inRange(v: number, min: number, max: number): boolean {
+  const tol = 1e-12;
+  return v >= min - Math.abs(min) * tol && v <= max + Math.abs(max) * tol;
+}
+
+/** Clamp a value accepted by `inRange` onto the exact limits, removing conversion roundoff only. */
+export function clampRoundoff(v: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, v));
 }

@@ -1,12 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Viewport } from "./scene/Viewport";
 import { ConfirmDialog, Tag } from "./ui/bits";
-import { MassEditor, NovaPanel, RemoveBody } from "./ui/Editors";
+import {
+  ADD_PLANET_ID,
+  closedDraft,
+  type Gate,
+  MASS_TRIGGER_ID,
+  type MassDraft,
+  MassEditor,
+  NovaPanel,
+  RemoveBody,
+} from "./ui/Editors";
 import { catalogMass, daysText, elapsedDays } from "./ui/format";
 import { Learn } from "./ui/Learn";
 import { Diagnostics, Readout } from "./ui/Readout";
-import { Transport } from "./ui/Transport";
+import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
+
+const BODY_HEADING_ID = "body-heading";
 
 function gateReason(phase: Phase, busy: boolean): string | null {
   if (busy) return "Applying the previous change…";
@@ -16,7 +27,7 @@ function gateReason(phase: Phase, busy: boolean): string | null {
     case "loading":
       return "Waiting for the simulation engine to load.";
     case "load-failed":
-      return "The simulation engine did not load. Use Retry above.";
+      return "The simulation engine stopped. Use Retry to reload it.";
     default:
       return null;
   }
@@ -26,12 +37,18 @@ const radioId = (name: string) => `body-${name.replace(/\W+/g, "-")}`;
 
 export function App() {
   const sim = useSim();
-  const { phase, snapshot, limits, rate, halt, pending, customized, announcement } = sim.state;
+  const { phase, snapshot, limits, halt, pending, transport, completed, customized } = sim.state;
+  const rate = sim.state.pendingRate ?? sim.state.rate;
   const [selectedName, setSelectedName] = useState("Earth");
   const [trueScale, setTrueScale] = useState(false);
   const [guides, setGuides] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
-  const [focusBody, setFocusBody] = useState<string | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, MassDraft>>({});
+  const [focusTarget, setFocusTarget] = useState<string | null>(null);
+  const afterRemove = useRef<string | null>(null);
+  const retrying = useRef(false);
+  const selectedRef = useRef(selectedName);
+  selectedRef.current = selectedName;
 
   const bodies = snapshot?.bodies ?? [];
   const found = bodies.findIndex((b) => b.name === selectedName);
@@ -40,19 +57,59 @@ export function App() {
   const earthKg = catalogMass(bodies, "Earth");
   const sunKg = catalogMass(bodies, "Sun");
   const busy = pending !== null;
+  const stale = snapshot !== null && (phase === "load-failed" || phase === "loading");
   const days = elapsedDays(snapshot?.elapsedS);
-  const gate = {
-    editable: (phase === "paused" || phase === "halted") && !busy,
+  const gate: Gate = {
+    editable: (phase === "paused" || phase === "halted") && !busy && transport === null,
     reason: gateReason(phase, busy),
     days,
   };
 
-  // After a removal the trigger disappears, so move focus to the newly selected body.
+  // An edit is complete only once its rebuilt snapshot is installed (useSim). Commit the
+  // selection, drafts and focus destination before paint so no stale index map is ever shown.
+  useLayoutEffect(() => {
+    if (!completed) return;
+    setDrafts({});
+    switch (completed.kind) {
+      case "setMass":
+        setFocusTarget(MASS_TRIGGER_ID);
+        break;
+      case "addPlanet":
+        setSelectedName("Nova");
+        setFocusTarget(radioId("Nova"));
+        break;
+      case "removeBody": {
+        const fallback = afterRemove.current;
+        afterRemove.current = null;
+        // Restore a valid selection only if the removed body is still the one selected; a body
+        // the learner picked while the removal was pending is kept.
+        const keep = selectedRef.current !== completed.subject ? selectedRef.current : null;
+        const next = keep ?? fallback;
+        if (next) {
+          setSelectedName(next);
+          setFocusTarget(radioId(next));
+        } else setFocusTarget(BODY_HEADING_ID);
+        break;
+      }
+      case "reset":
+        setFocusTarget(BODY_HEADING_ID);
+        break;
+    }
+  }, [completed]);
+
+  // After Retry, land on Play once the engine is ready again.
   useEffect(() => {
-    if (!focusBody) return;
-    document.getElementById(radioId(focusBody))?.focus();
-    setFocusBody(null);
-  }, [focusBody]);
+    if (retrying.current && phase === "paused") {
+      retrying.current = false;
+      setFocusTarget(PLAY_BUTTON_ID);
+    }
+  }, [phase]);
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    document.getElementById(focusTarget)?.focus();
+    setFocusTarget(null);
+  }, [focusTarget]);
 
   const select = useCallback(
     (index: number) => {
@@ -65,6 +122,13 @@ export function App() {
   const doReset = () => {
     void sim.reset();
   };
+  const retry = () => {
+    retrying.current = true;
+    sim.retry();
+  };
+  const askReset = () => (customized ? setConfirmReset(true) : doReset());
+
+  const draft = body ? (drafts[body.name] ?? closedDraft(body)) : null;
 
   return (
     <div className="app">
@@ -77,7 +141,7 @@ export function App() {
       <main className="stage" aria-label="Simulation">
         <div className="modebar">
           <ul className="mode-labels" aria-label="Model and view labels">
-            <li>Sandbox</li>
+            <li className="mode-name">Sandbox</li>
             <li>
               Idealized circular orbits <Tag kind="Idealized" />
             </li>
@@ -133,9 +197,9 @@ export function App() {
             />
           ) : phase === "load-failed" ? (
             <div className="frame-state">
-              <h2>The simulation engine did not load</h2>
-              <p>{halt?.message ?? "No snapshot arrived."}</p>
-              <button type="button" className="btn btn-primary" onClick={sim.retry}>
+              <h2>Simulation engine unavailable</h2>
+              <p>{halt?.message}</p>
+              <button type="button" className="btn btn-primary" onClick={retry}>
                 Retry
               </button>
             </div>
@@ -145,10 +209,33 @@ export function App() {
             </div>
           )}
         </div>
-        <p className="frame-caption">
-          Lines are starting reference circles, not measured trajectories. Size mode never changes
-          the simulated values.
-        </p>
+        {snapshot && (
+          <p className="frame-caption">
+            Lines are starting reference circles, not measured trajectories. Size mode never changes
+            the simulated values.
+          </p>
+        )}
+
+        {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
+        {snapshot && phase === "load-failed" && (
+          <div className="halted">
+            <h2>The simulation engine stopped</h2>
+            <p>{halt?.message}</p>
+            <p className="hint">
+              The view and readings show the last values received. They are stale and will not
+              change until the engine is reloaded.
+            </p>
+            <button type="button" className="btn btn-primary" onClick={retry}>
+              Retry
+            </button>
+          </div>
+        )}
+        {snapshot && phase === "loading" && (
+          <div className="halted halted-info">
+            <h2>Reloading the simulation engine…</h2>
+            <p className="hint">The readings shown are stale until it is ready.</p>
+          </div>
+        )}
 
         {phase === "halted" && halt && (
           <div className="halted">
@@ -158,12 +245,7 @@ export function App() {
               The values shown are the last valid state. Reset, or change a starting value, to run
               again.
             </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy}
-              onClick={() => (customized ? setConfirmReset(true) : doReset())}
-            >
+            <button type="button" className="btn btn-primary" disabled={busy} onClick={askReset}>
               {customized ? "Reset to catalog system…" : "Reset to catalog system"}
             </button>
           </div>
@@ -173,11 +255,13 @@ export function App() {
           phase={phase}
           elapsedS={snapshot?.elapsedS ?? null}
           rate={rate}
+          transport={transport}
           busy={busy}
+          stale={stale}
           onPlay={sim.play}
           onPause={sim.pause}
           onRate={sim.setRate}
-          onReset={() => (customized ? setConfirmReset(true) : doReset())}
+          onReset={askReset}
           resetNeedsConfirm={customized}
         />
       </main>
@@ -185,7 +269,7 @@ export function App() {
       <aside className="inspector" aria-label="Inspector">
         <fieldset className="picker" disabled={bodies.length === 0}>
           <legend>Bodies</legend>
-          {bodies.length === 0 && <p className="hint">—</p>}
+          {bodies.length === 0 && <p className="hint">Bodies appear once the engine loads.</p>}
           <ul>
             {bodies.map((b, i) => (
               <li key={b.name}>
@@ -205,19 +289,28 @@ export function App() {
           </ul>
         </fieldset>
 
-        {body ? (
+        {body && draft ? (
           <>
-            <h2 className="body-name">{body.name}</h2>
-            <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} />
+            <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
+              {body.name}
+              {stale && <span className="stale-note">Stale</span>}
+            </h2>
             {limits && (
-              <>
+              <section className="editor conditions" aria-labelledby="conditions-h">
+                <h3 id="conditions-h">Change starting conditions</h3>
                 <MassEditor
-                  key={`mass-${body.name}`}
                   body={body}
                   index={selected}
                   limits={limits}
                   gate={gate}
+                  draft={draft}
+                  onDraft={(next) => setDrafts((all) => ({ ...all, [body.name]: next }))}
+                  onCancel={() => {
+                    setDrafts(({ [body.name]: _, ...rest }) => rest);
+                    setFocusTarget(MASS_TRIGGER_ID);
+                  }}
                   onApply={(index, kg) => sim.setMass(index, body.name, kg)}
+                  announce={sim.announce}
                 />
                 <RemoveBody
                   key={`remove-${body.name}`}
@@ -226,41 +319,41 @@ export function App() {
                   count={bodies.length}
                   gate={gate}
                   onRemove={async (index) => {
-                    const fallback = bodies[index - 1]?.name ?? bodies[0]?.name;
+                    afterRemove.current = bodies[index - 1]?.name ?? bodies[0]?.name ?? null;
                     const result = await sim.removeBody(index, body.name);
-                    if (result.ok && fallback) {
-                      setSelectedName(fallback);
-                      setFocusBody(fallback);
-                    }
+                    if (!result.ok) afterRemove.current = null;
                     return result;
                   }}
                 />
-                <NovaPanel
-                  bodies={bodies}
-                  limits={limits}
-                  earthKg={earthKg}
-                  gate={gate}
-                  onAdd={async (orbitM, kg) => {
-                    const result = await sim.addPlanet(orbitM, kg);
-                    if (result.ok) setSelectedName("Nova");
-                    return result;
-                  }}
-                  onSelectNova={() => {
-                    const nova = bodies.find((b) => b.generated);
-                    if (nova) {
-                      setSelectedName(nova.name);
-                      setFocusBody(nova.name);
-                    }
-                  }}
-                />
-              </>
+                <p className="hint">
+                  <a href={`#${ADD_PLANET_ID}`}>Add a generated planet</a> further down.
+                </p>
+              </section>
+            )}
+            <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} />
+            {limits && (
+              <NovaPanel
+                bodies={bodies}
+                limits={limits}
+                earthKg={earthKg}
+                gate={gate}
+                onAdd={(orbitM, kg) => sim.addPlanet(orbitM, kg)}
+                onSelectNova={() => {
+                  const nova = bodies.find((b) => b.generated);
+                  if (nova) {
+                    setSelectedName(nova.name);
+                    setFocusTarget(radioId(nova.name));
+                  }
+                }}
+                announce={sim.announce}
+              />
             )}
             <Learn key={`learn-${body.name}`} bodyName={body.name} />
           </>
         ) : (
           <>
             <h2 className="body-name">No body selected</h2>
-            <p className="hint">Values appear here once the simulation has loaded. —</p>
+            <p className="hint">Values appear here once the simulation has loaded.</p>
           </>
         )}
         <Diagnostics snapshot={snapshot} />
@@ -285,8 +378,8 @@ export function App() {
       </ConfirmDialog>
 
       <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {announcement.text}
-        {announcement.seq % 2 === 1 ? "\u00a0" : ""}
+        {sim.state.announcement.text}
+        {sim.state.announcement.seq % 2 === 1 ? "\u00a0" : ""}
       </p>
     </div>
   );

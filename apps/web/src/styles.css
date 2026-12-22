@@ -153,9 +153,11 @@ p {
   margin: 0 var(--s2);
 }
 
-.mode-labels li:first-child {
-  color: var(--accent);
+.mode-labels .mode-name {
+  color: var(--text);
   font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
 }
 
 .view-toggles {
@@ -755,6 +757,123 @@ input[type="radio"] {
     animation: none;
     transition: none;
     scroll-behavior: auto;
+  }
+}
+
+/* ---------- Remediation (M1a review) ---------- */
+.halted-info {
+  border-top-color: var(--edge);
+}
+
+.halted-info h2 {
+  color: var(--text);
+}
+
+.stale-note {
+  margin-left: var(--s2);
+  padding: 0 6px;
+  border: 1px dashed var(--error);
+  border-radius: 2px;
+  color: var(--error);
+  font: 500 0.75rem / 1.5 var(--sans);
+  vertical-align: middle;
+}
+
+.conditions {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.editor-entry {
+  display: grid;
+  gap: var(--s1);
+  justify-items: start;
+}
+
+.conditions a,
+.inspector a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.body-name:focus-visible,
+.nova:focus-visible {
+  outline-offset: 2px;
+}
+
+.transport-reset .hint {
+  min-width: 22ch;
+}
+
+/* Long labels and 200 % text must wrap, never scroll sideways (review M1a #11). */
+.mode-labels li,
+.view-toggles,
+.segmented-field,
+.transport-main,
+.clock {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.tag {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app,
+.stage,
+.inspector,
+.modebar,
+.transport,
+.halted {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 900px) {
+  .segmented-field legend {
+    float: none;
+    margin: 0 0 var(--s1);
+  }
+
+  .segmented-field {
+    display: block;
+  }
+
+  .segmented {
+    max-width: 100%;
+  }
+
+  .seg {
+    flex: 1 1 auto;
+  }
+
+  .seg span {
+    width: 100%;
+  }
+
+  .rates .segmented {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .rates .seg:nth-child(odd) span {
+    border-left: 0;
+  }
+
+  .rates .seg:nth-child(n + 3) span {
+    border-top: 1px solid var(--edge);
+  }
+
+  .transport-reset .hint {
+    min-width: 0;
+  }
+
+  .btn {
+    max-width: 100%;
+    white-space: normal;
+    text-align: center;
   }
 }
 

@@ -52,7 +52,7 @@ Tidal frame. `radial_tidal_acceleration` is the radial stretching between two po
 
 ## Kerr
 
-`relativity::kerr` and the stateless `kerr_*` adapter model an isolated, uncharged, stationary vacuum black hole. The relations are `EstablishedTheory`. Radii are Boyer–Lindquist coordinates in metres, not proper distances. Write m = GM/c² with GM > 0 in m³/s², x = r/m, a = a* = Jc/(GM²) in [0, 1), d = (1 − a)(1 + a), and s = +1 for prograde or −1 for retrograde. Angles θ and i are colatitudes from the spin axis in [0, π] rad. All inputs must be finite.
+The view is the "Spinning black hole" section of `#/relativity` (`apps/web/src/relativity/Kerr.tsx`, TASK-0076; interface in docs/contracts/relativity-ui-v1.md, "Kerr note"). `relativity::kerr` and the stateless `kerr_*` adapter model an isolated, uncharged, stationary vacuum black hole. The relations are `EstablishedTheory`. Radii are Boyer–Lindquist coordinates in metres, not proper distances. Write m = GM/c² with GM > 0 in m³/s², x = r/m, a = a* = Jc/(GM²) in [0, 1), d = (1 − a)(1 + a), and s = +1 for prograde or −1 for retrograde. Angles θ and i are colatitudes from the spin axis in [0, π] rad. All inputs must be finite.
 
 [Bardeen, Press & Teukolsky (1972), ApJ 178, 347, §II](https://articles.adsabs.harvard.edu/pdf/1972ApJ...178..347B) (BPT) give the metric, orbit equations and limiting values. The following rates use Boyer–Lindquist time t in seconds.
 

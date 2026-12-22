@@ -182,3 +182,58 @@ export const VERDICT_TEXT: Record<TideVerdict, string> = {
   outside: "You would be stretched apart outside the horizon.",
   inside: "You would cross the horizon intact (tides only).",
 };
+
+// ---------- Kerr (TASK-0076) ----------
+// Display helpers only: every Kerr quantity comes from the kerr_* exports through the worker.
+
+/** A duration with a readable unit (s, min, h, days, years of 365.25 days). */
+export function fmtDuration(s: number): string {
+  if (!Number.isFinite(s)) return String(s);
+  if (s < 60) return `${fmt(s)} s`;
+  if (s < 3600) return `${fmt(s / 60)} min`;
+  if (s < 86_400) return `${fmt(s / 3600)} h`;
+  if (s < 3.155_76e7) return `${fmt(s / 86_400)} days`;
+  return `${fmt(s / 3.155_76e7)} years`;
+}
+
+/** Bounding box of the shadow polygon, in the units of its coordinates. */
+export type Extent = { left: number; right: number; bottom: number; top: number };
+
+export function extent(alpha: ArrayLike<number>, beta: ArrayLike<number>): Extent {
+  let left = Number.POSITIVE_INFINITY;
+  let right = Number.NEGATIVE_INFINITY;
+  let bottom = Number.POSITIVE_INFINITY;
+  let top = Number.NEGATIVE_INFINITY;
+  for (let i = 0; i < alpha.length; i++) {
+    const a = alpha[i] ?? Number.NaN;
+    const b = beta[i] ?? Number.NaN;
+    left = Math.min(left, a);
+    right = Math.max(right, a);
+    bottom = Math.min(bottom, b);
+    top = Math.max(top, b);
+  }
+  return { left, right, bottom, top };
+}
+
+/**
+ * The shadow in words, from its measured extent (in GM/c²) and the comparison radius. In Bardeen's
+ * coordinates α = −λ / sin i, so photons orbiting with the spin (λ > 0) form the left (α < 0) edge.
+ * Shifts below 0.01 GM/c² are reported as centred.
+ */
+export function describeShadow(e: Extent, circleRadius: number): string {
+  const width = e.right - e.left;
+  const height = e.top - e.bottom;
+  const offset = (e.left + e.right) / 2;
+  const size = `The shadow is ${fmt(width, 4)} GM/c² wide and ${fmt(height, 4)} GM/c² tall`;
+  const circle = `the non-spinning shadow is a circle ${fmt(2 * circleRadius, 4)} GM/c² across`;
+  if (Math.abs(offset) < 0.01) {
+    return `${size}, centred on the black hole; ${circle}. Seen from here it looks round.`;
+  }
+  return (
+    `${size}; ${circle}. Its centre is shifted ${fmt(Math.abs(offset), 3)} GM/c² to the ` +
+    `${offset > 0 ? "right" : "left"} of the black hole. The left edge, at ${fmt(e.left, 4)} GM/c², ` +
+    `is where light orbits in the same direction as the spin: it is pulled in, and flattened at ` +
+    `high spin seen edge-on. The ` +
+    `right edge, at ${fmt(e.right, 4)} GM/c², is where light orbits against the spin and is pushed out.`
+  );
+}

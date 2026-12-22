@@ -1,9 +1,11 @@
 // The UI's handle on the relativity worker (docs/contracts/relativity-ui-v1.md, ADR-0003).
-// Every value comes from crates/relativity through the stateless wasm-v1.8 rel_* exports.
+// Every value comes from crates/relativity through the stateless wasm-v1.8 rel_* exports and,
+// for the Kerr section (TASK-0076), the wasm-v1.14 kerr_* exports.
 // Nothing here writes Lab state. Errors reject with a sentence the UI can show directly.
-import type { Clock, DeflectionTable, Landmarks, RelReply, RelRequest } from "./worker";
+import type { Clock, DeflectionTable, KerrView, Landmarks, RelReply, RelRequest } from "./worker";
 
-export { DEFLECTION_TABLE, tableBOverBc } from "./worker";
+export type { KerrView } from "./worker";
+export { DEFLECTION_TABLE, KERR_LIMITS, tableBOverBc } from "./worker";
 
 export type RelEngine = {
   /**
@@ -19,6 +21,18 @@ export type RelEngine = {
   /** r at which the radial tidal difference across lengthM reaches maxAccel (m). */
   spaghettificationRadius(gm: number, lengthM: number, maxAccel: number): Promise<number>;
   landmarks(rsM: number): Promise<Landmarks>;
+  /**
+   * Kerr horizons, ergosphere, light rings, ISCOs, efficiencies, equatorial frame dragging at
+   * dragRadiusM (null at or inside the outer horizon) and the distant shadow at `points` vertices.
+   * spin in [0, KERR_LIMITS.maxSpin], inclination in [0, π/2] rad.
+   */
+  kerr(
+    gm: number,
+    spin: number,
+    inclinationRad: number,
+    dragRadiusM: number,
+    points: number,
+  ): Promise<KerrView>;
   dispose(): void;
 };
 
@@ -95,6 +109,8 @@ export async function createRelEngine(): Promise<RelEngine> {
     spaghettificationRadius: (gm, lengthM, maxAccel) =>
       call({ op: "spaghettificationRadius", gm, lengthM, maxAccel }),
     landmarks: (rsM) => call({ op: "landmarks", rsM }),
+    kerr: (gm, spin, inclinationRad, dragRadiusM, points) =>
+      call({ op: "kerr", gm, spin, inclinationRad, dragRadiusM, points }),
     dispose: () => shutdown(DISPOSED),
   };
 }

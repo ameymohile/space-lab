@@ -413,3 +413,46 @@
     min-height: 44px;
   }
 }
+
+/* TASK-0076 spinning black hole (Kerr) section. No transitions or animation, so reduced motion
+   needs no special case. */
+.rel-kerr-shadow > svg {
+  max-width: 32rem;
+  justify-self: center;
+}
+
+.rel-kerr-outline {
+  fill: #000;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.rel-kerr-circle {
+  fill: none;
+  stroke: var(--text-2);
+  stroke-width: 1.5;
+  stroke-dasharray: 6 5;
+}
+
+.rel-kerr-centre line,
+.rel-kerr-centre-key {
+  stroke: var(--text);
+  stroke-width: 1.5;
+}
+
+.rel-kerr-words {
+  max-width: 70ch;
+  font-size: 0.875rem;
+}
+
+.rel-kerr-facts {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr));
+}
+
+/* The shadow plot's viewBox is 400 units, not the clock chart's 640: smaller narrow-screen text. */
+@media (max-width: 600px) {
+  .rel-kerr-shadow .rel-axis text {
+    font-size: 16px;
+  }
+}

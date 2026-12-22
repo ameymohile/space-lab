@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { LabsNav } from "../ui/LabsNav";
 import { Clocks } from "./Clocks";
 import { createRelEngine, type RelEngine } from "./engine";
+import { Kerr } from "./Kerr";
 import { Lensing } from "./Lensing";
 import { NearLight } from "./NearLight";
 import { Tides } from "./Tides";
@@ -14,6 +15,7 @@ export const SECTIONS = [
   { id: "lensing", label: "Lensing" },
   { id: "clocks", label: "Clocks" },
   { id: "tides", label: "Tides" },
+  { id: "kerr", label: "Spinning black hole" },
   { id: "speed", label: "Near light speed" },
 ] as const;
 
@@ -88,8 +90,9 @@ export default function RelativityPage() {
       <main className="rel-main">
         <p className="rel-intro">
           Gravitational lensing, time dilation and tidal stretching near a non-rotating
-          (Schwarzschild) black hole. Every number is computed by the Rust relativity crate in a
-          background worker and carries its model label; the background starfield is art.
+          (Schwarzschild) black hole, then what changes when it spins (Kerr). Every number is
+          computed by the Rust relativity crate in a background worker and carries its model label;
+          the background starfield is art.
         </p>
         {state.status === "loading" ? (
           <p className="rel-state" role="status">
@@ -108,6 +111,7 @@ export default function RelativityPage() {
             <Lensing engine={state.engine} />
             <Clocks engine={state.engine} />
             <Tides engine={state.engine} />
+            <Kerr engine={state.engine} />
           </>
         )}
         {/* Needs no engine: its readouts use the gate-checked mirrors. */}

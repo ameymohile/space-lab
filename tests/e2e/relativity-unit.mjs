@@ -2,7 +2,8 @@
 // checks (1) the TS mirrors in apps/web/src/relativity/mirror.ts against the rel_* exports on
 // seeded (β, cos θ) points at 1e-6 relative, (2) the deflection table built by
 // apps/web/src/relativity/worker.ts: bounds, monotonicity, the weak-field limit α → 2r_s/b and
-// the documented interpolation error, and (3) the worker request handler.
+// the documented interpolation error, (3) the worker request handler and (4) the TASK-0076 Kerr
+// view (worker.ts kerrView) against direct calls to the wasm-v1.14 kerr_* exports.
 // Prints "SKIPPED: ..." and exits 0 if lab.wasm has not been built (npm run build:wasm).
 // Run: node tests/e2e/relativity-unit.mjs [--report]
 import "./ts-hooks.mjs";
@@ -255,4 +256,116 @@ test("a lab.wasm without the v1.8 exports is refused by name", async () => {
   await handle({ id: 1, op: "init" });
   assert.equal(replies[0].ok, false);
   assert.match(replies[0].message, /rel_deflection/);
+});
+
+// ---------- TASK-0076: Kerr view ----------
+const { asKerrExports } = await import("../../apps/web/src/sim/abi.ts");
+const { kerrView, KERR_LIMITS } = worker;
+const kerr = asKerrExports(await loadExports());
+
+test("kerrView returns exactly what the kerr_* exports return", () => {
+  const gm = 1.327e21; // about 10 GM_sun
+  const m = rel.rel_schwarzschild_radius(gm) / 2;
+  const eq = Math.PI / 2;
+  for (const spin of [0, 0.5, 0.9, KERR_LIMITS.maxSpin]) {
+    for (const inc of [0, Math.PI / 3, eq]) {
+      const v = kerrView(rel, kerr, gm, spin, inc, 6 * m, 64);
+      assert.equal(v.unitM, m);
+      assert.equal(v.outerHorizonM, kerr.kerr_outer_horizon(gm, spin));
+      assert.equal(v.innerHorizonM, kerr.kerr_inner_horizon(gm, spin));
+      assert.equal(v.ergosphereM, kerr.kerr_ergosphere(gm, spin, eq));
+      assert.equal(v.photonProM, kerr.kerr_photon_orbit(gm, spin, 1));
+      assert.equal(v.photonRetroM, kerr.kerr_photon_orbit(gm, spin, -1));
+      assert.equal(v.iscoProM, kerr.kerr_isco(gm, spin, 1));
+      assert.equal(v.iscoRetroM, kerr.kerr_isco(gm, spin, -1));
+      assert.equal(v.efficiencyPro, kerr.kerr_efficiency(spin, 1));
+      assert.equal(v.efficiencyRetro, kerr.kerr_efficiency(spin, -1));
+      assert.equal(v.frameDraggingRadS, kerr.kerr_frame_dragging(gm, spin, 6 * m, eq));
+      assert.equal(v.schwarzschildShadowM, rel.rel_critical_b(2 * m));
+      assert.equal(v.shadowAlphaM.length, 64);
+      for (let j = 0; j < 64; j++) {
+        assert.equal(v.shadowAlphaM[j], kerr.kerr_shadow(gm, spin, inc, 64, j, 0));
+        assert.equal(v.shadowBetaM[j], kerr.kerr_shadow(gm, spin, inc, 64, j, 1));
+      }
+    }
+  }
+});
+
+test("kerrView at a* = 0 is Schwarzschild: ISCO 6, photon 3, shadow circle sqrt 27", () => {
+  const gm = 1e20;
+  const m = rel.rel_schwarzschild_radius(gm) / 2;
+  const v = kerrView(rel, kerr, gm, 0, Math.PI / 2, 10 * m, 256);
+  const close = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-12 * Math.abs(b), `${what} ${a}`);
+  close(v.iscoProM / m, 6, "ISCO pro");
+  close(v.iscoRetroM / m, 6, "ISCO retro");
+  close(v.photonProM / m, 3, "photon pro");
+  close(v.outerHorizonM / m, 2, "horizon");
+  assert.equal(v.innerHorizonM, 0);
+  assert.equal(v.frameDraggingRadS, 0);
+  for (let j = 0; j < 256; j++) {
+    close(Math.hypot(v.shadowAlphaM[j], v.shadowBetaM[j]) / m, Math.sqrt(27), `radius ${j}`);
+  }
+});
+
+test("kerrView reports inside-horizon dragging as null and rejects bad input readably", () => {
+  const gm = 1e20;
+  const m = rel.rel_schwarzschild_radius(gm) / 2;
+  assert.equal(kerrView(rel, kerr, gm, 0, 0, 1.5 * m, 16).frameDraggingRadS, null);
+  assert.equal(
+    kerrView(rel, kerr, gm, 0.5, 0, kerr.kerr_outer_horizon(gm, 0.5), 16).frameDraggingRadS,
+    null,
+  );
+  for (const args of [
+    [0, 0.5, 0, m, 16],
+    [gm, -0.1, 0, m, 16],
+    [gm, 0.999, 0, m, 16],
+    [gm, 0.5, -0.1, m, 16],
+    [gm, 0.5, Math.PI / 2 + 1e-9, m, 16],
+    [gm, 0.5, 0, 0, 16],
+    [gm, 0.5, 0, m, 2],
+    [gm, 0.5, 0, m, 16.5],
+    [gm, Number.NaN, 0, m, 16],
+  ]) {
+    assert.throws(() => kerrView(rel, kerr, ...args), /^Error: [A-Z].*\.$/, String(args));
+  }
+});
+
+test("worker runtime answers the kerr request and transfers the shadow buffers", async () => {
+  const replies = [];
+  const handle = createRelRuntime({
+    load: loadExports,
+    post: (reply, transfer) => replies.push({ reply, transfer }),
+  });
+  await handle({ id: 1, op: "init" });
+  const req = { op: "kerr", gm: 1e20, spin: 0.9, inclinationRad: 1, dragRadiusM: 1e4, points: 32 };
+  await handle({ id: 2, ...req });
+  const { reply, transfer } = replies.at(-1);
+  assert.equal(reply.ok, true, reply.message);
+  assert.equal(transfer.length, 2);
+  assert.equal(reply.value.iscoProM, kerr.kerr_isco(1e20, 0.9, 1));
+  await handle({ id: 3, ...req, spin: 1 });
+  assert.equal(replies.at(-1).reply.ok, false);
+  assert.match(replies.at(-1).reply.message, /0\.998/);
+});
+
+test("a lab.wasm without the v1.14 exports fails only the kerr request, by name", async () => {
+  const replies = [];
+  const full = await loadExports();
+  const partial = Object.fromEntries(
+    Object.entries(full).filter(([name]) => name !== "kerr_shadow"),
+  );
+  const handle = createRelRuntime({ load: async () => partial, post: (r) => replies.push(r) });
+  await handle({ id: 1, op: "init" });
+  assert.equal(replies[0].ok, true);
+  await handle({
+    id: 2,
+    op: "kerr",
+    gm: 1e20,
+    spin: 0.5,
+    inclinationRad: 1,
+    dragRadiusM: 1e4,
+    points: 8,
+  });
+  assert.equal(replies[1].ok, false);
+  assert.match(replies[1].message, /kerr_shadow/);
 });

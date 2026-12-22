@@ -27,3 +27,17 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 - New event `{ type: "merged"; merges: { survivor: string; absorbed: string; timeS: number }[] }`, sent before the snapshot in which the merge first appears. Play while not runnable is refused with "Add at least two bodies to run."
 - The worker loops `lab_step` within its per-tick budget, honouring `lab_steps_taken < count` without treating it as an error. Only a non-OK status halts.
 - **Clarification (from TASK-0028):** `Body.derived.host === null` means "no host": the body is the dominant body (lab_derived field 0 is NaN only for it). Consumers must not treat null as unknown. An invalid snapshot never reaches the UI.
+
+## v1.4 science overlays and builder metadata (accepted 2026-12-22; TASK-0033)
+- abi.ts reads defaults from `lab_template_default` / `lab_star_kind_default` (no probing) and `Body.generated` from body field 12 (no name heuristic). The probe helpers and `BUILDER_NAME` are deleted.
+- `Snapshot.overlays: Overlays` (always present; empty arrays when nothing applies), computed in the worker for every snapshot it posts:
+  ```ts
+  type Overlays = {
+    hz: { star: number; innerM: number; outerM: number }[];          // stars with finite lab_hz_edges
+    roche: { primary: number; satellite: number; fluidM: number; rigidM: number }[];
+    lagrange: { primary: number; secondary: number; stable: boolean;
+                points: [number, number, number][] }[];               // L1..L5, snapshot frame, metres
+  };
+  ```
+  Pairs are (derived.host, body) for every body with a non-null host. Roche limits: only pairs where the satellite is not a star/black hole. Lagrange: only pairs whose secondary-to-primary mass ratio is ≤ 0.1, and at most 8 pairs (largest secondaries first) to bound the cost. Entries with any NaN are dropped, never sent.
+- Labelling rule (renderer): every overlay is drawn as an approximation with an accessible legend. HZ "Kopparapu et al. 2014 conservative habitable zone (estimate)"; Roche "Fluid Roche limit (approximation)", rigid as a fainter ring; Lagrange "L1–L5, circular restricted three-body approximation at the current separation"; unstable L4/L5 (Routh) drawn hollow and announced as "not stable for this mass ratio".

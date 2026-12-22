@@ -212,7 +212,7 @@ export function Graphs({ snapshot, body, rebuild, merges }: Props) {
       ring.note({
         day: m.timeS / 86_400,
         kind: "merge",
-        text: `${m.survivor} absorbed ${m.absorbed}`,
+        text: `${m.absorbed} merged`,
       });
     }
     setVersion((v) => v + 1);

@@ -51,7 +51,7 @@ export const relativity: readonly Entry[] = [
     ],
     limitations: [
       "The lab’s picture assumes a non-rotating, uncharged black hole with no accretion disk, and treats the observer and the background as far away (thin-lens geometry). The background stars are art.",
-      "Real black holes rotate, which flattens one side of the shadow. The lensing image here stays non-rotating; the Spinning black hole section draws the Kerr shadow outline, without an image.",
+      "Real black holes rotate, which flattens one side of the shadow. The lensing image here stays non-rotating; the Spinning black hole section draws the Kerr shadow outline and a ray-traced Kerr image.",
     ],
     sources: [
       wiki("Einstein ring"),
@@ -192,8 +192,9 @@ export const relativity: readonly Entry[] = [
       "Thorne (1974) found that a hole spun up by a thin disk stops near a* = 0.998, because it captures more of the disk's light that orbits against the spin.",
     ],
     limitations: [
-      "Vacuum only: no accretion disk, plasma, jets or charge. The radiative efficiency is the ideal thin-disk value, not a model of any real disk.",
-      "The shadow is for an observer very far away, drawn as an outline in units of GM/c²; there is no ray-traced image and no emission. Radii are coordinate values, not proper distances.",
+      "Vacuum only for every number: no plasma, jets or charge, and the disk in the image does not change the spacetime. The radiative efficiency is the ideal thin-disk value, not a model of any real disk.",
+      "The shadow is for an observer very far away, in units of GM/c². Radii are coordinate values, not proper distances.",
+      "The ray-traced image uses a thin, opaque disk on the equator with gas on circular orbits; its colour and brightness law are illustrative, only which pixels hit the disk, the hole or the sky, and the redshift g, are computed. The sky behind is art. Pixels are a few tenths of GM/c², so the thinnest photon rings are not resolved.",
       "Spin stops at 0.998 on this page; the engine accepts any a* below 1.",
     ],
     sources: [

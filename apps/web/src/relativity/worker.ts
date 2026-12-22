@@ -4,6 +4,8 @@
 // the real lab.wasm; it only attaches to `self` inside a real worker.
 // Erasable TypeScript only (no enums or parameter properties) so Node can run it directly.
 // TASK-0076 adds the stateless wasm-v1.14 kerr_* exports for the spinning black hole section.
+// TASK-0082 adds the ray-traced Kerr image (docs/contracts/kerr-image-v1.md) from the wasm-v1.15
+// kerr_ray export, computed in row chunks so a newer image request can supersede it.
 
 import { asKerrExports, type KerrExports } from "../sim/abi";
 
@@ -299,6 +301,146 @@ export function kerrView(
   return { ...view, shadowAlphaM, shadowBetaM };
 }
 
+// ---------- Kerr image (wasm-v1.15 kerr_ray, TASK-0082, docs/contracts/kerr-image-v1.md) ----------
+
+/** Grid sizes of the ray-traced image. The view asks for `coarseSize`, then `fineSize`. */
+export const KERR_IMAGE = {
+  minSize: 32,
+  maxSize: 512,
+  coarseSize: 64,
+  fineSize: 256,
+  /** Largest |α|, |β| kerr_ray accepts, in GM/c². */
+  maxFovUnits: 1e3,
+} as const;
+
+/** kerr_ray outcomes (field 0). */
+export const RAY_ESCAPED = 0;
+export const RAY_CAPTURED = 1;
+export const RAY_DISK = 2;
+
+/** The wasm-v1.15 export, as the contract states it. */
+export type KerrRay = (
+  gm: number,
+  spin: number,
+  inclinationRad: number,
+  alphaM: number,
+  betaM: number,
+  diskInM: number,
+  diskOutM: number,
+  field: number,
+) => number;
+
+export type KerrImageRequest = {
+  gm: number;
+  spin: number;
+  inclinationRad: number;
+  diskInM: number;
+  diskOutM: number;
+  size: number;
+  fovM: number;
+};
+
+/**
+ * Per pixel 4 floats, row-major from the top-left (β positive up): outcome, then (θ∞, φ∞) for an
+ * escaped ray or (r, g) for a disk hit, then the equatorial crossing count. Unused = NaN.
+ */
+export type KerrImage = { size: number; fovM: number; fields: Float32Array };
+
+/**
+ * Screen coordinate of pixel column (or row) `i` of `size`: cell centres, so the grid covers
+ * exactly [−fovM, fovM] and never samples α = β = 0. Rows count down from +fovM (β up).
+ */
+export const pixelAlpha = (i: number, size: number, fovM: number): number =>
+  -fovM + ((i + 0.5) * 2 * fovM) / size;
+export const pixelBeta = (row: number, size: number, fovM: number): number =>
+  fovM - ((row + 0.5) * 2 * fovM) / size;
+
+export const SUPERSEDED = "This image was replaced by a newer request.";
+export const NO_KERR_RAY =
+  "This lab.wasm has no kerr_ray export (wasm-v1.15), so the ray-traced image is not available. Rebuild lab.wasm (npm run build:wasm).";
+
+/** Checks a kerrImage request against the contract and the page limits. Throws a sentence. */
+export function checkKerrImage(req: KerrImageRequest, kerr: KerrExports): void {
+  const { maxSpin, maxInclinationRad } = KERR_LIMITS;
+  const { minSize, maxSize, maxFovUnits } = KERR_IMAGE;
+  if (!isPositive(req.gm))
+    throw new Error("The black hole mass must be a positive, finite number.");
+  if (!inRange(req.spin, 0, maxSpin)) throw new Error(`The spin a* must be from 0 to ${maxSpin}.`);
+  if (!inRange(req.inclinationRad, 0, maxInclinationRad)) {
+    throw new Error("The inclination must be from 0° to 90°.");
+  }
+  if (!Number.isInteger(req.size) || req.size < minSize || req.size > maxSize) {
+    throw new Error(
+      `The image needs a whole number of pixels per side from ${minSize} to ${maxSize}.`,
+    );
+  }
+  const unitM = req.gm / (299_792_458 * 299_792_458);
+  if (!isPositive(req.fovM) || req.fovM > maxFovUnits * unitM) {
+    throw new Error(`The field of view must be positive and at most ${maxFovUnits} GM/c².`);
+  }
+  if (req.diskOutM === 0 && !Number.isFinite(req.diskInM)) {
+    throw new Error("With no disk the inner disk radius must still be a finite number.");
+  }
+  if (req.diskOutM !== 0) {
+    const horizon = kerr.kerr_outer_horizon(req.gm, req.spin);
+    if (!(isPositive(req.diskInM) && req.diskInM > horizon && req.diskOutM > req.diskInM)) {
+      throw new Error(
+        "The disk must start outside the outer horizon and end beyond its inner edge (outer radius 0 means no disk).",
+      );
+    }
+    if (!Number.isFinite(req.diskOutM)) throw new Error("The disk's outer radius must be finite.");
+  }
+}
+
+export type TraceControl = Readonly<{
+  /** Lets other messages run; called between rows once `sliceMs` has passed. */
+  pause: () => Promise<void>;
+  /** True once a newer image request has arrived: tracing stops with SUPERSEDED. */
+  cancelled: () => boolean;
+  sliceMs?: number;
+}>;
+
+/**
+ * Traces every pixel through `ray`. Validate with checkKerrImage first. A pixel's fields are read
+ * consecutively (0, then 1–2 or 3–4, then 5): kerr_ray caches its last input set, so this costs one
+ * trace per pixel (kerr-image-v1 clarifications).
+ */
+export async function traceKerrImage(
+  ray: KerrRay,
+  req: KerrImageRequest,
+  control: TraceControl,
+): Promise<KerrImage> {
+  const { gm, spin, inclinationRad: inc, diskInM, diskOutM, size, fovM } = req;
+  const fields = new Float32Array(size * size * 4).fill(Number.NaN);
+  const slice = control.sliceMs ?? 12;
+  let since = performance.now();
+  for (let row = 0; row < size; row += 1) {
+    if (performance.now() - since > slice) {
+      await control.pause();
+      since = performance.now();
+    }
+    if (control.cancelled()) throw new Error(SUPERSEDED);
+    const beta = pixelBeta(row, size, fovM);
+    for (let col = 0; col < size; col += 1) {
+      const alpha = pixelAlpha(col, size, fovM);
+      const at = (row * size + col) * 4;
+      const field = (f: number) => ray(gm, spin, inc, alpha, beta, diskInM, diskOutM, f);
+      const outcome = field(0);
+      if (outcome !== RAY_ESCAPED && outcome !== RAY_CAPTURED && outcome !== RAY_DISK) continue;
+      fields[at] = outcome;
+      if (outcome === RAY_ESCAPED) {
+        fields[at + 1] = field(1);
+        fields[at + 2] = field(2);
+      } else if (outcome === RAY_DISK) {
+        fields[at + 1] = field(3);
+        fields[at + 2] = field(4);
+      }
+      fields[at + 3] = field(5);
+    }
+  }
+  return { size, fovM, fields };
+}
+
 /** Messages from engine.ts. `id` pairs a request with its reply. */
 export type RelRequest =
   | { id: number; op: "init" }
@@ -315,7 +457,8 @@ export type RelRequest =
       inclinationRad: number;
       dragRadiusM: number;
       points: number;
-    };
+    }
+  | ({ id: number; op: "kerrImage" } & KerrImageRequest);
 
 export type RelReply =
   { id: number; ok: true; value: unknown } | { id: number; ok: false; message: string };
@@ -325,7 +468,11 @@ export type RelRuntimeDeps = Readonly<{
   load: () => Promise<WebAssembly.Exports>;
   /** Posts a reply, transferring the listed buffers. */
   post: (reply: RelReply, transfer: ArrayBuffer[]) => void;
+  /** Yields to the event loop between image rows (default: a zero-delay timeout). */
+  pause?: () => Promise<void>;
 }>;
+
+const yieldToEvents = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
@@ -335,6 +482,21 @@ export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Pro
   let raw: WebAssembly.Exports | null = null;
   let kerr: KerrExports | null = null;
   let loading: Promise<WebAssembly.Exports> | null = null;
+  /** id of the newest kerrImage request; an older one still tracing stops with SUPERSEDED. */
+  let newestImage = 0;
+
+  const image = async (req: { id: number } & KerrImageRequest): Promise<KerrImage> => {
+    newestImage = req.id;
+    if (rel === null) throw new Error("The relativity engine has not loaded yet.");
+    kerr ??= asKerrExports(raw ?? {});
+    const ray = (raw as { kerr_ray?: unknown } | null)?.kerr_ray;
+    if (typeof ray !== "function") throw new Error(NO_KERR_RAY);
+    checkKerrImage(req, kerr);
+    return traceKerrImage(ray as KerrRay, req, {
+      pause: deps.pause ?? yieldToEvents,
+      cancelled: () => newestImage !== req.id,
+    });
+  };
 
   const answer = (req: RelRequest): { value: unknown; transfer: ArrayBuffer[] } => {
     if (rel === null) throw new Error("The relativity engine has not loaded yet.");
@@ -376,6 +538,8 @@ export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Pro
           transfer: [v.shadowAlphaM.buffer, v.shadowBetaM.buffer] as ArrayBuffer[],
         };
       }
+      case "kerrImage":
+        throw new Error("kerrImage is answered asynchronously.");
     }
   };
 
@@ -391,6 +555,11 @@ export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Pro
           loading = null;
           throw err;
         }
+      }
+      if (req.op === "kerrImage") {
+        const img = await image(req);
+        deps.post({ id: req.id, ok: true, value: img }, [img.fields.buffer as ArrayBuffer]);
+        return;
       }
       const { value, transfer } = answer(req);
       deps.post({ id: req.id, ok: true, value }, transfer);

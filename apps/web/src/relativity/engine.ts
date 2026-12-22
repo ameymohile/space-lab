@@ -1,11 +1,30 @@
 // The UI's handle on the relativity worker (docs/contracts/relativity-ui-v1.md, ADR-0003).
 // Every value comes from crates/relativity through the stateless wasm-v1.8 rel_* exports and,
-// for the Kerr section (TASK-0076), the wasm-v1.14 kerr_* exports.
+// for the Kerr section (TASK-0076), the wasm-v1.14 kerr_* exports and (TASK-0082) the wasm-v1.15
+// kerr_ray export. Tests inject a kerr_ray mock through createRelRuntime's `load` (worker.ts); no
+// mock is part of this module or the shipped bundle.
 // Nothing here writes Lab state. Errors reject with a sentence the UI can show directly.
-import type { Clock, DeflectionTable, KerrView, Landmarks, RelReply, RelRequest } from "./worker";
+import type {
+  Clock,
+  DeflectionTable,
+  KerrImage,
+  KerrView,
+  Landmarks,
+  RelReply,
+  RelRequest,
+} from "./worker";
 
-export type { KerrView } from "./worker";
-export { DEFLECTION_TABLE, KERR_LIMITS, tableBOverBc } from "./worker";
+export type { KerrImage, KerrView } from "./worker";
+export {
+  DEFLECTION_TABLE,
+  KERR_IMAGE,
+  KERR_LIMITS,
+  NO_KERR_RAY,
+  pixelAlpha,
+  pixelBeta,
+  SUPERSEDED,
+  tableBOverBc,
+} from "./worker";
 
 export type RelEngine = {
   /**
@@ -33,6 +52,21 @@ export type RelEngine = {
     dragRadiusM: number,
     points: number,
   ): Promise<KerrView>;
+  /**
+   * Ray-traced image grid (docs/contracts/kerr-image-v1.md, "Worker message"): `size`² pixels over
+   * [−fovM, fovM] in α and β, cell-centred, row-major from the top-left. diskOutM = 0 means no
+   * disk. A newer kerrImage request makes an older one still tracing reject with SUPERSEDED; a
+   * lab.wasm without kerr_ray rejects with NO_KERR_RAY.
+   */
+  kerrImage(
+    gm: number,
+    spin: number,
+    inclinationRad: number,
+    diskInM: number,
+    diskOutM: number,
+    size: number,
+    fovM: number,
+  ): Promise<KerrImage>;
   dispose(): void;
 };
 
@@ -111,6 +145,8 @@ export async function createRelEngine(): Promise<RelEngine> {
     landmarks: (rsM) => call({ op: "landmarks", rsM }),
     kerr: (gm, spin, inclinationRad, dragRadiusM, points) =>
       call({ op: "kerr", gm, spin, inclinationRad, dragRadiusM, points }),
+    kerrImage: (gm, spin, inclinationRad, diskInM, diskOutM, size, fovM) =>
+      call({ op: "kerrImage", gm, spin, inclinationRad, diskInM, diskOutM, size, fovM }),
     dispose: () => shutdown(DISPOSED),
   };
 }

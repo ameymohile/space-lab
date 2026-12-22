@@ -3,7 +3,9 @@
 // seeded (β, cos θ) points at 1e-6 relative, (2) the deflection table built by
 // apps/web/src/relativity/worker.ts: bounds, monotonicity, the weak-field limit α → 2r_s/b and
 // the documented interpolation error, (3) the worker request handler and (4) the TASK-0076 Kerr
-// view (worker.ts kerrView) against direct calls to the wasm-v1.14 kerr_* exports.
+// view (worker.ts kerrView) against direct calls to the wasm-v1.14 kerr_* exports, and (5) the
+// TASK-0082 kerrImage request and image colouring against a TEST-ONLY kerr_ray mock
+// (kerr-ray-mock.mjs, "MOCK: replace with wasm") until TASK-0081's wasm-v1.15 export lands.
 // Prints "SKIPPED: ..." and exits 0 if lab.wasm has not been built (npm run build:wasm).
 // Run: node tests/e2e/relativity-unit.mjs [--report]
 import "./ts-hooks.mjs";
@@ -368,4 +370,299 @@ test("a lab.wasm without the v1.14 exports fails only the kerr request, by name"
   });
   assert.equal(replies[1].ok, false);
   assert.match(replies[1].message, /kerr_shadow/);
+});
+
+// ---------- TASK-0082: kerrImage (against the kerr_ray MOCK) ----------
+// Uses lab.wasm's own kerr_ray when it has one (wasm-v1.15, TASK-0081). Only a lab.wasm without it
+// falls back to the TEST-ONLY mock (MOCK: replace with wasm; delete kerr-ray-mock.mjs and this
+// fallback once every lab.wasm has kerr_ray).
+const { withKerrRayMock } = await import("./kerr-ray-mock.mjs");
+const REAL_RAY = typeof (await loadExports()).kerr_ray === "function";
+console.log(`kerrImage tests use ${REAL_RAY ? "lab.wasm's kerr_ray" : "the kerr_ray MOCK"}`);
+const renderer = await import("../../apps/web/src/relativity/kerrRenderer.ts");
+const { NO_KERR_RAY, SUPERSEDED, pixelAlpha, pixelBeta } = worker;
+const loadWithRay = REAL_RAY ? loadExports : async () => withKerrRayMock(await loadExports());
+/** lab.wasm's exports without kerr_ray, as a wasm-v1.14 engine would have them. */
+const loadWithoutRay = async () =>
+  Object.fromEntries(Object.entries(await loadExports()).filter(([n]) => n !== "kerr_ray"));
+const C2 = 299_792_458 ** 2;
+const imgGm = 1.327e21; // 10 M☉
+const imgM = imgGm / C2;
+const imageReq = (over = {}) => ({
+  op: "kerrImage",
+  gm: imgGm,
+  spin: 0.9,
+  inclinationRad: (60 * Math.PI) / 180,
+  diskInM: kerr.kerr_isco(imgGm, 0.9, 1),
+  diskOutM: 20 * imgM,
+  size: 32,
+  fovM: 12 * imgM,
+  ...over,
+});
+const runtime = async (load = loadWithRay, extra = {}) => {
+  const replies = [];
+  const handle = createRelRuntime({
+    load,
+    post: (reply, transfer) => replies.push({ reply, transfer }),
+    ...extra,
+  });
+  await handle({ id: 1, op: "init" });
+  return { handle, replies };
+};
+
+test("kerrImage: size² × 4 fields, row-major from the top-left, cell-centred, as kerr_ray says", async () => {
+  const { handle, replies } = await runtime();
+  const req = imageReq();
+  await handle({ id: 2, ...req });
+  const { reply, transfer } = replies.at(-1);
+  assert.equal(reply.ok, true, reply.message);
+  const { size, fovM, fields } = reply.value;
+  assert.equal(size, 32);
+  assert.equal(fovM, req.fovM);
+  assert.ok(fields instanceof Float32Array);
+  assert.equal(fields.length, 32 * 32 * 4);
+  assert.deepEqual(transfer, [fields.buffer]);
+  assert.equal(pixelAlpha(0, 32, 1), -1 + 1 / 32);
+  assert.equal(pixelBeta(0, 32, 1), 1 - 1 / 32, "row 0 is the top (beta positive)");
+  assert.equal(pixelAlpha(31, 32, 1), 1 - 1 / 32);
+  const ray = (await loadWithRay()).kerr_ray;
+  const seen = new Set();
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const a = pixelAlpha(col, size, fovM);
+      const b = pixelBeta(row, size, fovM);
+      const f = (k) =>
+        ray(req.gm, req.spin, req.inclinationRad, a, b, req.diskInM, req.diskOutM, k);
+      const at = (row * size + col) * 4;
+      const o = f(0);
+      seen.add(o);
+      assert.equal(fields[at], o);
+      const [x, y] = o === 0 ? [f(1), f(2)] : o === 2 ? [f(3), f(4)] : [Number.NaN, Number.NaN];
+      assert.ok(Object.is(fields[at + 1], Math.fround(x)), `pixel ${row},${col} field 1`);
+      assert.ok(Object.is(fields[at + 2], Math.fround(y)), `pixel ${row},${col} field 2`);
+      assert.equal(fields[at + 3], f(5));
+    }
+  }
+  assert.deepEqual([...seen].sort(), [0, 1, 2], "all three outcomes appear at i = 60°");
+});
+
+test("kerrImage rejects bad requests with a sentence and accepts diskOutM = 0", async () => {
+  const { handle, replies } = await runtime();
+  const horizon = kerr.kerr_outer_horizon(imgGm, 0.9);
+  const bad = [
+    { size: 31 },
+    { size: 513 },
+    { size: 64.5 },
+    { fovM: 0 },
+    { fovM: 1001 * imgM },
+    { spin: 1 },
+    { spin: Number.NaN },
+    { inclinationRad: 2 },
+    { gm: -1 },
+    { diskInM: 20 * imgM },
+    { diskInM: horizon },
+    { diskOutM: Number.POSITIVE_INFINITY },
+    { diskOutM: 0, diskInM: Number.NaN },
+  ];
+  let id = 10;
+  for (const over of bad) {
+    await handle({ id: id++, ...imageReq(over) });
+    const r = replies.at(-1).reply;
+    assert.equal(r.ok, false, JSON.stringify(over));
+    assert.match(r.message, /^[A-Z].*\.$/, JSON.stringify(over));
+  }
+  await handle({ id: id++, ...imageReq({ diskInM: 0, diskOutM: 0 }) });
+  const r = replies.at(-1).reply;
+  assert.equal(r.ok, true, r.message);
+  for (let p = 0; p < r.value.fields.length; p += 4) assert.notEqual(r.value.fields[p], 2);
+});
+
+test("a lab.wasm without kerr_ray fails only kerrImage, saying so", async () => {
+  const { handle, replies } = await runtime(loadWithoutRay);
+  await handle({ id: 2, ...imageReq() });
+  assert.equal(replies.at(-1).reply.ok, false);
+  assert.equal(replies.at(-1).reply.message, NO_KERR_RAY);
+  await handle({
+    id: 3,
+    op: "kerr",
+    gm: 1e20,
+    spin: 0.5,
+    inclinationRad: 1,
+    dragRadiusM: 1e4,
+    points: 8,
+  });
+  assert.equal(replies.at(-1).reply.ok, true);
+});
+
+test("a newer kerrImage supersedes one still tracing; other requests are answered meanwhile", async () => {
+  // Pause = a macrotask, as in the worker; sliceMs 0 yields after every row.
+  const slowLoad = async () => {
+    const ex = await loadWithRay();
+    const ray = ex.kerr_ray;
+    return {
+      ...ex,
+      kerr_ray: (...args) => {
+        const t = performance.now();
+        while (performance.now() - t < 0.002);
+        return ray(...args);
+      },
+    };
+  };
+  const replies = [];
+  const handle = createRelRuntime({
+    load: slowLoad,
+    post: (reply) => replies.push(reply),
+    pause: () => new Promise((done) => setTimeout(done, 0)),
+  });
+  await handle({ id: 1, op: "init" });
+  const first = handle({ id: 2, ...imageReq({ size: 64 }) });
+  await new Promise((done) => setTimeout(done, 5));
+  await handle({ id: 3, op: "landmarks", rsM: 2953 });
+  assert.equal(replies.find((r) => r.id === 3)?.ok, true, "landmarks answered during tracing");
+  assert.equal(
+    replies.find((r) => r.id === 2),
+    undefined,
+    "image 2 still tracing",
+  );
+  const second = handle({ id: 4, ...imageReq({ size: 32 }) });
+  await Promise.all([first, second]);
+  const r2 = replies.find((r) => r.id === 2);
+  const r4 = replies.find((r) => r.id === 4);
+  assert.equal(r2.ok, false);
+  assert.equal(r2.message, SUPERSEDED);
+  assert.equal(r4.ok, true, r4.message);
+  assert.equal(r4.value.size, 32);
+});
+
+test("at a* = 0 the captured pixels fill the √27 circle", async () => {
+  const ray = (await loadWithRay()).kerr_ray;
+  const size = 64;
+  const fov = 8;
+  for (let row = 0; row < size; row += 3) {
+    for (let col = 0; col < size; col += 3) {
+      const a = pixelAlpha(col, size, fov);
+      const b = pixelBeta(row, size, fov);
+      const r = Math.hypot(a, b);
+      if (Math.abs(r - Math.sqrt(27)) < 0.1) continue;
+      const o = ray(imgGm, 0, 1, a * imgM, b * imgM, 0, 0, 0);
+      assert.equal(o, r < Math.sqrt(27) ? 1 : 0, `(${a}, ${b})`);
+    }
+  }
+});
+
+/** A synthetic grid: captured disc of radius 3 centred at α = c, disk ring 6–9 with g = 1 ∓ k α/9. */
+function synthetic({ size = 64, fov = 10, c = 0, k = 0.3, failAt = -1 } = {}) {
+  const fields = new Float32Array(size * size * 4).fill(Number.NaN);
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const a = pixelAlpha(col, size, fov);
+      const b = pixelBeta(row, size, fov);
+      const at = (row * size + col) * 4;
+      if (row * size + col === failAt) continue;
+      const r = Math.hypot(a, b);
+      if (Math.hypot(a - c, b) < 3) fields.set([1, Number.NaN, Number.NaN, 0], at);
+      else if (r > 6 && r < 9) fields.set([2, r, 1 - (k * a) / 9, r > 8.5 ? 1 : 0], at);
+      else fields.set([0, Math.PI / 2 + b / 20, Math.PI + a / 20, 0], at);
+    }
+  }
+  return { fields, size, fov };
+}
+
+test("kerrRenderer: black shadow, magenta failures, sky, and statistics", () => {
+  const { fields, size, fov } = synthetic({ failAt: 0 });
+  const { rgba, stats } = renderer.paintKerrImage(fields, size, fov, 6, 1);
+  const px = (row, col) =>
+    Array.from(rgba.slice((row * size + col) * 4, (row * size + col) * 4 + 4));
+  assert.deepEqual(px(32, 32), [0, 0, 0, 255], "centre is captured: black");
+  assert.deepEqual(px(0, 0), [255, 0, 255, 255], "failed ray: magenta");
+  assert.equal(stats.counts.failed, 1);
+  assert.equal(stats.counts.escaped + stats.counts.captured + stats.counts.disk + 1, size * size);
+  const pixel = (2 * fov) / size;
+  assert.ok(Math.abs(stats.shadow.right - stats.shadow.left - 6) <= 2 * pixel, "shadow width");
+  assert.ok(stats.diskLeft.meanBrightness > stats.diskRight.meanBrightness, "g larger on the left");
+  assert.ok(stats.diskLeft.gMax > 1 && stats.diskRight.gMin < 1);
+  assert.ok(stats.higherOrder > 0);
+  // Disk pixels at α = ∓7: lit, and brighter where g is larger (left).
+  const lum = ([r, g, b]) => r + g + b;
+  const leftDisk = px(32, Math.round(32 - (7 * size) / (2 * fov)));
+  const rightDisk = px(32, Math.round(32 + (7 * size) / (2 * fov)));
+  assert.ok(lum(leftDisk) > 150, `left disk pixel ${leftDisk}`);
+  assert.ok(lum(leftDisk) > lum(rightDisk), `${leftDisk} vs ${rightDisk}`);
+  for (let p = 3; p < rgba.length; p += 4) assert.equal(rgba[p], 255, "opaque");
+});
+
+test("kerr_ray is read one pixel at a time, fields consecutive (its cache: one trace per pixel)", async () => {
+  const calls = [];
+  const load = async () => {
+    const ex = await loadWithRay();
+    return {
+      ...ex,
+      kerr_ray: (...args) => {
+        calls.push(`${args[3]},${args[4]}`);
+        return ex.kerr_ray(...args);
+      },
+    };
+  };
+  const { handle, replies } = await runtime(load);
+  await handle({ id: 2, ...imageReq() });
+  assert.equal(replies.at(-1).reply.ok, true);
+  let groups = 0;
+  for (let i = 0; i < calls.length; i++) if (i === 0 || calls[i] !== calls[i - 1]) groups++;
+  assert.equal(groups, 32 * 32, "each pixel's calls form one consecutive run");
+});
+
+test("kerrRenderer: disk pixels with g = NaN are grey 'no circular orbit', not failures", () => {
+  const size = 32;
+  const fields = new Float32Array(size * size * 4);
+  for (let p = 0; p < size * size; p++) fields.set([2, 1.5, Number.NaN, 0], p * 4);
+  const { rgba, stats } = renderer.paintKerrImage(fields, size, 10, 6, 1);
+  assert.equal(stats.counts.noOrbit, size * size);
+  assert.equal(stats.counts.failed, 0);
+  assert.deepEqual(Array.from(rgba.slice(0, 4)), [96, 96, 96, 255]);
+  assert.match(renderer.describeKerrImage(stats), /no circular orbit exists/);
+});
+
+test("kerrRenderer: the text alternative names the brighter side, the shift and failures", () => {
+  const shifted = renderer.paintKerrImage(
+    ...Object.values(synthetic({ c: 1, failAt: 5 })).slice(0, 3),
+    6,
+    1,
+  );
+  const words = renderer.describeKerrImage(shifted.stats);
+  assert.match(words, /brighter on the left/);
+  assert.match(words, /comes towards you/);
+  assert.match(words, /centre [\d.]+ GM\/c² to the right/);
+  assert.match(words, /1 pixels could not be traced/);
+  assert.match(words, /disk pixels are secondary images/);
+  const even = renderer.paintKerrImage(...Object.values(synthetic({ k: 0 })).slice(0, 3), 6, 1);
+  const evenWords = renderer.describeKerrImage(even.stats);
+  assert.match(evenWords, /about equally bright/);
+  assert.match(evenWords, /centred on the hole/);
+  assert.doesNotMatch(evenWords, /could not be traced/);
+});
+
+test("kerrRenderer on a mock trace: at i = 60° the left (approaching) side is brighter", async () => {
+  const { handle, replies } = await runtime();
+  await handle({ id: 2, ...imageReq({ size: 64 }) });
+  const { value } = replies.at(-1).reply;
+  const isco = kerr.kerr_isco(imgGm, 0.9, 1) / imgM;
+  const { stats } = renderer.paintKerrImage(value.fields, 64, 12, isco, imgM);
+  assert.match(renderer.describeKerrImage(stats), /brighter on the left/);
+  assert.ok(
+    stats.diskLeft.meanBrightness > 0.05,
+    `disk too dark: ${stats.diskLeft.meanBrightness}`,
+  );
+  await handle({ id: 3, ...imageReq({ size: 64, inclinationRad: 0 }) });
+  const pole = renderer.paintKerrImage(replies.at(-1).reply.value.fields, 64, 12, isco, imgM);
+  assert.match(renderer.describeKerrImage(pole.stats), /about equally bright/);
+});
+
+test("the shipped sources contain no kerr_ray mock", () => {
+  for (const f of ["worker.ts", "engine.ts", "KerrImage.tsx", "kerrRenderer.ts", "Kerr.tsx"]) {
+    const src = readFileSync(
+      new URL(`../../apps/web/src/relativity/${f}`, import.meta.url),
+      "utf8",
+    );
+    assert.doesNotMatch(src, /MOCK|kerr-ray-mock|withKerrRayMock/, f);
+  }
 });

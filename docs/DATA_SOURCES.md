@@ -371,6 +371,7 @@ Epsilon Eridani uses Gaia DR3 (310.5773 ± 0.1355 mas). The index gives Benedict
 | WISE 1639−6847 | 212.67 ± 0.91 | `fontanive2024` |
 
 - **Alpha Centauri A**: the index prints its V magnitude as "0.01" with no sign. The fetch could not tell whether a minus sign was lost, so `vMag` is null.
+  - Rechecked 2026-12-22 (TASK-0104, WALKTHROUGH-0100 L3): no source already in this project's provenance settles the sign, and the Gaia G check (0.5 mag tolerance) cannot tell −0.01 from +0.01. `vMag` stays null; adding it needs a primary photometry source recorded here first.
 - **Gliese 65**: the archive has two sources at this position, 5140693571158946048 (373.8443 ± 0.5009) and 5140693571158739840 (367.7119 ± 0.7418). Which one is A and which is B was not established, and they disagree by about 6 mas, as single-star solutions of a close binary can. The index's GRAVITY value is kept and marked unverified.
 
 ### Gaia DR3 sources in the response that the catalogue does not use

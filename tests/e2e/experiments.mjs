@@ -10,6 +10,10 @@
 //   the flyby, and the run never halts;
 // - the black-hole run saves and replays from the library (loadPreset, replaceStar), and axe-core
 //   finds no serious or critical violations with a result open.
+// - TASK-0104 (WALKTHROUGH-0100 M4): the verdict and the explanation are held back at day 0. They
+//   appear once the run covers the experiment's stated span (one Earth orbit for the black hole;
+//   the rogue planet's closest approach) or when "Compare with my prediction" is pressed, which
+//   moves focus to the verdict.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -108,6 +112,18 @@ export async function runExperimentTests({ browser, url, step }) {
       throw new Error(`${e.message.split("\n")[0]} ${JSON.stringify(info)}`);
     }
   };
+  const VERDICT = /Your prediction matches the physics|You predicted:|You skipped the prediction/;
+  /** M4: at day 0 the card names the span and offers the early compare, but gives no verdict. */
+  const heldBack = async (c, span) => {
+    assert((await c.getByText(VERDICT).count()) === 0, "the verdict is shown before the run");
+    assert((await c.locator(".experiment-science").count()) === 0, "the explanation is shown");
+    const pending = await c.locator(".experiment-pending").innerText();
+    assert(span.test(pending), `the span is not stated: ${pending}`);
+    assert(
+      await c.getByRole("button", { name: "Compare with my prediction" }).isVisible(),
+      "no Compare button",
+    );
+  };
   const play = async (ms) => {
     await page.locator("#play-button").click();
     await button(/^\W*pause$/i).waitFor();
@@ -126,7 +142,7 @@ export async function runExperimentTests({ browser, url, step }) {
       const swaps = await sent("replaceStar");
       assert(loads.at(-1)?.preset === 1, `loadPreset ${JSON.stringify(loads)}`);
       assert(swaps.length === 1 && swaps[0].index === 0 && swaps[0].kind === 5, "replaceStar");
-      await c.getByText("Your prediction matches the physics").waitFor();
+      await heldBack(c, /one Earth orbit \(365 days\)/);
       assert(
         /None: no luminous star/.test(await observation(c, "earth-teq").innerText()),
         "T_eq still shown on the card",
@@ -142,9 +158,17 @@ export async function runExperimentTests({ browser, url, step }) {
         .waitFor();
       await page.locator('input[name="rate"][value="60"]').check();
       await play(1500);
+      // Still short of one Earth orbit: no verdict yet.
+      assert((await snapshot()).elapsedS < 365 * 86_400, "ran a year already");
+      assert((await c.getByText(VERDICT).count()) === 0, "verdict before one Earth orbit");
+      await page.locator('input[name="rate"][value="365.25"]').check();
+      while ((await snapshot()).elapsedS < 366 * 86_400) await play(800);
+      // One Earth orbit covered: the verdict and the explanation appear by themselves.
+      await c.getByText("Your prediction matches the physics").waitFor();
+      await c.locator(".experiment-science").waitFor();
       const s = await snapshot();
       const hours = Math.round(s.elapsedS / 3600);
-      assert(hours * 3600 === s.elapsedS && hours >= 24 * 30, `ran ${s.elapsedS / 86400} days`);
+      assert(hours * 3600 === s.elapsedS && hours >= 24 * 365, `ran ${s.elapsedS / 86400} days`);
       const a = s.bodies.find((b) => b.name === "Earth").derived.semiMajorAxisM;
       const ref = await referenceEarthA(hours);
       const rel = Math.abs(a / ref - 1);
@@ -193,7 +217,15 @@ export async function runExperimentTests({ browser, url, step }) {
       assert(edits.at(-1)?.massKg === jupiter.massKg, "setMass does not match the snapshot");
       assert(jupiter.massKg === 2 * jupiter.catalogMassKg, `Jupiter ${jupiter.massKg} kg`);
       assert((await value(c, "jupiter-mass")) === jupiter.massKg, "card mass");
+      await heldBack(c, /12 years, about one orbit of Jupiter/);
+      // Comparing early reveals the verdict at once and moves focus to it.
+      await c.getByRole("button", { name: "Compare with my prediction" }).click();
       await c.getByText(/You predicted: The inner planets are flung out/).waitFor();
+      assert(
+        await c.locator(".experiment-verdict").evaluate((el) => el === document.activeElement),
+        "focus did not move to the verdict",
+      );
+      await c.locator(".experiment-science").waitFor();
       await play(800);
       assert(!(await page.getByText(/Run halted/).count()), "the run halted");
     });
@@ -225,6 +257,7 @@ export async function runExperimentTests({ browser, url, step }) {
       const start = await value(c, "rogue-speed");
       assert(start > 1.6 && start < 1.7, `speed / escape at start ${start}`);
       assert(await page.locator("#body-Jupiter-1").isChecked(), "the rogue is not selected");
+      await heldBack(c, /closest approach/);
       await page.locator('input[name="rate"][value="60"]').check();
       await play(4000);
       const mid = await value(c, "rogue-distance");
@@ -236,6 +269,8 @@ export async function runExperimentTests({ browser, url, step }) {
       assert(r > mid && r > 2 * 1.495978707e11, `not receding: ${mid} m then ${r} m`);
       assert(end > 1, `bound after ${s.elapsedS / 86400} days (v / v_esc ${end})`);
       assert(s.bodies.length === 6, "a merge happened");
+      // Past closest approach: the verdict appears by itself.
+      await c.getByText("Your prediction matches the physics").waitFor();
       console.log(
         `  after ${(s.elapsedS / 86400).toFixed(0)} days the rogue is ${(r / 1.495978707e11).toFixed(2)} au out, v / v_esc = ${end.toFixed(2)}`,
       );

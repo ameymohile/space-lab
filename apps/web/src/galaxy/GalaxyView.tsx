@@ -26,6 +26,11 @@ type Props = {
   show: readonly [boolean, boolean];
   /** Sets the default camera distance; a change resets the view. */
   fitKpc: number;
+  /**
+   * Multiplies the camera distance (1 = as set by the user): the page widens the view as the
+   * galaxies separate (TASK-0104). Zoom and Reset view stay relative to it.
+   */
+  scale?: number;
   /** Text for the view's accessible name (time and phase). */
   label: string;
 };
@@ -66,13 +71,13 @@ type Engine = {
  * The two disks as Three.js points, rendered on demand (after each frame and each camera move).
  * Nothing animates by itself; the page decides when frames arrive.
  */
-export function GalaxyView({ frame, show, fitKpc, label }: Props) {
+export function GalaxyView({ frame, show, fitKpc, scale = 1, label }: Props) {
   const wrap = useRef<HTMLDivElement>(null);
   const gl = useRef<HTMLCanvasElement>(null);
   const overlay = useRef<HTMLCanvasElement>(null);
   const engine = useRef<Engine | null>(null);
-  const latest = useRef({ frame, show });
-  latest.current = { frame, show };
+  const latest = useRef({ frame, show, scale });
+  latest.current = { frame, show, scale };
   const [failure, setFailure] = useState<string | null>(null);
 
   useEffect(() => {
@@ -108,8 +113,8 @@ export function GalaxyView({ frame, show, fitKpc, label }: Props) {
     e.draw();
   }, [fitKpc]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: frame and show reach draw() through `latest`.
-  useEffect(() => engine.current?.draw(), [frame, show]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: frame, show and scale reach draw() through `latest`.
+  useEffect(() => engine.current?.draw(), [frame, show, scale]);
 
   const move = (change: (v: typeof VIEW) => void) => {
     const e = engine.current;
@@ -229,7 +234,11 @@ function createEngine(
   host: HTMLDivElement,
   canvas: HTMLCanvasElement,
   labels: HTMLCanvasElement,
-  latest: React.RefObject<{ frame: ViewFrame | null; show: readonly [boolean, boolean] }>,
+  latest: React.RefObject<{
+    frame: ViewFrame | null;
+    show: readonly [boolean, boolean];
+    scale: number;
+  }>,
 ): Engine {
   const context = canvas.getContext("webgl2", { antialias: true });
   const ctx = labels.getContext("2d");
@@ -288,7 +297,7 @@ function createEngine(
   }
 
   function draw() {
-    const { frame, show } = latest.current;
+    const { frame, show, scale } = latest.current;
     const w = host.clientWidth;
     const h = host.clientHeight;
     const ratio = Math.min(2, window.devicePixelRatio || 1);
@@ -315,7 +324,8 @@ function createEngine(
     disks.forEach((d, i) => {
       d.points.visible = frame !== null && show[i] === true;
     });
-    const { azimuth, elevation, distance } = view;
+    const { azimuth, elevation } = view;
+    const distance = view.distance * scale;
     camera.position.set(
       target.x + distance * Math.cos(elevation) * Math.sin(azimuth),
       target.y + distance * Math.sin(elevation),
@@ -325,6 +335,16 @@ function createEngine(
     camera.updateMatrixWorld();
     renderer.render(scene, camera);
 
+    // For tests: the camera distance in use and how many centres land inside the view.
+    host.dataset.cameraDistance = distance.toFixed(1);
+    host.dataset.centresInView = String(
+      frame
+        ? frame.centres.filter((c) => {
+            projected.copy(toThree(c)).project(camera);
+            return Math.abs(projected.x) <= 1 && Math.abs(projected.y) <= 1 && projected.z <= 1;
+          }).length
+        : 0,
+    );
     ctx?.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx?.clearRect(0, 0, width, height);
     if (!frame || !ctx) return;

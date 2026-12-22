@@ -286,9 +286,14 @@ export async function runStellarTests({ browser, url, step }) {
       assert(result.length === 0, `${result.length} axe violation(s)`);
     });
 
-    await step("TASK-0048: “Build this star in the Lab” goes to the App and back", async () => {
-      const link = choose().getByRole("link", { name: "Build this star in the Lab" });
+    await step("TASK-0048: the lab link goes to the App and back", async () => {
+      // TASK-0104 (WALKTHROUGH-0100 M9): the link returns to the current run and says so; the
+      // mass is not carried over, and the text must not promise a fresh inner-system lab.
+      const link = choose().getByRole("link", { name: "Back to the lab (your current run)" });
       assert((await link.getAttribute("href")) === "#/", "build link href");
+      const note = await choose().locator(".star-build").innerText();
+      assert(!/Opens the inner solar system/.test(note), `link note: ${note}`);
+      assert(/not carried over/.test(note), `link note: ${note}`);
       await link.click();
       await page.getByRole("button", { name: /^\W*play$/i }).waitFor({ state: "visible" });
       assert(!(await page.title()).includes("Life of a star"), "title not restored");

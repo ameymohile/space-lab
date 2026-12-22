@@ -13,7 +13,7 @@ import "./wormhole.css";
 // TASK-0059 "Wormholes" (#/wormhole). HYPOTHETICAL: the Ellis wormhole. Three sections in reading
 // order; in-page links use #/wormhole/<section> so they never leave the route.
 export const SECTIONS = [
-  { id: "lensing", label: "Through the throat" },
+  { id: "lensing", label: "Looking into the throat" },
   { id: "shape", label: "Shape" },
   { id: "trip", label: "The trip" },
 ] as const;
@@ -85,7 +85,7 @@ function Lensing({ engine, b0M, setB0 }: Props) {
   return (
     <section className="rel-section wh-section" aria-labelledby="wh-lensing">
       <h2 id="wh-lensing" tabIndex={-1}>
-        Through the throat: two skies
+        Looking into the throat: two skies
       </h2>
       <Hypothetical />
       <p className="rel-model">

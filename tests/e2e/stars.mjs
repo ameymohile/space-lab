@@ -89,6 +89,28 @@ export async function runStarsTests({ browser, url, step, axeSource }) {
       }
     });
 
+    await step("TASK-0104 L3: the Sun's label always wins label space on the map", async () => {
+      // WALKTHROUGH-0100 L3: at the default view the "Sun" label lost the collision contest.
+      for (const viewport of [
+        { width: 1440, height: 1000 },
+        { width: 1280, height: 720 },
+      ]) {
+        const context = await browser.newContext({ viewport, reducedMotion: "reduce" });
+        try {
+          const page = await context.newPage();
+          await page.goto(pageUrl);
+          await heading(page).waitFor();
+          await page.waitForFunction(
+            () => document.querySelector(".stars-canvas")?.getAttribute("data-sun-label") !== null,
+          );
+          const shown = await map(page).getAttribute("data-sun-label");
+          assert(shown === "shown", `Sun label ${shown} at ${viewport.width}×${viewport.height}`);
+        } finally {
+          await context.close();
+        }
+      }
+    });
+
     await step("stars: column buttons sort the table both ways", async () => {
       const { context, page } = await open();
       try {

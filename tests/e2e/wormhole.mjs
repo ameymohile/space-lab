@@ -28,7 +28,9 @@ export async function runWormholeTests({ browser, url, step, axeSource }) {
   page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
 
   const section = (name) => page.getByRole("region", { name });
-  const lensing = () => section(/^through the throat/i);
+  // TASK-0104 (WALKTHROUGH-0100 L2): the observer stops at 3 b₀, so the section is about looking
+  // into the throat, not travelling through it.
+  const lensing = () => section(/^looking into the throat/i);
   const shape = () => section(/^shape/i);
   const trip = () => section(/^the trip/i);
   /** The <dd> after the <dt> whose label starts with `label`, once it has a value. */
@@ -68,6 +70,10 @@ export async function runWormholeTests({ browser, url, step, axeSource }) {
         .getByRole("link", { name: "Wormholes (hypothetical)" });
       assert((await current.getAttribute("aria-current")) === "page", "nav link not current");
       await lensing().waitFor();
+      for (const role of ["heading", "link"]) {
+        const n = await page.getByRole(role, { name: /through the throat/i }).count();
+        assert(n === 0, `a ${role} still promises a trip through the throat`);
+      }
       // The warning at every point of use: the banner and each of the three sections.
       const warnings = await page.getByText(HYPOTHETICAL, { exact: true }).count();
       assert(warnings === 4, `${warnings} copies of the Hypothetical warning`);

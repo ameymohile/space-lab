@@ -1,7 +1,7 @@
 # TASK-0012 Local scenarios: schema, validation, storage
-In review. Owner: **Codex** contributor "persistence". Supervisor: Claude orchestrator. Branch task/0012-persistence, worktree .tools/0012-persistence, base 4eac816.
+In review. Owner: **Codex** contributor "persistence", then **Claude Code** subagent after takeover (see below). Supervisor: Claude orchestrator. Branch task/0012-persistence, worktree .tools/0012-persistence, base 4eac816.
 **Value.** Learners can save, reload, duplicate, export and import experiments, locally and privately.
-**Allowed paths.** apps/web/src/persistence/** (pure TS plus IndexedDB, no React), docs/contracts/scenario-v1.md (draft for orchestrator approval), this file.
+**Allowed paths.** apps/web/src/persistence/** (pure TS plus IndexedDB, no React), docs/contracts/scenario-v1.md (draft for orchestrator approval), this file. At takeover the orchestrator added tests/e2e/persistence-unit.mjs and tests/e2e/ts-hooks.mjs. The hooks file is a byte-identical copy of main's, because this branch predates it.
 ## Acceptance
 - [x] Scenario v1 is a reproducible recipe, not a state dump: `{ schema: "space-lab/scenario", version: 1, name, createdAt, appVersion, preset: number, edits: Edit[], view?: { selected?: string, trueScale?: boolean, guides?: boolean } }`, where Edit = setMass(name, massKg) | addPlanet(orbitM, massKg) | removeBody(name). Use body names, not indices.
 - [x] `parseScenario(unknown): Result` strictly validates untrusted input: types, finite numbers, enum values, max 64 edits, name ≤ 80 chars, file ≤ 64 KiB, unknown keys rejected, and a future version gives a clear "newer version" error. No eval. Errors are user-readable sentences.
@@ -33,3 +33,33 @@ Plan to draft the recipe against Wasm v1.2, implement the pure codec and Indexed
 
 ### Limitations and handoff
 Independent review and contract approval are pending. No integrated UI, worker replay, physical acceptance or real browser privacy/quota settings were tested. The unavailable-storage test used Node without IndexedDB. A malformed or newer saved row makes list reject visibly. The caller should await writes in order. Claude Code should review the draft and coordinate replay against the integrated presets, including recovery after a rejected edit.
+
+## Takeover by Claude Code (2026-12-22)
+Codex hit its usage limit mid-task. Its unverified work was committed as WIP d05bcdf. A Claude Code subagent then became sole writer on this branch, reviewed the WIP and finished the task.
+
+### Review findings fixed
+- `store.ts` imported `./scenario.js`. Node's TS hooks cannot resolve that path, so it now uses an extensionless import like the rest of the app.
+- The store was a singleton bound to the global `indexedDB`. It is now `createIndexedDbStore(factory)`, with the factory injected, so node can test it against a fake. The factory is called inside a try, because reading `indexedDB` can throw SecurityError.
+- One corrupt or newer-version row made `list()` reject and hid every save. `list()` now returns `{ saved, unreadable }`.
+- The store's plain `Error` values are now `StoreError` with a code: `unavailable`, `blocked`, `failed`, `invalid` or `notFound`. An open VersionError (database from a newer app) gets its own message.
+- `migrate` was private. It is now an exported hook, `migrate(value, version)`, and the newer-version check runs before key checks.
+- Unknown keys are rejected on first sight and named in the error. Untrusted text is quoted at no more than 24 characters. Edit errors begin with `Edit N`.
+- Names now reject control characters and lone surrogates. `appVersion` is capped at 32 printable ASCII characters. The WIP cap of 64 KiB was a no-op. `createdAt` must match a strict regex before the calendar check.
+- Added `parseScenarioJson(text)`, which checks the byte cap before `JSON.parse`. `importScenario` now takes any Blob and checks the real byte count after reading, so a lying `size` cannot bypass the cap. Engine errors, such as stack overflow, map to a generic sentence.
+- Replaced `scenario.test.mjs`, which required a tsc build, with `tests/e2e/persistence-unit.mjs`. The new test runs on plain node through ts-hooks and includes an in-memory IDBFactory fake with transactional commit, abort injection, version handling and connection counting.
+
+### Verification (actual)
+- `npx tsc -p tsconfig.json`: exit 0.
+- `npx biome check apps/web/src/persistence tests/e2e/persistence-unit.mjs`: 4 files, no fixes. Only the existing `recommended` deprecation notice.
+- `node tests/e2e/persistence-unit.mjs`: 14/14 pass. Coverage:
+  - v1 round trip through migrate, serialize, export and import
+  - headers, future versions, unknown keys and `__proto__`/`constructor` pollution (checked that `Object.prototype` is untouched)
+  - getters, symbols, Array subclasses and holes
+  - non-finite numbers, `1e400`, the 64 KiB cap counted in UTF-8 bytes, lying sizes, 30,000-deep nesting, invalid UTF-8 and non-JSON
+  - store CRUD, autosave isolation, detached copies, unreadable rows, invalid ids, abort rollback and unavailable or newer databases
+- Real Chrome 159 against tsc-compiled modules: `store.browser.mjs` passed reload, duplicate, autosave and forced-abort rollback on real IndexedDB. The run command is in the file header.
+
+### Open
+- Replay into the worker (a preset command plus name to index resolution) is not built. It depends on TASK-0011 and a worker protocol change. Recovery after a rejected step is the caller's job.
+- The parser does not check physical ranges such as Nova's orbit and mass bounds. The adapter rejects out-of-range values at replay.
+- The contract is still a draft and needs orchestrator approval.

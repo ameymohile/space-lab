@@ -1,4 +1,7 @@
-// Run against the compiled modules with a fresh browser context and no web server.
+// Real-IndexedDB check in Chrome against tsc-compiled modules, no web server. From the worktree:
+//   npx tsc -p tsconfig.json --noEmit false --rootDir apps/web/src --outDir .tools/scenario-test
+//   cp apps/web/src/persistence/store.browser.mjs .tools/scenario-test/persistence/
+//   node .tools/scenario-test/persistence/store.browser.mjs
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
@@ -10,10 +13,16 @@ try {
     const path = new URL(route.request().url()).pathname;
     if (path === "/")
       return route.fulfill({ contentType: "text/html", body: "<title>Storage test</title>" });
-    if (path !== "/scenario.js" && path !== "/store.js") return route.abort();
+    // Compiled store.js keeps the extensionless "./scenario" import.
+    const file = {
+      "/scenario": "scenario.js",
+      "/scenario.js": "scenario.js",
+      "/store.js": "store.js",
+    }[path];
+    if (!file) return route.abort();
     return route.fulfill({
       contentType: "text/javascript",
-      path: fileURLToPath(new URL(`.${path}`, import.meta.url)),
+      path: fileURLToPath(new URL(`./${file}`, import.meta.url)),
     });
   });
   await page.goto("http://localhost/");
@@ -38,7 +47,10 @@ try {
     const { scenarioStore: store } = await import("./store.js");
     return { list: await store.list(), autosave: await store.getAutosave() };
   });
-  assert.deepEqual(saved, { list: [{ id, scenario: recipe }], autosave: recipe });
+  assert.deepEqual(saved, {
+    list: { saved: [{ id, scenario: recipe }], unreadable: [] },
+    autosave: recipe,
+  });
 
   const result = await page.evaluate(
     async ({ id, recipe }) => {
@@ -66,11 +78,12 @@ try {
   assert.deepEqual(result.recovery, { ...recipe, name: "Recovery" });
   assert.equal(result.deleted, undefined);
   assert.equal(result.cleared, undefined);
-  const createdAt = result.list[0].scenario.createdAt;
+  const createdAt = result.list.saved[0].scenario.createdAt;
   assert.notEqual(createdAt, recipe.createdAt);
-  assert.deepEqual(result.list, [
-    { id: result.copyId, scenario: { ...recipe, name: "Copy", createdAt } },
-  ]);
+  assert.deepEqual(result.list, {
+    saved: [{ id: result.copyId, scenario: { ...recipe, name: "Copy", createdAt } }],
+    unreadable: [],
+  });
 
   const failure = await page.evaluate(
     async ({ id, recipe }) => {
@@ -84,15 +97,16 @@ try {
       try {
         await store.put(recipe, id);
       } catch (error) {
-        return { message: error.message, original: await store.get(id) };
+        return { code: error.code, message: error.message, original: await store.get(id) };
       } finally {
         IDBObjectStore.prototype.put = put;
       }
     },
     { id: result.copyId, recipe },
   );
+  assert.equal(failure.code, "failed");
   assert.match(failure.message, /storage failed/);
-  assert.deepEqual(failure.original, result.list[0].scenario);
+  assert.deepEqual(failure.original, result.list.saved[0].scenario);
   console.log(
     `Chrome ${browser.version()} passed storage, reload, duplicate, autosave and rollback checks.`,
   );

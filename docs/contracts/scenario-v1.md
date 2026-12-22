@@ -29,28 +29,44 @@ velocities, elapsed time, worker request IDs or local database keys.
 All fields shown are required except `view` and each of its fields. Only the shown
 fields are allowed for each edit type. Each object rejects unknown keys.
 
-- Use a nonblank name of at most 80 Unicode code points. Preserve spelling and whitespace.
-- `createdAt` is the save creation timestamp in UTC, ending in Z, with seconds and
-  optional three-digit milliseconds. It has no role in simulation time.
-- `appVersion` is the nonblank producing build version. Compatibility dispatch uses
-  the integer schema version. The v1 migration is an identity operation.
-- Preset 0 starts with Sun, Mercury, Venus, Earth and Mars. Preset 1 also includes
-  Moon, Jupiter, Saturn, Uranus, Neptune and Pluto per [Wasm v1.2](wasm-v1.md).
-- Record up to 64 successful edits in order. Mass in kg and orbital radius in m
-  must be positive finite numbers. Names are case-sensitive. Use the body present
-  at that step. Keep the Sun and at least one other body. Adding a planet creates
-  Nova, which can be added again after removal. Selection names a final body.
-- Store only boolean scale and guide flags. Apply the view after successful replay.
+- `name`: nonblank, at most 80 Unicode code points, no control characters (Cc) or unpaired
+  surrogates. Spelling and whitespace are preserved. Display it as text, never as HTML.
+- `createdAt`: UTC timestamp `YYYY-MM-DDTHH:MM:SS[.mmm]Z`, a real calendar date. It plays
+  no part in simulation time.
+- `appVersion`: 1 to 32 printable ASCII characters, the build that wrote the file.
+  Compatibility uses the integer `version`, never `appVersion`.
+- `preset` 0 starts with Sun, Mercury, Venus, Earth and Mars. Preset 1 also has Jupiter,
+  Saturn, Uranus, Neptune, the Moon and Pluto per [Wasm v1.2](wasm-v1.md). Names are exact
+  and case-sensitive.
+- `edits`: at most 64 successful edits, in order. `massKg` and `orbitM` are positive finite
+  SI numbers. Each name must exist at that step. The Sun stays, and at least two bodies
+  remain. `addPlanet` creates `Nova`. Only one can exist at a time, and it can be re-added
+  after removal. The parser does not check physical ranges. The adapter checks them at replay.
+- `view.selected` must name a body that exists after the last edit. `trueScale` and `guides`
+  are booleans. Apply the view after a successful replay.
 
 ## Validation and replay
 
-`parseScenario(unknown)` returns a detached `{ ok: true, value }` or
-`{ ok: false, message }`. A newer version gets a dedicated error even with new fields.
-`importScenario(file)` checks the 65,536-byte cap **before reading**, decodes UTF-8
-strictly, uses JSON.parse and returns a promise of the same result. The cap includes
-file whitespace and also applies to the compact UTF-8 encoding of a validated recipe.
-`requireScenario(value)` throws on invalid input. `exportScenario(scenario)` validates
-and returns an application/json Blob or throws. Display errors and names as text.
+API in `scenario.ts`:
+
+- `parseScenario(unknown): Result` returns either `{ ok: true, value }`, which shares no
+  references with the input, or `{ ok: false, message }`, a user-readable sentence.
+  `requireScenario` does the same check but throws `ScenarioError`.
+- `parseScenarioJson(text)` rejects text over 65,536 UTF-8 bytes before `JSON.parse`. It
+  uses no reviver and no eval.
+- `importScenario(blob)` checks `size` before reading and checks the real byte count again
+  after. It decodes strict UTF-8 (a BOM is allowed), then calls `parseScenarioJson`.
+- `serializeScenario` and `exportScenario` (an `application/json` Blob) validate first and
+  throw rather than emit an invalid file.
+- `migrate(value, version)` is the upgrade hook. It is the identity for v1. A version above
+  the current one fails before key checks with "saved by a newer version of Space Lab".
+
+Untrusted input rules: only plain objects (prototype `Object.prototype` or null) and real
+arrays are accepted. Getters, symbols, holes and extra array keys are rejected without
+being read. Every object rejects unknown keys on first sight, including `__proto__` and
+`constructor`, and the output is built with fixed keys. Error messages quote at most 24
+characters of untrusted text through `JSON.stringify`. Engine errors, such as stack
+overflow, become a generic sentence.
 
 For replay, start with the specified preset defaults while paused. Resolve each
 name against the latest snapshot, issue one worker command and wait for success
@@ -62,20 +78,30 @@ Reproduction assumes the same catalog and model, which can change across builds.
 
 ## Local storage
 
-`scenarioStore` implements `ScenarioStore`. IndexedDB database `space-lab` version 1
-has a single `scenarios` store with inline auto-increment key `id`. Each row is
-`{ id, scenario }`. Manual keys are positive integers. The string key `"autosave"`
-is reserved for recovery. Names need not be unique.
+`createIndexedDbStore(factory = () => globalThis.indexedDB)` returns a `ScenarioStore`.
+`scenarioStore` is the app instance. The database is `space-lab` version 1, with one store,
+`scenarios`, using inline auto-increment key `id`. Rows are `{ id, scenario }`. Manual keys
+are positive safe integers. The string key `"autosave"` is the recovery slot. Names need
+not be unique. A future store in this database needs a coordinated version bump.
 
-- `put(scenario)` creates a manual save. `put(scenario, id)` upserts that ID.
-  Both resolve to the key. Importing a file alone writes nothing.
-- `list()` returns manual rows in key order. `get(id)` returns a recipe or
-  `undefined`. `delete(id)` removes only that manual save.
-- `duplicate(id, name)` reads the source and inserts an independent copy with
-  a new creation timestamp and key. Missing sources reject.
-- `saveAutosave(scenario)` replaces the recovery slot. `getAutosave()` returns its
-  recipe or `undefined`. `clearAutosave()` clears only that slot.
+- `put(scenario, id?)` inserts, or upserts when given an id, and resolves to the id.
+  Validation and detaching happen synchronously at the call.
+- `list()` resolves to `{ saved, unreadable }`. `saved` holds manual rows in id order.
+  `unreadable` holds `{ id, message }` for each row that fails validation, such as a corrupt
+  row or one written by a newer app. One bad row never hides the others. They can be deleted.
+- `get(id)` returns a recipe or `undefined`. `delete(id)` removes only that manual save.
+- `duplicate(id, name)` makes an independent copy with a new key and a new `createdAt`.
+  If the source is missing it rejects with `notFound`.
+- `saveAutosave`, `getAutosave` and `clearAutosave` touch only the recovery slot.
 
-Validate on read and before write. Await each operation and report rejections.
-Writes resolve only after transaction completion. If storage is blocked or fails,
-offer file export. No automatic fallback or remote synchronization.
+Every rejection is a `StoreError` with a sentence and a `code`:
+
+- `unavailable`: there is no IndexedDB, access throws, or open fails (private mode). The UI
+  offers file export.
+- `blocked`: another tab holds an older connection.
+- `failed`: the transaction aborted (quota) or the database is from a newer app.
+- `invalid`: a bad id, a bad recipe on write, or an unreadable row on get.
+- `notFound`: the source of a duplicate is missing.
+
+Writes resolve only after the transaction commits, and each operation opens and closes its
+own connection. There is no automatic fallback and no remote sync.

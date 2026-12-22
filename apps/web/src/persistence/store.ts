@@ -1,11 +1,31 @@
-import { requireScenario, type Scenario } from "./scenario.js";
+// Local scenario storage. The IndexedDB factory is injected so the logic runs against a fake in
+// node (tests/e2e/persistence-unit.mjs). Rows are untrusted on read and validated both ways.
+import { requireScenario, type Scenario, ScenarioError } from "./scenario";
 
-type SavedScenario = { id: number; scenario: Scenario };
+export type SavedScenario = { id: number; scenario: Scenario };
+/** A stored row that no longer validates (corrupt, or saved by a newer app). Kept, not hidden. */
+export type UnreadableScenario = { id: number; message: string };
+export type ScenarioList = { saved: SavedScenario[]; unreadable: UnreadableScenario[] };
+
+export type StoreErrorCode = "unavailable" | "blocked" | "failed" | "invalid" | "notFound";
+
+/** Every store rejection. `message` is a user-readable sentence; `code` drives the UI choice. */
+export class StoreError extends Error {
+  override name = "StoreError";
+  readonly code: StoreErrorCode;
+  constructor(code: StoreErrorCode, message: string, options?: { cause?: unknown }) {
+    super(message, options);
+    this.code = code;
+  }
+}
 
 export interface ScenarioStore {
-  list(): Promise<SavedScenario[]>;
+  /** Manual saves in id order, plus rows that fail validation. Excludes the autosave slot. */
+  list(): Promise<ScenarioList>;
   get(id: number): Promise<Scenario | undefined>;
+  /** Insert (no id) or upsert (id). Resolves to the id only after the transaction commits. */
   put(scenario: Scenario, id?: number): Promise<number>;
+  /** Independent copy under a new id, new name and new createdAt. */
   duplicate(id: number, name: string): Promise<number>;
   delete(id: number): Promise<void>;
   getAutosave(): Promise<Scenario | undefined>;
@@ -13,104 +33,179 @@ export interface ScenarioStore {
   clearAutosave(): Promise<void>;
 }
 
-const STORE = "scenarios";
-const AUTOSAVE = "autosave";
+export const DB_NAME = "space-lab";
+export const DB_VERSION = 1;
+export const STORE_NAME = "scenarios";
+export const AUTOSAVE_KEY = "autosave";
+
 const UNAVAILABLE =
-  "Local storage is unavailable. Check browser privacy settings or export a JSON file.";
+  "Local storage is unavailable, for example in a private window. Export a JSON file instead.";
+const FAILED = "Local storage failed. Check free disk space and browser permissions.";
 
-function openDatabase(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    try {
-      const request = indexedDB.open("space-lab", 1);
-      let blocked = false;
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore(STORE, { keyPath: "id", autoIncrement: true });
-      };
-      request.onblocked = () => {
-        blocked = true;
-        reject(new Error("Close other Space Lab tabs and try again."));
-      };
-      request.onerror = () => reject(new Error(UNAVAILABLE, { cause: request.error }));
-      request.onsuccess = () => {
-        if (blocked) request.result.close();
-        else resolve(request.result);
-      };
-    } catch (cause) {
-      reject(new Error(UNAVAILABLE, { cause }));
-    }
-  });
-}
+type Key = number | typeof AUTOSAVE_KEY;
 
-async function transact<T>(
-  mode: IDBTransactionMode,
-  run: (store: IDBObjectStore) => IDBRequest<T>,
-): Promise<T> {
-  const db = await openDatabase();
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const transaction = db.transaction(STORE, mode);
-      const request = run(transaction.objectStore(STORE));
-      // A successful request can still roll back, for example when quota runs out.
-      transaction.oncomplete = () => resolve(request.result);
-      transaction.onabort = () => reject(transaction.error);
-    });
-  } catch (cause) {
-    throw new Error("Local storage failed. Check available space and browser permissions.", {
-      cause,
-    });
-  } finally {
-    db.close();
+function savedId(id: unknown): number {
+  if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) {
+    throw new StoreError("invalid", "Choose a valid saved scenario.");
   }
-}
-
-function manualId(id: number): number {
-  if (!Number.isSafeInteger(id) || id < 1) throw new Error("Choose a valid saved scenario.");
   return id;
 }
 
-async function get(id: number | typeof AUTOSAVE) {
-  const row = await transact("readonly", (store) => store.get(id));
-  return row === undefined ? undefined : requireScenario(row.scenario);
+function validated(scenario: unknown): Scenario {
+  try {
+    return requireScenario(scenario);
+  } catch (error) {
+    if (error instanceof ScenarioError) throw new StoreError("invalid", error.message);
+    throw error;
+  }
 }
 
-async function put(scenario: Scenario, id?: number) {
-  const copy = requireScenario(scenario);
-  if (id !== undefined) manualId(id);
-  const key = await transact("readwrite", (store) =>
-    id === undefined ? store.add({ scenario: copy }) : store.put({ id, scenario: copy }),
-  );
-  return manualId(Number(key));
+/** A row's recipe, or the reason it cannot be used. Rows are `{ id, scenario }`. */
+function readRow(row: unknown): Scenario {
+  const scenario =
+    row !== null && typeof row === "object" ? (row as { scenario?: unknown }).scenario : undefined;
+  return validated(scenario);
 }
 
-export const scenarioStore: ScenarioStore = {
-  async list() {
-    // IndexedDB sorts string keys after all numbers. Exclude the autosave slot.
-    const rows = await transact("readonly", (store) =>
-      store.getAll(IDBKeyRange.upperBound(Infinity)),
+export function createIndexedDbStore(
+  factory: () => IDBFactory | undefined = () => globalThis.indexedDB,
+): ScenarioStore {
+  function open(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      let request: IDBOpenDBRequest;
+      try {
+        // Even reading `indexedDB` can throw (SecurityError) in sandboxed contexts.
+        const idb = factory();
+        if (!idb) throw new Error("IndexedDB is not defined");
+        request = idb.open(DB_NAME, DB_VERSION);
+      } catch (cause) {
+        reject(new StoreError("unavailable", UNAVAILABLE, { cause }));
+        return;
+      }
+      let settled = false;
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: "id", autoIncrement: true });
+        }
+      };
+      request.onblocked = () => {
+        settled = true;
+        reject(new StoreError("blocked", "Close other Space Lab tabs, then try again."));
+      };
+      request.onerror = () => {
+        if (settled) return;
+        settled = true;
+        const cause = request.error;
+        reject(
+          cause?.name === "VersionError"
+            ? new StoreError(
+                "failed",
+                "Saved scenarios were written by a newer version of Space Lab.",
+                { cause },
+              )
+            : new StoreError("unavailable", UNAVAILABLE, { cause }),
+        );
+      };
+      request.onsuccess = () => {
+        const db = request.result;
+        if (settled) {
+          db.close();
+          return;
+        }
+        settled = true;
+        db.onversionchange = () => db.close();
+        resolve(db);
+      };
+    });
+  }
+
+  async function transact<T>(
+    mode: IDBTransactionMode,
+    run: (store: IDBObjectStore) => IDBRequest<T>,
+  ): Promise<T> {
+    const db = await open();
+    try {
+      return await new Promise<T>((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAME, mode);
+        const request = run(transaction.objectStore(STORE_NAME));
+        // A successful request can still roll back (quota), so resolve on commit only.
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onabort = () => reject(transaction.error ?? request.error);
+      });
+    } catch (cause) {
+      if (cause instanceof StoreError) throw cause;
+      throw new StoreError("failed", FAILED, { cause });
+    } finally {
+      db.close();
+    }
+  }
+
+  async function read(key: Key): Promise<Scenario | undefined> {
+    const row = await transact<unknown>("readonly", (store) => store.get(key));
+    if (row === undefined) return undefined;
+    try {
+      return readRow(row);
+    } catch (error) {
+      if (!(error instanceof StoreError)) throw error;
+      const label = key === AUTOSAVE_KEY ? "The autosaved scenario" : `Saved scenario ${key}`;
+      throw new StoreError("invalid", `${label} cannot be opened. ${error.message}`);
+    }
+  }
+
+  async function put(scenario: Scenario, id?: number): Promise<number> {
+    // Validate (and detach) before the async gap so later caller mutation cannot leak in.
+    const copy = validated(scenario);
+    const key = id === undefined ? undefined : savedId(id);
+    const stored = await transact("readwrite", (store) =>
+      key === undefined ? store.add({ scenario: copy }) : store.put({ id: key, scenario: copy }),
     );
-    return rows.map((row) => ({ id: manualId(row.id), scenario: requireScenario(row.scenario) }));
-  },
-  async get(id) {
-    return get(manualId(id));
-  },
-  put,
-  async duplicate(id, name) {
-    const scenario = await get(manualId(id));
-    if (!scenario) throw new Error("The saved scenario could not be found.");
-    return put({ ...scenario, name, createdAt: new Date().toISOString() });
-  },
-  async delete(id) {
-    const key = manualId(id);
-    await transact("readwrite", (store) => store.delete(key));
-  },
-  getAutosave() {
-    return get(AUTOSAVE);
-  },
-  async saveAutosave(scenario) {
-    const copy = requireScenario(scenario);
-    await transact("readwrite", (store) => store.put({ id: AUTOSAVE, scenario: copy }));
-  },
-  async clearAutosave() {
-    await transact("readwrite", (store) => store.delete(AUTOSAVE));
-  },
-};
+    return savedId(stored);
+  }
+
+  return {
+    async list() {
+      const rows = await transact<unknown[]>("readonly", (store) => store.getAll());
+      const result: ScenarioList = { saved: [], unreadable: [] };
+      for (const row of rows) {
+        const id = row !== null && typeof row === "object" ? (row as { id?: unknown }).id : null;
+        // Skip the autosave slot and anything without a manual key.
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+        try {
+          result.saved.push({ id, scenario: readRow(row) });
+        } catch (error) {
+          if (!(error instanceof StoreError)) throw error;
+          result.unreadable.push({ id, message: error.message });
+        }
+      }
+      return result;
+    },
+    async get(id) {
+      return read(savedId(id));
+    },
+    // An async function validates synchronously, before the caller can mutate its argument.
+    put,
+    async duplicate(id, name) {
+      const source = await read(savedId(id));
+      if (!source) throw new StoreError("notFound", "That saved scenario no longer exists.");
+      return put({ ...source, name, createdAt: new Date().toISOString() });
+    },
+    async delete(id) {
+      const key = savedId(id);
+      await transact("readwrite", (store) => store.delete(key));
+    },
+    getAutosave() {
+      return read(AUTOSAVE_KEY);
+    },
+    async saveAutosave(scenario) {
+      const copy = validated(scenario);
+      await transact("readwrite", (store) => store.put({ id: AUTOSAVE_KEY, scenario: copy }));
+    },
+    async clearAutosave() {
+      await transact("readwrite", (store) => store.delete(AUTOSAVE_KEY));
+    },
+  };
+}
+
+/** The app's store, bound lazily to the browser's IndexedDB. */
+export const scenarioStore: ScenarioStore = createIndexedDbStore();

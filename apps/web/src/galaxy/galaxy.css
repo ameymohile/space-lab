@@ -1,0 +1,84 @@
+/* TASK-0058 "Galaxy collisions". Layout, fields and facts come from relativity/relativity.css,
+   preset buttons from stellar/stellar.css, tokens from styles.css. Nothing here animates. */
+
+.gal-model {
+  max-width: 75ch;
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border-left: 3px solid var(--accent);
+  background: var(--ink);
+  font-size: 0.875rem;
+}
+
+.gal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: var(--s6);
+  align-items: start;
+}
+
+.gal-stage,
+.gal-view {
+  display: grid;
+  gap: var(--s2);
+}
+
+.gal-canvas {
+  aspect-ratio: 16 / 10;
+  max-height: 70vh;
+  cursor: grab;
+  touch-action: none;
+}
+
+.gal-canvas:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.gal-tools,
+.gal-transport,
+.gal-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.gal-legend legend {
+  width: 100%;
+  margin-bottom: var(--s1);
+}
+
+.gal-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 32px;
+  margin-right: var(--s4);
+}
+
+.gal-toggle input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+}
+
+.gal-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  gap: var(--s4) var(--s6);
+}
+
+@media (max-width: 900px), (max-width: 56.25em) {
+  .gal-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .gal-toggle {
+    min-height: 44px;
+  }
+}

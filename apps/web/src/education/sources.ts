@@ -275,3 +275,26 @@ export const massiveStarDeaths: Source = {
   url: "https://openstax.org/books/astronomy-2e/pages/23-2-evolution-of-massive-stars-an-explosive-finish",
   accessed: "2026-12-22",
 };
+
+// TASK-0058 "Galaxy collisions".
+export const toomre1972: Source = {
+  title: "Toomre & Toomre (1972), Galactic Bridges and Tails, ApJ 178, 623",
+  publisher: "The Astrophysical Journal (DOI 10.1086/151823)",
+  url: "https://doi.org/10.1086/151823",
+  accessed: "2026-12-22",
+};
+
+export const vanDerMarel2012: Source = {
+  title:
+    "van der Marel et al. (2012), The M31 Velocity Vector. III. Future Milky Way–M31–M33 Orbital Evolution, Merging, and Fate of the Sun, ApJ 753, 9",
+  publisher: "arXiv (1205.6865)",
+  url: "https://arxiv.org/abs/1205.6865",
+  accessed: "2026-12-22",
+};
+
+export const nasaMilkyWayAndromeda: Source = {
+  title: "NASA's Hubble Shows Milky Way is Destined for Head-On Collision (31 May 2012)",
+  publisher: "NASA",
+  url: "https://science.nasa.gov/missions/hubble/nasas-hubble-shows-milky-way-is-destined-for-head-on-collision/",
+  accessed: "2026-12-22",
+};

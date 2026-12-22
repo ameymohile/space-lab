@@ -11,6 +11,7 @@
 #![deny(unsafe_code)]
 
 mod astro;
+pub mod galaxy;
 mod horizons;
 pub mod lab;
 pub mod overlays;
@@ -368,4 +369,7 @@ mod exports {
 
 pub use astro::*;
 pub use exports::*;
+pub use galaxy::{
+    gal_centre, gal_count, gal_energy_drift, gal_positions_ptr, gal_reset, gal_step, gal_time_myr,
+};
 pub use rel::*;

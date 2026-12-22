@@ -141,6 +141,12 @@ const gates = [
     fn: nodeTest("tests/e2e/stellar-unit.mjs"),
   },
   {
+    id: "galaxy-unit",
+    name: "galaxy worker against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/galaxy-unit.mjs"),
+  },
+  {
     id: "vite-build",
     name: "vite build",
     after: ["tsc"],

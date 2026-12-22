@@ -1,0 +1,5 @@
+# TASK-0112: independent review — UI, accessibility, performance (Codex)
+Base: 8a9c67e. Reviewer: Codex. Branch review/0112-ui, worktree .tools/0112-ui. Review only: change no product code.
+Scope (diff 527cff3..8a9c67e): TASK-0099 (nav preload, education split), TASK-0101 (readout identity, host-chain distances, merge drift note), TASK-0102 (merge notice overlay, layout, fit insets, legend), TASK-0104 (What-if verdict gating, galaxy playback/camera, star map Sun label), TASK-0105 (click hold in LabsNav, library status, redo view), TASK-0106 (App wiring, auto-pause note).
+Look for: WCAG 2.2 AA regressions (focus, live regions, target size, reflow 320 px, reduced motion), wrong or misleading text (science honesty), race conditions (nav hold, autosave), layout breakage at 1280×720/1440×900/390×844, perf budget claims. Use installed Chrome via playwright-core against vite preview (see tests/e2e/smoke.mjs) to reproduce.
+Output: docs/reviews/CODEX-0112.md — findings ranked High/Medium/Low with file:line, reproduction, suggested fix; then what is solid. One commit. No push.

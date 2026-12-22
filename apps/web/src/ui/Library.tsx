@@ -113,6 +113,11 @@ export function useLibrary(deps: LibraryDeps) {
   // edit, so the partial run never replaces the session being restored. "failed" becomes the
   // recipe rev of the partial run when the autosave effect next runs.
   const autosaveHeld = useRef<"failed" | number | null>(null);
+  const revRef = useRef(recipe.rev);
+  revRef.current = recipe.rev;
+  // CLAUDE-0069 L2: a failed autosave is reported unless a newer one has already succeeded.
+  const autosaveGen = useRef(0);
+  const autosaveOkGen = useRef(0);
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const replaying = progress !== null;
@@ -149,10 +154,13 @@ export function useLibrary(deps: LibraryDeps) {
       try {
         const saved = await store.getAutosave();
         if (cancelled) return;
-        setCheckedStore(store);
         if (saved && (saved.edits.length > 0 || saved.preset !== 0)) {
+          // CLAUDE-0069 L1: edits made while the read was pending wait for the next change, so
+          // the slot still holds the session the banner offers.
+          if (autosaveHeld.current === null) autosaveHeld.current = revRef.current;
           setOffer(saved);
         }
+        setCheckedStore(store);
       } catch (error) {
         if (cancelled) return;
         if (error instanceof StoreError && error.code === "invalid") {
@@ -160,7 +168,10 @@ export function useLibrary(deps: LibraryDeps) {
           // Hold autosave, so the first edit does not overwrite a save from a newer version.
           setAutosaveOff({ kind: "unreadable", reason: error.message });
         } else {
-          setAutosaveOff({ kind: "readFailed", reason: errorText(error) });
+          setAutosaveOff({
+            kind: "readFailed",
+            reason: `${errorText(error)} Reload the page to check the autosave again.`,
+          });
         }
       }
     })();
@@ -236,14 +247,18 @@ export function useLibrary(deps: LibraryDeps) {
       }
       return;
     }
-    // The transaction can finish after a later edit has already posted its own warning.
+    // The transaction can finish after a later edit has already posted its own warning, so a
+    // stale success leaves the notice alone. A failure is still reported (CLAUDE-0069 L2).
     let stale = false;
+    const gen = ++autosaveGen.current;
     store.saveAutosave(scenario.value).then(
       () => {
+        autosaveOkGen.current = Math.max(autosaveOkGen.current, gen);
         if (!stale) setAutosaveOff((now) => (now?.kind === "recipe" ? null : now));
       },
       (error: unknown) => {
-        if (!stale) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
+        if (!live.current || autosaveOkGen.current > gen) return;
+        setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
       },
     );
     return () => {
@@ -289,14 +304,14 @@ export function useLibrary(deps: LibraryDeps) {
         say(`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
       } else {
         autosaveHeld.current = "failed";
+        // The engine's "The run is unchanged." describes the refused step only; with earlier
+        // steps applied the run has changed, so say what the run holds instead.
+        const reason = outcome.message.replace(/\s*The run is unchanged\.$/, "");
         const kept =
           outcome.applied === 0
             ? "The previous run is unchanged."
-            : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
-        say(
-          `Stopped at step ${outcome.step} of ${outcome.steps}. ${outcome.message} ${kept}`,
-          true,
-        );
+            : `That step was not applied. The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
+        say(`Stopped at step ${outcome.step} of ${outcome.steps}. ${reason} ${kept}`, true);
       }
       // A banner that started the load is gone; keep focus somewhere meaningful.
       if (!document.activeElement || document.activeElement === document.body) {

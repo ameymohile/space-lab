@@ -6,6 +6,8 @@
 //   autosave succeeds, and the last good autosave is not touched.
 // - #4: an autosave this build cannot open (a newer version) is kept until the learner lets
 //   autosave replace it.
+// - TASK-0069 and its review (CLAUDE-0069 L1–L4): autosave waits for the startup slot read, keeps
+//   an offered session until the next change, survives Retry, and still reports a failed save.
 
 const INSTRUMENT = () => {
   window.__sent = [];
@@ -20,9 +22,11 @@ const INSTRUMENT = () => {
 
 // Intercept just the first autosave transaction. Delay delivery to the UI, not the
 // commit itself, so the test can inspect the real slot while the UI is waiting.
+// "get"/"put": hold the completion. "abort": abort the read. "put-abort": abort the write (it
+// never commits) and hold delivery of the abort.
 const interceptSlot = (mode) => {
   const proto = IDBObjectStore.prototype;
-  const method = mode === "put" ? "put" : "get";
+  const method = mode.startsWith("put") ? "put" : "get";
   const original = proto[method];
   proto[method] = function (arg) {
     const request = original.call(this, arg);
@@ -32,14 +36,16 @@ const interceptSlot = (mode) => {
     if (mode === "abort") {
       tx.abort();
     } else {
+      const type = mode === "put-abort" ? "abort" : "complete";
       tx.addEventListener(
-        "complete",
+        type,
         (event) => {
           event.stopImmediatePropagation();
-          window.releaseSlot = () => tx.oncomplete(event);
+          window.releaseSlot = () => (type === "abort" ? tx.onabort(event) : tx.oncomplete(event));
         },
         true,
       );
+      if (mode === "put-abort") tx.abort();
     }
     return request;
   };
@@ -237,6 +243,10 @@ export async function runReviewAppFixTests({ browser, url, step }) {
       await button(page, "Let autosave replace it").click();
       await waitLive(page, /^Autosave is on\./);
       assert((await notice.count()) === 0, "the notice stayed");
+      // CLAUDE-0069 L3: the click itself writes nothing; the next change does.
+      await page.waitForTimeout(500);
+      row = await autosaveRow(page);
+      assert(row?.scenario?.version === 3, `the click replaced the save: ${JSON.stringify(row)}`);
       await removeBody(page, "Mars");
       await page.waitForFunction(() => document.querySelector("#body-Mars") === null, null);
       for (let t = 0; t < 30; t++) {
@@ -270,6 +280,29 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }
   });
 
+  await step("CLAUDE-0069 L1: an edit during the read keeps the offered session", async () => {
+    const saved = recipe("Kept", 2, [{ type: "removeBody", name: "Mars" }]);
+    const { context, page, errors } = await open([{ id: "autosave", scenario: saved }], "get");
+    try {
+      await page.waitForFunction(() => !!window.releaseSlot);
+      await removeBody(page, "Mercury");
+      await page.evaluate(() => window.releaseSlot());
+      await button(page, "Restore last session").waitFor();
+      await page.waitForTimeout(500); // autosave is asynchronous (IndexedDB)
+      let row = await autosaveRow(page);
+      assert(row.scenario.name === "Kept", `replaced the offered session: ${row.scenario.name}`);
+      await button(page, "Dismiss").click();
+      await waitLive(page, /^Last session dismissed\. It is replaced after your next change\./);
+      await removeBody(page, "Venus");
+      row = { scenario: await waitForSaved(page, 2) };
+      const names = row.scenario.edits.map((e) => e.name).join(",");
+      assert(names === "Mercury,Venus", `autosaved edits ${names}`);
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
   await step("TASK-0069 H1: an aborted read keeps autosave off", async () => {
     const saved = recipe("Kept", 2, [{ type: "removeBody", name: "Mars" }]);
     const { context, page, errors } = await open([{ id: "autosave", scenario: saved }], "abort");
@@ -279,7 +312,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
       assert((await autosaveRow(page)).scenario.name === "Kept", "wrote after read failure");
       await page
         .locator(".lib-autosave-off")
-        .getByText(/Local storage failed/)
+        .getByText(/Local storage failed.* Reload the page to check the autosave again\./)
         .waitFor();
       assert(errors.length === 0, errors.join(" | "));
     } finally {
@@ -320,6 +353,31 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }
   });
 
+  await step("CLAUDE-0069 L4: Retry after a failed replay clears the old hold", async () => {
+    const broken = recipe("Broken", 2, [{ type: "addPlanet", orbitM: 1e16, massKg: 6e24 }]);
+    const { context, page, errors } = await open([{ id: 1, scenario: broken }]);
+    try {
+      await button(page, "Load Broken").click();
+      const status = page.locator("#library-status");
+      await status.getByText(/^Stopped at step 2 of 2\./).waitFor();
+      const text = await status.textContent();
+      assert(!/unchanged/.test(text), `a partial run said unchanged: ${text}`);
+      assert(/That step was not applied\. The run holds the first 1 of 2 steps/.test(text), text);
+      await page.evaluate(() => window.failWorker());
+      await button(page, /^Retry$/)
+        .first()
+        .click();
+      await page.locator("#play-button:enabled").waitFor();
+      await afterPaint(page);
+      await removeBody(page, "Mercury"); // rev 1 on the new engine, as the old hold was
+      const next = await waitForSaved(page, 1);
+      assert(next.edits[0].name === "Mercury", `wrong recipe after Retry: ${JSON.stringify(next)}`);
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
   const testLimit = async (delay) => {
     const edits = Array.from({ length: 64 }, (_, i) => ({
       type: "setMass",
@@ -328,7 +386,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }));
     const { context, page, errors } = await open(
       [{ id: 1, scenario: recipe("Sixty-four", 2, edits) }],
-      delay ? "put" : undefined,
+      delay || undefined,
     );
     try {
       await button(page, "Load Sixty-four").click();
@@ -338,11 +396,23 @@ export async function runReviewAppFixTests({ browser, url, step }) {
         { timeout: 90_000 },
       );
       if (delay) await page.waitForFunction(() => !!window.releaseSlot);
-      await waitForSaved(page, 64);
+      if (delay !== "put-abort") await waitForSaved(page, 64);
       await removeBody(page, "Mercury"); // change 65
       const notice = page.locator(".lib-autosave-off");
       await notice.getByText(/^Autosave is off: This run has more than 64 changes/).waitFor();
       assert(/Autosave is off: This run has more than 64 changes/.test(await live(page)), "unsaid");
+      if (delay === "put-abort") {
+        // CLAUDE-0069 L2: the failed save of edit 64 is still reported after edit 65.
+        await page.evaluate(() => window.releaseSlot());
+        await page
+          .locator("#library-status")
+          .getByText(/^Autosave failed\./)
+          .waitFor();
+        assert(await notice.isVisible(), "the 64-change notice went away");
+        assert((await autosaveRow(page)) === null, "the aborted save was stored");
+        assert(errors.length === 0, errors.join(" | "));
+        return;
+      }
       if (delay) {
         await page.evaluate(() => window.releaseSlot());
         await afterPaint(page);
@@ -361,5 +431,8 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }
   };
   await step("CODEX-APP-M1c #2: autosave past 64 changes says it is off", () => testLimit(false));
-  await step("TASK-0069 M3: a late save keeps the current warning", () => testLimit(true));
+  await step("TASK-0069 M3: a late save keeps the current warning", () => testLimit("put"));
+  await step("CLAUDE-0069 L2: a failed save is reported after a newer edit", () =>
+    testLimit("put-abort"),
+  );
 }

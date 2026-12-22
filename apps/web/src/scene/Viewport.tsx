@@ -10,6 +10,7 @@ import {
   useState,
 } from "react";
 import type { Placement, Vec3, ViewportProps } from "../model";
+import { previewOrbitText, previewOrbitWord } from "../ui/builderFlow";
 import type { Aim } from "./aim";
 import { conicPoints } from "./conic";
 import { textScale } from "./labels";
@@ -87,11 +88,7 @@ function velocityText(s: Solution) {
 }
 // The short announcement after a burst of arrow presses: distance or speed, and the orbit kind.
 function orbitWord(s: Solution) {
-  if (!s.hostName) return "";
-  if (s.inside) return `, inside ${s.hostName}`;
-  if (!s.conic) return ", no preview";
-  if (!s.conic.bound) return ", escapes";
-  return s.conic.kind === "circle" ? ", circle" : `, ellipse e ${s.conic.e.toFixed(2)}`;
+  return previewOrbitWord(s);
 }
 function briefText(c: Cursor, s: Solution, velocity: boolean) {
   if (velocity) {
@@ -102,14 +99,7 @@ function briefText(c: Cursor, s: Solution, velocity: boolean) {
   return `${distanceText(s.distanceM)} from ${s.hostName}${orbitWord(s)}`;
 }
 function orbitText(s: Solution) {
-  const c = s.conic;
-  if (!s.hostName) return "No host: free placement, no preview";
-  if (s.inside) return `Inside ${s.hostName}: move the cursor out`;
-  if (!c) return "No preview (radial or invalid state)";
-  const inside = c.periapsisM <= s.hostRadiusM ? `; periapsis inside ${s.hostName}` : "";
-  if (c.bound)
-    return `${c.kind === "circle" ? "circle" : "ellipse"}, e ${c.e.toFixed(3)}, periapsis ${au(c.periapsisM)} au, apoapsis ${au(c.apoapsisM)} au${inside}`;
-  return `escapes (${c.kind}, e ${c.e.toFixed(3)}, periapsis ${au(c.periapsisM)} au)${inside}`;
+  return previewOrbitText(s);
 }
 
 // Camera changes are applied instantly (no easing), so the view already respects

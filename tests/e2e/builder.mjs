@@ -156,6 +156,57 @@ export async function runBuilderTests({ browser, url, step }) {
       assert(/cancelled/i.test(await live()), "cancel not announced");
     });
 
+    await step(
+      "builder: a binary warns about a wide S-type orbit and announces an escape (TASK-0103 M2)",
+      async () => {
+        if (!ok) throw new Error("skipped: an earlier builder step failed");
+        // The star form is still open from the Escape step.
+        await button(/^Add Sun-like star at these coordinates/).click();
+        await waitLive(/Star 1 added/);
+        await button("Add a companion star…").click();
+        await page.getByRole("radio", { name: /Sun-like star/ }).check();
+        await page.getByLabel("Separation in au").fill("1");
+        await button("Add companion and restart").click();
+        await waitLive(/Star 2/);
+        await button("Add a planet, moon or small body…").click();
+        await page.getByLabel("Body", { exact: true }).selectOption({ label: "Earth" });
+        await page.getByLabel("Orbits", { exact: true }).selectOption({ label: "Star 1 (star)" });
+        const orbit = page.getByLabel(/^Circular orbit radius in au/);
+        await orbit.fill("0.2");
+        assert((await page.locator(".build-warning").count()) === 0, "warning at 0.2 au");
+        await orbit.fill("1");
+        const warning = page.locator(".build-warning");
+        await warning.waitFor();
+        const text = await warning.innerText();
+        assert(/^Warning: Star 2 is 1 au from Star 1\./.test(text), `warning: ${text}`);
+        assert(/about a third/.test(text) && /Holman & Wiegert 1999/.test(text), text);
+        // Read with the field: the hint is part of its description.
+        const described = await orbit.getAttribute("aria-describedby");
+        const hintId = await warning.evaluate((el) => el.closest("[id]")?.id ?? "");
+        assert(
+          described?.split(" ").includes(hintId),
+          `aria-describedby ${described} lacks ${hintId}`,
+        );
+        await button("Place on circular orbit at 1 au").click();
+        await waitLive(/Earth 1 added/);
+        // A real engine scan puts this escape at about 40 simulated days.
+        await page
+          .getByRole("group", { name: /^Rate, simulated time per real second/ })
+          .getByRole("radio", { name: /^20 days\/s/ })
+          .check();
+        await page.locator("#play-button").click();
+        await page.waitForFunction(
+          () =>
+            [...document.querySelectorAll('.sr-only[aria-live="polite"]')].some((n) =>
+              /Earth 1 is no longer bound to any star/.test(n.textContent ?? ""),
+            ),
+          null,
+          { timeout: 20_000 },
+        );
+        await button(/^\W*pause$/i).click();
+      },
+    );
+
     await step("builder: no console errors", async () => {
       assert(errors.length === 0, errors.join(" | "));
     });

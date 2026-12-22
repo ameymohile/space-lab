@@ -151,6 +151,7 @@ async function boot() {
       state = reducer(state, { type: "transport", action: "pause" });
       send({ type: "pause" });
     },
+    rate: (daysPerS) => send({ type: "setRate", daysPerS }),
   };
   send({ type: "init" });
   await flush();
@@ -348,4 +349,248 @@ test("#6 black hole replaced by a black hole: parser and engine agree (review t5
     ],
   });
   assert.ok(clash.ok, clash.message);
+});
+
+// TASK-0103 (WALKTHROUGH-0100 M2, M3): builder help for binaries and placement.
+const flow = await import("../../apps/web/src/ui/builderFlow.ts");
+const AU_M = 1.495978707e11;
+const G = 6.6743e-11;
+const historyOf = (h) => h.state.recipe.history.map((e) => e.type);
+/** Runs at `daysPerS` until `until(snapshot)` or `days` simulated days; returns the elapsed days. */
+async function runUntil(h, daysPerS, days, until) {
+  h.sim.rate(daysPerS);
+  h.sim.play();
+  await h.flush();
+  let elapsed = 0;
+  for (let i = 0; i < 2000 && elapsed < days; i++) {
+    await h.tick(5);
+    elapsed = h.state.snapshot.elapsedS / 86400;
+    if (until(h.state.snapshot)) break;
+  }
+  h.sim.pause();
+  await h.flush();
+  return elapsed;
+}
+async function binary(h) {
+  assert.ok((await h.sim.loadPreset(preset(h, "Empty space"))).ok);
+  const sunLike = h.state.starKinds.find((k) => k.id === 1);
+  assert.ok((await h.sim.addStar(sunLike, [0, 0, 0], [0, 0, 0])).ok);
+  assert.ok((await h.sim.addCompanion(sunLike, 0, AU_M)).ok);
+  return h.state.templates.find((t) => t.id === 2); // Earth
+}
+
+function sameState(a, b) {
+  assert.deepEqual(
+    a.map((row) => row[0]),
+    b.map((row) => row[0]),
+  );
+  for (const [i, row] of a.entries()) {
+    for (const [k, v] of row.slice(1).entries()) {
+      const w = b[i][k + 1];
+      const scale = k < 1 ? Math.abs(w) : k < 4 ? AU_M : 3e4; // mass, position (m), velocity (m/s)
+      assert.ok(Math.abs(v - w) <= 1e-12 * scale, `${row[0]}[${k + 1}]: ${v} vs ${w}`);
+    }
+  }
+}
+
+/** Empty space (where placed coordinates round-trip), a Sun-like star and Jupiter 1 at 0.8 au. */
+async function soloStarJupiter(h) {
+  assert.ok((await h.sim.loadPreset(preset(h, "Empty space"))).ok);
+  const sunLike = h.state.starKinds.find((k) => k.id === 1);
+  assert.ok((await h.sim.addStar(sunLike, [0, 0, 0], [0, 0, 0])).ok);
+  const jupiter = h.state.templates.find((t) => t.id === 4);
+  assert.ok((await h.sim.addBody(jupiter, 0, 0.8 * AU_M, null)).ok);
+  return jupiter;
+}
+
+test("TASK-0103 M3: a point inside another body is refused before any edit", async () => {
+  const h = await boot();
+  const jupiter = await soloStarJupiter(h);
+  const before = fingerprint(h.state.snapshot);
+  const log = historyOf(h);
+  const j1 = h.state.snapshot.bodies[h.index("Jupiter 1")];
+  const at = [j1.positionM[0] + 0.5 * j1.radiusM, j1.positionM[1], 0];
+  const r = await placeBody(h.sim, { template: jupiter, host: 0, massKg: null }, at, [0, 0, 0]);
+  assert.equal(r.ok, false);
+  assert.equal(r.message, "Not placed: that point is inside Jupiter 1. Pick a spot further away.");
+  assert.equal(r.added, undefined);
+  assert.deepEqual(fingerprint(h.state.snapshot), before);
+  assert.deepEqual(historyOf(h), log);
+});
+
+test("TASK-0103 M3: touching once the new body's size is known leaves the system as it was", async () => {
+  const h = await boot();
+  const jupiter = await soloStarJupiter(h);
+  const before = fingerprint(h.state.snapshot);
+  const j1 = h.state.snapshot.bodies[h.index("Jupiter 1")];
+  // Outside Jupiter 1, but closer than the sum of two Jupiter radii.
+  const at = [j1.positionM[0] + 1.5 * j1.radiusM, j1.positionM[1], 0];
+  const r = await placeBody(h.sim, { template: jupiter, host: 0, massKg: null }, at, [0, 0, 0]);
+  assert.equal(r.ok, false);
+  assert.match(
+    r.message,
+    /^Not placed: that point is too close to Jupiter 1\. Pick a spot further away\./,
+  );
+  assert.equal(r.added, undefined);
+  // The same bodies in the same state, up to the rounding of two barycentre re-centrings.
+  sameState(fingerprint(h.state.snapshot), before);
+  // The log stays replayable and replays to the same system.
+  const recipe = h.recipe();
+  assert.ok(recipe.ok, recipe.message);
+  const h2 = await boot();
+  const out = await h2.replayInto(recipe.value);
+  assert.ok(out.ok, out.message);
+  sameState(fingerprint(h2.state.snapshot), before);
+});
+
+test("TASK-0103 M3: a placed body lands where it was placed relative to the others", async () => {
+  const h = await boot();
+  await soloStarJupiter(h);
+  const earth = h.state.templates.find((t) => t.id === 2);
+  const [star, j1] = h.state.snapshot.bodies;
+  const at = [star.positionM[0] + 0.5 * AU_M, star.positionM[1], 0];
+  const v = [star.velocityMS[0], star.velocityMS[1] + 3e4, 0];
+  const r = await placeBody(h.sim, { template: earth, host: 0, massKg: null }, at, v);
+  assert.ok(r.ok, r.message);
+  const [s2, j2, e] = h.state.snapshot.bodies;
+  for (const k of [0, 1]) {
+    // Relative geometry and velocity as placed (the frame itself re-centres on the barycentre).
+    assert.ok(
+      Math.abs(e.positionM[k] - s2.positionM[k] - (at[k] - star.positionM[k])) < 1,
+      `x${k}`,
+    );
+    assert.ok(
+      Math.abs(j2.positionM[k] - s2.positionM[k] - (j1.positionM[k] - star.positionM[k])) < 1,
+    );
+    assert.ok(Math.abs(e.velocityMS[k] - s2.velocityMS[k] - (v[k] - star.velocityMS[k])) < 1e-6);
+  }
+});
+
+test("TASK-0103 M2: binary helpers, S-type warning and circumbinary advice", async () => {
+  const h = await boot();
+  await binary(h);
+  const bodies = h.state.snapshot.bodies;
+  assert.deepEqual(flow.binaryStars(bodies), [0, 1]);
+  const warn = flow.sTypeWarning(bodies, 1, AU_M);
+  assert.match(warn, /about a third/);
+  assert.match(warn, /Holman & Wiegert 1999/);
+  assert.match(warn, /rule of thumb/i);
+  assert.equal(flow.sTypeWarning(bodies, 1, 0.2 * AU_M), null);
+  const advice = flow.circumbinaryAdvice(bodies, [0, 1], 2 * AU_M);
+  assert.ok(Math.abs(advice.suggestedM - 4 * AU_M) < 1e-6 * AU_M, String(advice.suggestedM));
+  assert.match(advice.text, /Holman & Wiegert 1999/);
+  assert.match(advice.text, /rule of thumb/i);
+  assert.match(advice.warning ?? "", /3 times/);
+  assert.equal(flow.circumbinaryAdvice(bodies, [0, 1], 4 * AU_M).warning, null);
+  // A single star, or three, is not "both stars".
+  assert.equal(flow.binaryStars(bodies.slice(0, 1)), null);
+});
+
+test("TASK-0103 M2: a circumbinary planet orbits the barycentre and stays bound; S-type at the separation does not", async () => {
+  const h = await boot();
+  const earth = await binary(h);
+  const r = await flow.placeCircumbinary(
+    h.sim,
+    { template: earth, stars: [0, 1], massKg: null },
+    4 * AU_M,
+  );
+  assert.ok(r.ok, r.message);
+  assert.deepEqual(historyOf(h).slice(-2), ["addBody", "setState"]);
+  const [s1, s2, p] = h.state.snapshot.bodies;
+  assert.equal(p.name, "Earth 1");
+  const M = s1.massKg + s2.massKg;
+  const bary = [0, 1, 2].map(
+    (k) => (s1.massKg * s1.positionM[k] + s2.massKg * s2.positionM[k]) / M,
+  );
+  const vb = [0, 1, 2].map(
+    (k) => (s1.massKg * s1.velocityMS[k] + s2.massKg * s2.velocityMS[k]) / M,
+  );
+  const rel = p.positionM.map((x, k) => x - bary[k]);
+  const vrel = p.velocityMS.map((v, k) => v - vb[k]);
+  const rn = Math.hypot(...rel);
+  assert.ok(Math.abs(rn - 4 * AU_M) < 1e-9 * rn, `r = ${rn / AU_M} au`);
+  const vc = Math.sqrt((G * (M + p.massKg)) / rn);
+  assert.ok(Math.abs(Math.hypot(...vrel) - vc) < 1e-9 * vc, "circular speed about the barycentre");
+  assert.ok(Math.abs(rel[0] * vrel[0] + rel[1] * vrel[1]) < 1e-9 * rn * vc, "tangential");
+  // Prograde with the binary.
+  const lzBinary =
+    (s2.positionM[0] - s1.positionM[0]) * (s2.velocityMS[1] - s1.velocityMS[1]) -
+    (s2.positionM[1] - s1.positionM[1]) * (s2.velocityMS[0] - s1.velocityMS[0]);
+  assert.ok(Math.sign(rel[0] * vrel[1] - rel[1] * vrel[0]) === Math.sign(lzBinary));
+  assert.equal(flow.unboundFromEveryStar(h.state.snapshot.bodies, 2), false);
+  const days = await runUntil(h, 365.25, 3000, (s) => flow.unboundFromEveryStar(s.bodies, 2));
+  assert.ok(days >= 3000, `ran ${days} days`);
+  assert.equal(h.state.snapshot.bodies.length, 3);
+  assert.equal(flow.unboundFromEveryStar(h.state.snapshot.bodies, 2), false);
+
+  // Earth on a 1 au orbit around Star 1 of a 1 au binary is thrown out for good: unbound from
+  // each star and from the pair (found by a scan of the real engine; about 40 days).
+  const h2 = await boot();
+  await binary(h2);
+  assert.ok((await h2.sim.addBody(earth, 0, AU_M, null)).ok);
+  assert.equal(flow.unboundFromEveryStar(h2.state.snapshot.bodies, 2), false);
+  const out = await runUntil(h2, 365.25, 3000, (s) =>
+    s.bodies.length === 3 ? flow.unboundFromEveryStar(s.bodies, 2) : true,
+  );
+  assert.equal(h2.state.snapshot.bodies.length, 3, "Earth 1 merged instead of escaping");
+  assert.ok(flow.unboundFromEveryStar(h2.state.snapshot.bodies, 2), `still bound at ${out} days`);
+
+  // The walkthrough's own case, around Star 2: knocked out of its orbit within about 400 days
+  // (the engine's single-host "unbound" flickers), but still bound to the pair after 3000 days,
+  // so nothing may claim it left every star.
+  const h3 = await boot();
+  await binary(h3);
+  assert.ok((await h3.sim.addBody(earth, 1, AU_M, null)).ok);
+  const ran = await runUntil(h3, 365.25, 3000, (s) =>
+    s.bodies.length === 3 ? flow.unboundFromEveryStar(s.bodies, 2) : true,
+  );
+  assert.equal(h3.state.snapshot.bodies.length, 3);
+  assert.ok(ran >= 3000, `ran ${ran} days`);
+  assert.equal(flow.unboundFromEveryStar(h3.state.snapshot.bodies, 2), false);
+});
+
+test("TASK-0103 M2: the unbound announcement fires once per body per run, never at day 0", () => {
+  const star = (name, x, v) => ({
+    name,
+    kind: "star",
+    massKg: 2e30,
+    radiusM: 7e8,
+    positionM: [x, 0, 0],
+    velocityMS: [0, v, 0],
+  });
+  const planet = (name, x, v) => ({
+    name,
+    kind: "planet",
+    massKg: 6e24,
+    radiusM: 6.4e6,
+    positionM: [x, 0, 0],
+    velocityMS: [0, v, 0],
+  });
+  const vEsc = Math.sqrt((2 * G * 2e30) / AU_M);
+  const bound = [star("Star 1", 0, 0), planet("Earth 1", AU_M, 0.5 * vEsc)];
+  const free = [star("Star 1", 0, 0), planet("Earth 1", AU_M, 1.5 * vEsc)];
+  assert.equal(flow.unboundFromEveryStar(bound, 1), false);
+  assert.equal(flow.unboundFromEveryStar(free, 1), true);
+  assert.equal(flow.unboundFromEveryStar(free, 0), false, "stars are never reported");
+  // Day 0: a baseline, no text (a body placed on an escape path was already previewed).
+  let a = flow.unboundAnnouncement(null, free, 0);
+  assert.equal(a.text, null);
+  a = flow.unboundAnnouncement(a.known, free, 10);
+  assert.equal(a.text, null);
+  // Bound at day 0, unbound later: one announcement, then silence.
+  a = flow.unboundAnnouncement(null, bound, 0);
+  a = flow.unboundAnnouncement(a.known, bound, 5);
+  assert.equal(a.text, null);
+  a = flow.unboundAnnouncement(a.known, free, 600);
+  assert.equal(
+    a.text,
+    "Earth 1 is no longer bound to any star: it is moving faster than escape speed.",
+  );
+  a = flow.unboundAnnouncement(a.known, bound, 601);
+  a = flow.unboundAnnouncement(a.known, free, 602);
+  assert.equal(a.text, null, "announced once per run");
+  // A restart (day 0 again) re-arms it.
+  a = flow.unboundAnnouncement(a.known, bound, 0);
+  a = flow.unboundAnnouncement(a.known, free, 3);
+  assert.match(a.text ?? "", /^Earth 1 is no longer bound/);
 });

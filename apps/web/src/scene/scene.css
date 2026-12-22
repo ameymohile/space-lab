@@ -19,10 +19,20 @@
   justify-items: center;
   padding: 20px;
 }
-.plate-tools {
+/* Camera and view groups wrap onto a second row on narrow plates. */
+.plate-dock {
   position: absolute;
   left: 16px;
+  right: 16px;
   bottom: 16px;
+  display: flex;
+  flex-wrap: wrap-reverse;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none;
+}
+.plate-tools {
+  pointer-events: auto;
   display: flex;
   align-items: center;
   margin: 0;
@@ -51,16 +61,56 @@
   cursor: pointer;
   padding: 0;
 }
-.plate-tools button:is(:first-child, :last-child) {
+.plate-options .option-label {
+  width: auto;
+  padding: 0 4px 0 12px;
+  color: #aab7c9;
+}
+.plate-options button {
+  width: auto;
+  min-width: 44px;
+  padding: 0 12px;
+  font: 500 0.875rem / 1 system-ui;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.plate-options button span {
+  width: auto;
+  color: inherit;
+  font: inherit;
+}
+.plate-options button + button {
+  border-left: 1px solid #697b91;
+  border-radius: 0;
+}
+.plate-options button:last-child {
+  border-radius: 0 7px 7px 0;
+}
+.plate-camera button:is(:first-child, :last-child) {
   font-size: 24px;
 }
-.plate-tools button:nth-child(2) {
+.plate-camera button:nth-child(2) {
   border-right: 1px solid #697b91;
   border-radius: 0;
 }
-.plate-tools button:last-child {
+.plate-camera button:last-child {
   border-left: 1px solid #697b91;
   border-radius: 0 7px 7px 0;
+}
+/* Pressed: filled amber with dark ink, plus a check mark so state is not color-only. */
+.plate-options button[aria-pressed="true"] {
+  background: #ffc36b;
+  color: #080b12;
+}
+.plate-options button[aria-pressed="true"]::before {
+  content: "✓";
+}
+.plate-options button[aria-pressed="true"]:hover:enabled {
+  background: #ffd596;
+}
+.plate-options button[aria-pressed="true"]:active:enabled {
+  color: #080b12;
 }
 .plate-tools button:disabled {
   opacity: 0.45;
@@ -123,6 +173,13 @@
   height: 12px;
   border: 1.5px solid #99b4da;
   border-radius: 50%;
+}
+.legend-trail {
+  flex: none;
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, #f5f1e800, #f5f1e8);
 }
 .legend-diamond {
   width: 9px;

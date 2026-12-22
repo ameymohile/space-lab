@@ -23,7 +23,7 @@ import type { Sim } from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
 const STATUS_ID = "library-status";
-const APP_VERSION = "0.1.0";
+const APP_VERSION = __APP_VERSION__;
 const AUTOSAVE_NAME = "Last session";
 
 type Status = { text: string; error: boolean } | null;

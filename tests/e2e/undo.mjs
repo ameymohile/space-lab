@@ -761,7 +761,8 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         const from = await mark(page);
         await page.locator("#play-button").focus();
         await page.keyboard.press("Control+z");
-        const ask = /Undo restarts this run at day 0 \(now day [\d.]+\)\. Press Ctrl\+Z again/;
+        // TASK-0097 (CLAUDE-0093 L1): on a running run the question pauses it first.
+        const ask = /Paused at day [\d.]+\. Undo restarts this run at day 0\. Press Ctrl\+Z again/;
         await waitLive(page, ask);
         await page.locator(".undo-bar .undo-confirm").getByText(ask).waitFor();
         assert((await editsSince(page, from)).length === 0, "the first Ctrl+Z sent edits");
@@ -782,6 +783,126 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         await page.keyboard.press("Control+Shift+z");
         await waitLive(page, /Redid: remove Mercury/);
         assert((await editsSince(page, again)).join() === "removeBody", "redo at day 0");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  // ---------- TASK-0097: CLAUDE-0093 L1, L2 (the shortcut's question) ----------
+  const clockDay = async (page) =>
+    Number((await page.locator(".clock-days .num").first().innerText()).replace(/[^\d.]/g, ""));
+  const askLine = (page) => page.locator("#undo-confirm");
+  const withdrawnLine = (page) => page.locator("#undo-withdrawn");
+  /** Removes Mercury, runs for a moment and pauses, then arms the question with Ctrl+Z. */
+  const armPaused = async (page) => {
+    await removeBody(page, "Mercury");
+    await page.locator("#play-button").click();
+    await button(page, /^\W*pause$/i).waitFor();
+    await page.waitForTimeout(400);
+    await button(page, /^\W*pause$/i).click();
+    await button(page, /^\W*play$/i).waitFor();
+    await page.locator("#play-button").focus();
+    await page.keyboard.press("Control+z");
+    await askLine(page)
+      .getByText(/Undo restarts this run at day 0 \(now day [\d.]+\)/)
+      .waitFor();
+  };
+
+  await step(
+    "undo (CLAUDE-0093 L1): the shortcut's question pauses a running run, so its day stays true",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await removeBody(page, "Mercury");
+        await page.locator("#play-button").click();
+        await button(page, /^\W*pause$/i).waitFor();
+        await page.waitForTimeout(400);
+        const from = await mark(page);
+        await page.locator("#play-button").focus();
+        await page.keyboard.press("Control+z");
+        const ask =
+          /Paused at day ([\d.]+)\. Undo restarts this run at day 0\. Press Ctrl\+Z again, or choose Undo, to go ahead, or Play to keep running\./;
+        await waitLive(page, ask);
+        await button(page, /^\W*play$/i).waitFor();
+        const shown = await askLine(page).innerText();
+        const day = await clockDay(page);
+        await page.waitForTimeout(1000);
+        assert((await askLine(page).innerText()) === shown, "the question changed while paused");
+        assert((await clockDay(page)) === day, `the run kept going: day ${day}, then later`);
+        const said = Number(ask.exec(shown)?.[1]);
+        assert(Math.abs(said - day) < 0.06, `question says day ${said}, clock says ${day}`);
+        assert((await editsSince(page, from)).length === 0, "arming sent edits");
+        await page.keyboard.press("Control+z");
+        await waitLive(page, /Undid: remove Mercury\. The run restarted from day 0/);
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "undo (CLAUDE-0093 L2): a question Undo can no longer honour is withdrawn with the reason",
+    async () => {
+      // A merge: Undo turns off with no change of revision.
+      let { context, page, errors } = await open();
+      try {
+        await armPaused(page);
+        const from = await mark(page);
+        await page.evaluate(() =>
+          window.__deliver({
+            type: "merged",
+            merges: [{ survivor: "Earth", absorbed: "Mars", timeS: 86_400 }],
+          }),
+        );
+        const why =
+          /The question to undo is withdrawn\. Undo and redo are off: this run includes a collision/;
+        await withdrawnLine(page).getByText(why).waitFor();
+        await waitLive(page, why);
+        await askLine(page).waitFor({ state: "detached" });
+        // The next Ctrl+Z refuses with the reason and clears the note.
+        await page.keyboard.press("Control+z");
+        await waitLive(page, /Can't undo\. Undo and redo are off/);
+        await withdrawnLine(page).waitFor({ state: "detached" });
+        assert((await editsSince(page, from)).length === 0, "a withdrawn question sent edits");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+
+      // Engine loss: Undo is blocked.
+      ({ context, page, errors } = await open());
+      try {
+        await armPaused(page);
+        await page.evaluate(() =>
+          window.__deliver({ type: "halted", code: "load", message: "Test stop." }),
+        );
+        const why = /The question to undo is withdrawn\. \S/;
+        await withdrawnLine(page).getByText(why).waitFor();
+        await waitLive(page, why);
+        await askLine(page).waitFor({ state: "detached" });
+        // A pointer press clears the note.
+        await page.mouse.click(5, 5);
+        await withdrawnLine(page).waitFor({ state: "detached" });
+      } finally {
+        await context.close();
+      }
+
+      // An edit made without a key or pointer press (here a synthetic click) moves the log on.
+      ({ context, page, errors } = await open());
+      try {
+        await armPaused(page);
+        await page.locator("#body-Venus").dispatchEvent("click");
+        await button(page, /^Remove Venus…/).dispatchEvent("click");
+        await button(page, /Remove Venus and restart/).dispatchEvent("click");
+        await page.locator("#body-Venus").waitFor({ state: "detached" });
+        const why =
+          /The question to undo is withdrawn\. The run changed after you pressed Ctrl\+Z, so Undo now stands for a different change\./;
+        await withdrawnLine(page).getByText(why).waitFor();
+        await waitLive(page, why);
+        await askLine(page).waitFor({ state: "detached" });
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();

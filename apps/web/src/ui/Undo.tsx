@@ -29,6 +29,7 @@ const UNDO_WHY_ID = "undo-why";
 const REDO_WHY_ID = "redo-why";
 const UNDO_NOTE_ID = "undo-note";
 const UNDO_CONFIRM_ID = "undo-confirm";
+const UNDO_WITHDRAWN_ID = "undo-withdrawn";
 
 export const NOTHING_TO_UNDO = "Nothing to undo.";
 export const NOTHING_TO_REDO = "Nothing to redo.";
@@ -46,6 +47,18 @@ type Boundary = PriorRecipe["cause"];
 /** One undone learner action: the edits it recorded, or a Reset or change of starting system. */
 type Step = Readonly<{ kind: "edits"; edits: readonly ScenarioEdit[] }> | Boundary;
 type Redo = Readonly<{ steps: readonly Step[]; rev: number }>;
+/**
+ * HCI-0080 M6: the shortcut's standing question. CLAUDE-0093 L1: `paused` when arming paused a
+ * running run; `said` once it has been announced (after that pause has landed, so the day is
+ * the one the run stopped at).
+ */
+type Armed = Readonly<{
+  kind: "undo" | "redo";
+  keys: string;
+  rev: number;
+  paused: boolean;
+  said: boolean;
+}>;
 
 /** The last undo step of the log and the recipe that remains without it. */
 type Undoable = {
@@ -127,8 +140,11 @@ export type UndoDeps = {
 export type UndoView = {
   /** CODEX-0074 L4: the last undo or redo failure, shown until the next change. */
   error: string | null;
-  /** HCI-0080 M6: the shortcut's "press again to restart" question, while it stands. */
-  confirm: string | null;
+  /**
+   * HCI-0080 M6: the shortcut's "press again to restart" question, while it stands; or, with
+   * `withdrawn`, why it was taken back (CLAUDE-0093 L2), until the next key or pointer press.
+   */
+  confirm: Readonly<{ text: string; withdrawn: boolean }> | null;
   undoLabel: string;
   redoLabel: string;
   undoReason: string | null;
@@ -147,6 +163,15 @@ function isTextField(target: EventTarget | null): boolean {
   );
 }
 
+/** The standing question's text at the given simulated time. */
+function askFor(a: Armed, elapsedS: number): string {
+  const verb = a.kind === "undo" ? "Undo" : "Redo";
+  const day = daysText(elapsedDays(elapsedS));
+  return a.paused
+    ? `Paused at day ${day}. ${verb} restarts this run at day 0. Press ${a.keys} again, or choose ${verb}, to go ahead, or Play to keep running.`
+    : `${verb} restarts this run at day 0 (now day ${day}). Press ${a.keys} again, or choose ${verb}, to go ahead.`;
+}
+
 export function useUndo(deps: UndoDeps): UndoView {
   const { sim, blocked } = deps;
   const { recipe, presets } = sim.state;
@@ -159,16 +184,14 @@ export function useUndo(deps: UndoDeps): UndoView {
   const [failure, setFailure] = useState<{ text: string; rev: number } | null>(null);
   // HCI-0080 M6: a shortcut that would discard elapsed time asks first; the same shortcut again
   // goes ahead. Read synchronously by the key handler, rendered from state.
-  const [armed, setArmedState] = useState<{
-    kind: "undo" | "redo";
-    text: string;
-    rev: number;
-  } | null>(null);
+  const [armed, setArmedState] = useState<Armed | null>(null);
   const armedRef = useRef(armed);
-  const setArmed = useCallback((next: typeof armed) => {
+  const setArmed = useCallback((next: Armed | null) => {
     armedRef.current = next;
     setArmedState(next);
   }, []);
+  // CLAUDE-0093 L2: why a standing question was withdrawn, shown until the next key or pointer.
+  const [withdrawn, setWithdrawn] = useState<string | null>(null);
 
   // A change other than our own undo or redo moved the log on: the redo stack no longer applies.
   useEffect(() => {
@@ -226,6 +249,56 @@ export function useUndo(deps: UndoDeps): UndoView {
   // HCI-0080 M6: once time has run, the labels say the run restarts, like the other edit buttons.
   const elapsed = (sim.state.snapshot?.elapsedS ?? 0) > 0;
   const restart = elapsed ? " and restart" : "";
+
+  // HCI-0080 M6, CLAUDE-0093 L1: the question, worded from the current day. A question that
+  // paused the run is shown once the pause has landed, so the day it names stays true.
+  const armedReason = armed === null ? null : armed.kind === "undo" ? undoReason : redoReason;
+  const pausing = sim.state.phase === "running" || sim.state.transport !== null;
+  const elapsedS = sim.state.snapshot?.elapsedS ?? 0;
+  const askText =
+    armed !== null &&
+    armed.rev === recipe.rev &&
+    elapsed &&
+    armedReason === null &&
+    !(armed.paused && pausing)
+      ? askFor(armed, elapsedS)
+      : null;
+  const confirmText = askText ?? withdrawn;
+  const confirmWithdrawn = askText === null && withdrawn !== null;
+  const confirm = useMemo(
+    () => (confirmText === null ? null : { text: confirmText, withdrawn: confirmWithdrawn }),
+    [confirmText, confirmWithdrawn],
+  );
+
+  // Announce the question once it is shown (after the pause it started, if any).
+  useEffect(() => {
+    const a = armedRef.current;
+    if (!a || a.said || askText === null) return;
+    setArmed({ ...a, said: true });
+    sim.announce(askText);
+  }, [askText, sim, setArmed]);
+
+  // CLAUDE-0093 L2: a question its action can no longer honour (a merge, engine loss, or an
+  // edit that moved the log on) is withdrawn visibly and the reason announced. While an edit or
+  // a replay is still settling the question is only hidden: the edit either moves the log on
+  // (withdrawn, "the run changed") or is refused (nothing changed, the question stands again).
+  const settling = sim.state.pending !== null || deps.lib.replaying;
+  useEffect(() => {
+    const a = armedRef.current;
+    if (!a) return;
+    if (settling && recipe.rev === a.rev) return;
+    const verb = a.kind === "undo" ? "Undo" : "Redo";
+    const why =
+      armedReason ??
+      (recipe.rev !== a.rev
+        ? `The run changed after you pressed ${a.keys}, so ${verb} now stands for a different change.`
+        : null);
+    if (why === null) return;
+    const text = `The question to ${verb.toLowerCase()} is withdrawn. ${why}`;
+    setArmed(null);
+    setWithdrawn(text);
+    sim.announce(text);
+  }, [armedReason, settling, recipe.rev, sim, setArmed]);
 
   const latest = useRef({ deps, redo, undoable, redoStep, target, undoReason, redoReason });
   latest.current = { deps, redo, undoable, redoStep, target, undoReason, redoReason };
@@ -364,8 +437,10 @@ export function useUndo(deps: UndoDeps): UndoView {
         isShortcut && ((key === "z" && e.shiftKey) || (key === "y" && e.ctrlKey && !e.shiftKey));
       // HCI-0080 M6: any other key withdraws the question.
       const ask = armedRef.current;
-      if (ask && !isUndo && !isRedo && !["Control", "Meta", "Shift", "Alt"].includes(e.key))
-        setArmed(null);
+      if (!isUndo && !isRedo && !["Control", "Meta", "Shift", "Alt"].includes(e.key)) {
+        if (ask) setArmed(null);
+        setWithdrawn(null);
+      }
       if (e.repeat || e.defaultPrevented || (!isUndo && !isRedo)) return;
       if (isTextField(e.target) || document.querySelector("dialog[open]")) return;
       if (routeFor(window.location.hash) !== null) return;
@@ -378,6 +453,7 @@ export function useUndo(deps: UndoDeps): UndoView {
       // The first shortcut asks and says what is lost; the same shortcut again goes ahead.
       const elapsedS = s.latestSnapshot()?.elapsedS ?? 0;
       const sameAsk = ask?.kind === kind && ask.rev === s.state.recipe.rev;
+      setWithdrawn(null);
       if (!reason && !inFlight.current && elapsedS > 0 && !sameAsk) {
         const keys =
           kind === "undo"
@@ -385,10 +461,12 @@ export function useUndo(deps: UndoDeps): UndoView {
             : e.key.toLowerCase() === "y"
               ? "Ctrl+Y"
               : `Shift+${e.metaKey ? "Cmd" : "Ctrl"}+Z`;
-        const verb = kind === "undo" ? "Undo" : "Redo";
-        const text = `${verb} restarts this run at day 0 (now day ${daysText(elapsedDays(elapsedS))}). Press ${keys} again, or choose ${verb}, to go ahead.`;
-        setArmed({ kind, text, rev: s.state.recipe.rev });
-        s.announce(text);
+        // CLAUDE-0093 L1: a running run (or one whose Play is on its way) is paused while the
+        // question stands, so the day it names stays true and no more time is put at stake.
+        // Pausing discards nothing; Play resumes. Announced by the effect once the pause lands.
+        const paused = s.state.phase === "running" || s.playSent();
+        if (paused) s.pause();
+        setArmed({ kind, keys, rev: s.state.recipe.rev, paused, said: false });
         return;
       }
       if (kind === "undo") onUndo();
@@ -397,6 +475,7 @@ export function useUndo(deps: UndoDeps): UndoView {
     // Pointing anywhere withdraws the question too (the buttons say "and restart" themselves).
     const onPointer = () => {
       if (armedRef.current) setArmed(null);
+      setWithdrawn(null);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("pointerdown", onPointer);
@@ -408,7 +487,7 @@ export function useUndo(deps: UndoDeps): UndoView {
 
   return {
     error: failure !== null && failure.rev === recipe.rev ? failure.text : null,
-    confirm: armed !== null && armed.rev === recipe.rev && elapsed ? armed.text : null,
+    confirm,
     undoLabel: undoable ? `Undo ${describe(undoable.step)}${restart}` : "Undo",
     redoLabel: redoStep ? `Redo ${describe(redoStep)}${restart}` : "Redo",
     undoReason,
@@ -439,11 +518,12 @@ export const UndoBar = memo(function UndoBar({
   const showRedoWhy = redoReason !== null && !sameReason;
   // HCI-0080 L3: the day-0 note and the keys only once one of the buttons can act.
   const note = undoReason === null || redoReason === null;
+  const asking = confirm !== null && !confirm.withdrawn;
   const describe = (why: string | null, whyId: string) =>
     [
       ...(note ? [UNDO_NOTE_ID] : []),
       ...(why ? [whyId] : []),
-      ...(confirm ? [UNDO_CONFIRM_ID] : []),
+      ...(asking ? [UNDO_CONFIRM_ID] : []),
     ].join(" ") || undefined;
   const content = (arrow: string, label: string) => {
     const space = label.indexOf(" ");
@@ -491,8 +571,8 @@ export const UndoBar = memo(function UndoBar({
         </button>
       </div>
       {confirm && (
-        <p className="undo-confirm" id={UNDO_CONFIRM_ID}>
-          {confirm}
+        <p className="undo-confirm" id={asking ? UNDO_CONFIRM_ID : UNDO_WITHDRAWN_ID}>
+          {confirm.text}
         </p>
       )}
       {note && (

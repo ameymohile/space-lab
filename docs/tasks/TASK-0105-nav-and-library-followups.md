@@ -1,0 +1,6 @@
+# TASK-0105: click-only nav delay, library status, load redo view (TASK-0099 open 2, TASK-0098 open, WALKTHROUGH-0100 L4)
+Base: 7104c69. Sole writer: Claude "followups". Branch task/0105-nav-library, worktree .tools/0105-nav-library.
+- A LabsNav click with no prior hover/focus still shows the fallback ≥300 ms: hold the hash change until the chunk arrives (time-limited, e.g. 1 s, then navigate anyway), or restructure Suspense so the old page stays until the new one is ready. Measure with tests/e2e/perf-experiences.mjs --nav=click (medians of ≥5, interleaved, report load).
+- Library status line: clear/replace the stale "Loaded “…”" after undo of a load and after later edits; L4: when returning to the lab after auto-pause, show a visible note (not only an announcement).
+- Redo of a load re-applies the scenario's saved view (selection, overlays) if that is cheap and safe; otherwise document.
+Files: apps/web/src/{main.tsx,routes.ts}, apps/web/src/ui/{LabsNav.tsx,Library.tsx,Undo.tsx}, tests, docs/PERFORMANCE.md, this file. Not useSim.ts/App.tsx (TASK-0102); if the auto-pause note needs App.tsx, write the exact patch in the task file instead. Failing-before tests. Full gate; one commit; no push.

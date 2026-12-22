@@ -14,7 +14,9 @@ import {
 } from "./ui/Editors";
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
 import { Learn } from "./ui/Learn";
+import { Library, type LibraryDeps, RestoreBanner, useLibrary } from "./ui/Library";
 import { Diagnostics, Readout } from "./ui/Readout";
+import { Sound } from "./ui/Sound";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
 
@@ -66,9 +68,26 @@ export function App() {
   const epochJd = snapshot?.epochJdTdb ?? null;
   const epoch = epochJd !== null;
   const epochDate = tdbCalendar(epochJd).slice(0, 10);
+  const canEdit = (phase === "paused" || phase === "halted") && !busy && transport === null;
+  // TASK-0023: the library replays a recipe as a series of edits; nothing else edits meanwhile.
+  const libraryDeps: LibraryDeps = {
+    sim,
+    presetName: (id) => presets.find((p) => p.id === id)?.name ?? `Starting system ${id}`,
+    view: () => ({ selected: selectedRef.current, trueScale, guides }),
+    applyView: (view) => {
+      if (view.selected) setSelectedName(view.selected);
+      if (view.trueScale !== undefined) setTrueScale(view.trueScale);
+      if (view.guides !== undefined) setGuides(view.guides);
+    },
+    canLoad: canEdit,
+    loadReason: gateReason(phase, busy),
+    confirmLoad: customized || (days !== null && days > 0),
+  };
+  const library = useLibrary(libraryDeps);
+  const replaying = library.replaying;
   const gate: Gate = {
-    editable: (phase === "paused" || phase === "halted") && !busy && transport === null,
-    reason: gateReason(phase, busy),
+    editable: canEdit && !replaying,
+    reason: replaying ? "A saved scenario is loading…" : gateReason(phase, busy),
     days,
   };
 
@@ -77,6 +96,8 @@ export function App() {
   useLayoutEffect(() => {
     if (!completed) return;
     setDrafts({});
+    // Library replay steps are quiet: the library moves focus and announces once at the end.
+    if (completed.quiet) return;
     switch (completed.kind) {
       case "setMass":
         setFocusTarget(MASS_TRIGGER_ID);
@@ -235,6 +256,8 @@ export function App() {
           </div>
         </div>
 
+        <RestoreBanner lib={library} deps={libraryDeps} />
+
         <div className="viewport-frame">
           {snapshot ? (
             <Viewport
@@ -294,7 +317,12 @@ export function App() {
               The values shown are the last valid state. Reset, or change a starting value, to run
               again.
             </p>
-            <button type="button" className="btn btn-primary" disabled={busy} onClick={askReset}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy || replaying}
+              onClick={askReset}
+            >
               {customized ? "Reset to catalog system…" : "Reset to catalog system"}
             </button>
           </div>
@@ -306,7 +334,7 @@ export function App() {
           epochJdTdb={epochJd}
           rate={rate}
           transport={transport}
-          busy={busy}
+          busy={busy || replaying}
           stale={stale}
           onPlay={sim.play}
           onPause={sim.pause}
@@ -409,6 +437,13 @@ export function App() {
           </>
         )}
         <Diagnostics snapshot={snapshot} />
+        <Library lib={library} deps={libraryDeps} />
+        <Sound
+          snapshot={snapshot}
+          running={phase === "running"}
+          rate={sim.state.rate}
+          announce={sim.announce}
+        />
       </aside>
 
       <ConfirmDialog

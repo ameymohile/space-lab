@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runLibraryTests } from "./library.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -193,6 +194,8 @@ try {
   }
   // Timing, recovery, focus and input regressions from the M1a reviews (fresh pages).
   if (ready) await runUiStateTests({ browser, url, step });
+  // Library save/load/share and Sound panels (TASK-0023).
+  if (ready) await runLibraryTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

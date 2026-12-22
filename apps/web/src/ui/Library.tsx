@@ -1,0 +1,667 @@
+// Library: save, list, load, duplicate, rename, delete, export and import scenario-v1 recipes,
+// plus autosave and "Restore last session" (TASK-0023). Storage and parsing live in
+// ../persistence; this file only drives them. Replay goes through the worker (./replay.ts).
+import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  exportScenario,
+  importScenario,
+  MAX_EDITS,
+  MAX_NAME_CHARS,
+  parseScenario,
+  type Scenario,
+  type ScenarioView,
+} from "../persistence/scenario";
+import {
+  type ScenarioList,
+  type ScenarioStore,
+  StoreError,
+  scenarioStore,
+} from "../persistence/store";
+import { ConfirmDialog } from "./bits";
+import { describeEdit, replay, replaySteps } from "./replay";
+import type { Sim } from "./useSim";
+
+export const LIBRARY_HEADING_ID = "library-heading";
+const STATUS_ID = "library-status";
+const APP_VERSION = "0.1.0";
+const AUTOSAVE_NAME = "Last session";
+
+type Status = { text: string; error: boolean } | null;
+type Replay = { name: string; step: number; steps: number } | null;
+type StoreState = { ok: true } | { ok: false; reason: string } | null;
+
+export type LibraryDeps = {
+  sim: Sim;
+  /** Display name for a preset id. */
+  presetName: (id: number) => string;
+  /** The view to record with a save (selection, size mode, guides). */
+  view: () => ScenarioView;
+  applyView: (view: ScenarioView) => void;
+  /** Whether a load may start now (paused, nothing pending), ignoring the library itself. */
+  canLoad: boolean;
+  loadReason: string | null;
+  /** Loading discards a changed or advanced run, so ask first. */
+  confirmLoad: boolean;
+  store?: ScenarioStore;
+};
+
+const errorText = (error: unknown): string =>
+  error instanceof StoreError ? error.message : "Local storage failed unexpectedly.";
+
+/** A download name from untrusted scenario text: letters, digits, dashes only. */
+export function fileName(name: string): string {
+  const base = name
+    .normalize("NFKC")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  return `${base || "scenario"}.json`;
+}
+
+function download(scenario: Scenario): void {
+  const url = URL.createObjectURL(exportScenario(scenario));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName(scenario.name);
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+export function summary(scenario: Scenario, presetName: (id: number) => string): string {
+  const changes = scenario.edits.map(describeEdit);
+  const head = `${presetName(scenario.preset)}, ${plural(changes.length, "change")}`;
+  return changes.length ? `${head}: ${changes.join(", ")}` : head;
+}
+
+/** State and actions shared by the Library panel and the restore banner. */
+export function useLibrary(deps: LibraryDeps) {
+  const store = deps.store ?? scenarioStore;
+  const { sim } = deps;
+  const { recipe } = sim.state;
+  const [storeState, setStoreState] = useState<StoreState>(null);
+  const [list, setList] = useState<ScenarioList>({ saved: [], unreadable: [] });
+  const [offer, setOffer] = useState<Scenario | null>(null);
+  const [progress, setProgress] = useState<Replay>(null);
+  const [status, setStatus] = useState<Status>(null);
+  const [askLoad, setAskLoad] = useState<Scenario | null>(null);
+  const live = useRef(true);
+  const depsRef = useRef(deps);
+  depsRef.current = deps;
+  const replaying = progress !== null;
+  const storeOk = storeState?.ok === true;
+
+  const say = useCallback(
+    (text: string, error = false) => {
+      setStatus({ text, error });
+      sim.announce(text);
+    },
+    [sim.announce],
+  );
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await store.list();
+      if (!live.current) return;
+      setList(next);
+      setStoreState({ ok: true });
+    } catch (error) {
+      if (live.current) setStoreState({ ok: false, reason: errorText(error) });
+    }
+  }, [store]);
+
+  // Startup: probe storage, list saves, and offer the autosaved session if it holds changes.
+  useEffect(() => {
+    live.current = true;
+    void (async () => {
+      await refresh();
+      try {
+        const saved = await store.getAutosave();
+        if (live.current && saved && (saved.edits.length > 0 || saved.preset !== 0)) {
+          setOffer(saved);
+        }
+      } catch (error) {
+        if (live.current && error instanceof StoreError && error.code === "invalid") {
+          setStatus({ text: error.message, error: true });
+        }
+      }
+    })();
+    return () => {
+      live.current = false;
+    };
+  }, [refresh, store]);
+
+  /** The current recipe as a scenario, or the reason it cannot be one. */
+  const current = useCallback(
+    (name: string): { ok: true; value: Scenario } | { ok: false; message: string } => {
+      const { recipe: r } = depsRef.current.sim.state;
+      if (r.edits.length > MAX_EDITS) {
+        return {
+          ok: false,
+          message: `This run has more than ${MAX_EDITS} changes, the most a scenario can hold. Reset to save again.`,
+        };
+      }
+      const view = { ...depsRef.current.view() };
+      const bodies = depsRef.current.sim.latestSnapshot()?.bodies ?? [];
+      if (view.selected && !bodies.some((b) => b.name === view.selected)) delete view.selected;
+      const parsed = parseScenario({
+        schema: "space-lab/scenario",
+        version: 1,
+        name,
+        createdAt: new Date().toISOString(),
+        appVersion: APP_VERSION,
+        preset: r.preset,
+        edits: r.edits,
+        view,
+      });
+      return parsed;
+    },
+    [],
+  );
+
+  // Autosave after each successful edit (recipe.rev), never during a replay (saved at its end),
+  // and never before the first edit, so startup cannot overwrite the session it offers back.
+  useEffect(() => {
+    if (recipe.rev === 0 || replaying || !storeOk) return;
+    const scenario = current(AUTOSAVE_NAME);
+    if (!scenario.ok) return;
+    store.saveAutosave(scenario.value).catch((error: unknown) => {
+      if (live.current) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
+    });
+  }, [recipe.rev, replaying, storeOk, current, store]);
+
+  const runLoad = useCallback(
+    async (scenario: Scenario) => {
+      const d = depsRef.current;
+      const steps = replaySteps(scenario);
+      setOffer(null);
+      setProgress({ name: scenario.name, step: 0, steps });
+      say(`Loading “${scenario.name}”, ${plural(steps, "step")}.`);
+      const outcome = await replay(
+        scenario,
+        {
+          presets: d.sim.state.presets,
+          latestSnapshot: d.sim.latestSnapshot,
+          loadPreset: d.sim.loadPreset,
+          setMass: d.sim.setMass,
+          addPlanet: d.sim.addPlanet,
+          removeBody: d.sim.removeBody,
+        },
+        (step) => {
+          if (live.current) setProgress({ name: scenario.name, step, steps });
+        },
+        () => !live.current,
+      );
+      if (!live.current) return;
+      setProgress(null);
+      if (outcome.ok) {
+        if (scenario.view) depsRef.current.applyView(scenario.view);
+        say(`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
+      } else {
+        const kept =
+          outcome.applied === 0
+            ? "The previous run is unchanged."
+            : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0.`;
+        say(
+          `Stopped at step ${outcome.step} of ${outcome.steps}. ${outcome.message} ${kept}`,
+          true,
+        );
+      }
+      // A banner that started the load is gone; keep focus somewhere meaningful.
+      if (!document.activeElement || document.activeElement === document.body) {
+        document.getElementById(STATUS_ID)?.focus();
+      }
+    },
+    [say],
+  );
+
+  const requestLoad = useCallback(
+    (scenario: Scenario) => {
+      if (depsRef.current.confirmLoad) setAskLoad(scenario);
+      else void runLoad(scenario);
+    },
+    [runLoad],
+  );
+
+  const guard = useCallback(
+    async (action: () => Promise<string>) => {
+      try {
+        const text = await action();
+        await refresh();
+        if (live.current) say(text);
+        return true;
+      } catch (error) {
+        if (live.current) say(errorText(error), true);
+        return false;
+      }
+    },
+    [refresh, say],
+  );
+
+  return {
+    store,
+    storeState,
+    list,
+    offer,
+    progress,
+    replaying,
+    status,
+    askLoad,
+    setAskLoad,
+    dismissOffer: () => {
+      setOffer(null);
+      say("Last session dismissed. It is replaced after your next change.");
+    },
+    current,
+    say,
+    guard,
+    refresh,
+    runLoad,
+    requestLoad,
+    exportScenario: (scenario: Scenario) => {
+      try {
+        download(scenario);
+        say(`Exported “${scenario.name}” as ${fileName(scenario.name)}.`);
+      } catch (error) {
+        say(error instanceof Error ? error.message : "Export failed.", true);
+      }
+    },
+  };
+}
+
+export type LibraryState = ReturnType<typeof useLibrary>;
+
+/** Startup offer to replay the autosaved session. Rendered near the top of the stage. */
+export function RestoreBanner({ lib, deps }: { lib: LibraryState; deps: LibraryDeps }) {
+  if (!lib.offer) return null;
+  const offer = lib.offer;
+  const disabled = !deps.canLoad || lib.replaying;
+  return (
+    <section className="lib-banner" aria-label="Last session">
+      <p>
+        Your last session was saved automatically:{" "}
+        <span className="lib-summary">{summary(offer, deps.presetName)}</span>.
+      </p>
+      <div className="form-actions">
+        <button
+          type="button"
+          className="btn btn-primary"
+          disabled={disabled}
+          aria-describedby={disabled && deps.loadReason ? "restore-why" : undefined}
+          onClick={() => lib.requestLoad(offer)}
+        >
+          Restore last session
+        </button>
+        <button type="button" className="btn" onClick={lib.dismissOffer}>
+          Dismiss
+        </button>
+      </div>
+      {disabled && deps.loadReason && (
+        <p id="restore-why" className="hint gate">
+          {deps.loadReason}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function RenameForm({
+  initial,
+  onSave,
+  onCancel,
+}: {
+  initial: string;
+  onSave: (name: string) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const uid = useId();
+  const [name, setName] = useState(initial);
+  const [error, setError] = useState<string | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus();
+    field.current?.select();
+  }, []);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const problem = await onSave(name);
+    if (problem) {
+      setError(problem);
+      field.current?.focus();
+    }
+  };
+  return (
+    <form
+      className="edit-form"
+      onSubmit={submit}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          onCancel();
+        }
+      }}
+    >
+      <label htmlFor={`${uid}-name`} className="field-label">
+        New name (1 to {MAX_NAME_CHARS} characters)
+      </label>
+      <input
+        id={`${uid}-name`}
+        ref={field}
+        className="field"
+        value={name}
+        maxLength={MAX_NAME_CHARS * 2}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={`${uid}-err`}
+        onChange={(e) => {
+          setName(e.target.value);
+          setError(null);
+        }}
+      />
+      <p id={`${uid}-err`} className="field-error">
+        {error ?? ""}
+      </p>
+      <div className="form-actions">
+        <button type="submit" className="btn btn-small">
+          Save name
+        </button>
+        <button type="button" className="btn btn-small" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** The Library panel. */
+export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps }) {
+  const uid = useId();
+  const [name, setName] = useState("My experiment");
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<number | null>(null);
+  const [askDelete, setAskDelete] = useState<{ id: number; name: string } | null>(null);
+  const storeReason = lib.storeState && !lib.storeState.ok ? lib.storeState.reason : null;
+  const storeOk = lib.storeState?.ok === true;
+  const loadBlocked = !deps.canLoad || lib.replaying;
+  const loadWhy = lib.replaying ? "A scenario is loading." : deps.loadReason;
+  const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
+
+  const save = async (e: FormEvent) => {
+    e.preventDefault();
+    const scenario = lib.current(name);
+    if (!scenario.ok) {
+      setNameError(scenario.message);
+      return;
+    }
+    setNameError(null);
+    await lib.guard(async () => {
+      await lib.store.put(scenario.value);
+      return `Saved “${scenario.value.name}” to your library.`;
+    });
+  };
+
+  const exportCurrent = () => {
+    const scenario = lib.current(name);
+    if (scenario.ok) lib.exportScenario(scenario.value);
+    else setNameError(scenario.message);
+  };
+
+  const onImport = async (input: HTMLInputElement) => {
+    const file = input.files?.[0];
+    input.value = ""; // the same file can be chosen again
+    if (!file) return;
+    const result = await importScenario(file);
+    if (!result.ok) {
+      setImportError(result.message);
+      deps.sim.announce(`Import failed. ${result.message}`); // shown beside the button
+      return;
+    }
+    setImportError(null);
+    if (!storeOk) {
+      lib.say(`Read “${result.value.name}”. Local storage is unavailable, so it loads directly.`);
+      lib.requestLoad(result.value);
+      return;
+    }
+    await lib.guard(async () => {
+      await lib.store.put(result.value);
+      return `Imported “${result.value.name}” into your library.`;
+    });
+  };
+
+  const rename = async (id: number, scenario: Scenario, next: string): Promise<string | null> => {
+    const checked = parseScenario({ ...scenario, name: next });
+    if (!checked.ok) return checked.message;
+    const done = await lib.guard(async () => {
+      await lib.store.put(checked.value, id);
+      return `Renamed to “${next}”.`;
+    });
+    if (done) {
+      setRenaming(null);
+      focus(`lib-rename-${id}`);
+    }
+    return null;
+  };
+
+  const { saved, unreadable } = lib.list;
+  const progress = lib.progress;
+
+  return (
+    <section className="editor library" aria-labelledby={LIBRARY_HEADING_ID}>
+      <h2 id={LIBRARY_HEADING_ID} className="lib-heading" tabIndex={-1}>
+        Library
+      </h2>
+      <p className="hint">
+        A saved scenario is a recipe: the starting system and the changes you applied, replayed from
+        day 0. Positions and elapsed time are not stored.
+      </p>
+      {storeReason && (
+        <p className="hint gate" id={`${uid}-store`}>
+          {storeReason} Saving, the saved list and autosave are off. Export and import still work.
+        </p>
+      )}
+
+      <form className="edit-form" onSubmit={save}>
+        <label htmlFor={`${uid}-name`} className="field-label">
+          Scenario name (1 to {MAX_NAME_CHARS} characters)
+        </label>
+        <input
+          id={`${uid}-name`}
+          className="field"
+          value={name}
+          maxLength={MAX_NAME_CHARS * 2}
+          aria-invalid={nameError ? true : undefined}
+          aria-describedby={`${uid}-name-err`}
+          onChange={(e) => {
+            setName(e.target.value);
+            setNameError(null);
+          }}
+        />
+        <p id={`${uid}-name-err`} className="field-error">
+          {nameError ?? ""}
+        </p>
+        <div className="form-actions">
+          <button
+            type="submit"
+            className="btn"
+            disabled={!storeOk}
+            aria-describedby={storeReason ? `${uid}-store` : undefined}
+          >
+            Save current experiment
+          </button>
+          <button type="button" className="btn" onClick={exportCurrent}>
+            Export current as JSON
+          </button>
+          <label className="btn lib-file">
+            <input
+              type="file"
+              className="sr-only"
+              accept="application/json,.json"
+              aria-describedby={`${uid}-import-err`}
+              onChange={(e) => void onImport(e.currentTarget)}
+            />
+            Import JSON file…
+          </label>
+        </div>
+        <p id={`${uid}-import-err`} className="field-error">
+          {importError ? `Import failed. ${importError}` : ""}
+        </p>
+      </form>
+
+      {progress && (
+        <div className="lib-progress">
+          <label htmlFor={`${uid}-progress`} className="field-label">
+            Loading “{progress.name}”: step {Math.max(progress.step, 1)} of {progress.steps}
+          </label>
+          <progress id={`${uid}-progress`} max={progress.steps} value={progress.step} />
+        </div>
+      )}
+      <p
+        id={STATUS_ID}
+        className={lib.status?.error ? "field-error lib-status" : "hint lib-status"}
+        tabIndex={-1}
+      >
+        {lib.status?.text ?? ""}
+      </p>
+
+      {storeOk && (
+        <>
+          <h3>Saved scenarios</h3>
+          {saved.length === 0 && unreadable.length === 0 && (
+            <p className="hint">Nothing saved yet.</p>
+          )}
+          {loadBlocked && loadWhy && saved.length > 0 && (
+            <p className="hint gate" id={`${uid}-load-why`}>
+              {loadWhy}
+            </p>
+          )}
+          <ul className="lib-list" aria-label="Saved scenarios">
+            {saved.map(({ id, scenario }) => (
+              <li key={id} id={`lib-row-${id}`} className="lib-row">
+                <p className="lib-name">{scenario.name}</p>
+                <p className="hint">{summary(scenario, deps.presetName)}</p>
+                {renaming === id ? (
+                  <RenameForm
+                    initial={scenario.name}
+                    onSave={(next) => rename(id, scenario, next)}
+                    onCancel={() => {
+                      setRenaming(null);
+                      focus(`lib-rename-${id}`);
+                    }}
+                  />
+                ) : (
+                  <div className="form-actions">
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      disabled={loadBlocked}
+                      aria-describedby={loadBlocked && loadWhy ? `${uid}-load-why` : undefined}
+                      onClick={() => lib.requestLoad(scenario)}
+                      aria-label={`Load ${scenario.name}`}
+                    >
+                      Load
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() =>
+                        void lib.guard(async () => {
+                          const copy = [...`${scenario.name} (copy)`]
+                            .slice(0, MAX_NAME_CHARS)
+                            .join("");
+                          await lib.store.duplicate(id, copy);
+                          return `Duplicated as “${copy}”.`;
+                        })
+                      }
+                      aria-label={`Duplicate ${scenario.name}`}
+                    >
+                      Duplicate
+                    </button>
+                    <button
+                      type="button"
+                      id={`lib-rename-${id}`}
+                      className="btn btn-small"
+                      onClick={() => setRenaming(id)}
+                      aria-label={`Rename ${scenario.name}`}
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => lib.exportScenario(scenario)}
+                      aria-label={`Export ${scenario.name}`}
+                    >
+                      Export
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-small"
+                      onClick={() => setAskDelete({ id, name: scenario.name })}
+                      aria-label={`Delete ${scenario.name}`}
+                    >
+                      Delete…
+                    </button>
+                  </div>
+                )}
+              </li>
+            ))}
+            {unreadable.map(({ id, message }) => (
+              <li key={id} className="lib-row">
+                <p className="lib-name">Unreadable save {id}</p>
+                <p className="field-error">{message}</p>
+                <div className="form-actions">
+                  <button
+                    type="button"
+                    className="btn btn-small"
+                    onClick={() => setAskDelete({ id, name: `unreadable save ${id}` })}
+                  >
+                    Delete…
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <ConfirmDialog
+        open={askDelete !== null}
+        title={`Delete “${askDelete?.name ?? ""}”?`}
+        confirmLabel="Delete"
+        onClose={() => setAskDelete(null)}
+        onConfirm={() => {
+          const target = askDelete;
+          if (!target) return;
+          void lib
+            .guard(async () => {
+              await lib.store.delete(target.id);
+              return `Deleted “${target.name}”.`;
+            })
+            .then(() => focus(LIBRARY_HEADING_ID));
+        }}
+      >
+        <p>The saved recipe is removed from this browser. This cannot be undone.</p>
+        <p>The current run is not affected.</p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={lib.askLoad !== null}
+        title={`Load “${lib.askLoad?.name ?? ""}”?`}
+        confirmLabel="Load and restart"
+        onClose={() => lib.setAskLoad(null)}
+        onConfirm={() => {
+          if (lib.askLoad) void lib.runLoad(lib.askLoad);
+        }}
+      >
+        <p>
+          Your current run and its changes are replaced. The scenario is replayed from day 0 and
+          stays paused.
+        </p>
+        <p>If a step is rejected, loading stops there with an explanation.</p>
+      </ConfirmDialog>
+    </section>
+  );
+}

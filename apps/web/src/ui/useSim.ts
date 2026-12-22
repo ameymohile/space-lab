@@ -8,6 +8,7 @@
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Snapshot } from "../model";
+import type { Edit } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type { Command, FailureCode, Limits, Preset, Rate, WorkerEvent } from "../sim/protocol";
 import { daysText, elapsedDays } from "./format";
@@ -15,8 +16,25 @@ import { daysText, elapsedDays } from "./format";
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
 export type EditKind = "reset" | "setMass" | "addPlanet" | "removeBody" | "loadPreset";
 export type EditResult = { ok: true } | { ok: false; code: FailureCode; message: string };
-/** `acked` is set by `edit ok`; the edit completes only when the following snapshot lands. */
-export type PendingEdit = { id: number; kind: EditKind; subject: string; acked: boolean };
+/**
+ * `acked` is set by `edit ok`; the edit completes only when the following snapshot lands.
+ * `record` is the scenario-v1 step this edit adds to the recipe once it succeeds (TASK-0023);
+ * `quiet` edits (library replay) skip their own announcement and focus move.
+ */
+export type PendingEdit = {
+  id: number;
+  kind: EditKind;
+  subject: string;
+  acked: boolean;
+  quiet?: boolean;
+  record?: Edit;
+  presetId?: number;
+};
+/**
+ * The experiment as a reproducible recipe: the preset plus the edits actually applied since,
+ * by body name. `rev` counts successful edits so the library can autosave after each one.
+ */
+export type Recipe = Readonly<{ preset: number; edits: readonly Edit[]; rev: number }>;
 export type Transport = "play" | "pause" | null;
 
 export type SimState = {
@@ -32,9 +50,10 @@ export type SimState = {
   pending: PendingEdit | null;
   transport: Transport;
   /** The latest edit that completed, so the UI can move focus after it is committed. */
-  completed: { id: number; kind: EditKind; subject: string } | null;
+  completed: { id: number; kind: EditKind; subject: string; quiet: boolean } | null;
   /** True after any accepted change away from the default catalog configuration. */
   customized: boolean;
+  recipe: Recipe;
   /** Text for the single polite live region. `seq` lets an identical message be re-announced. */
   announcement: { text: string; seq: number };
 };
@@ -60,8 +79,18 @@ const initialState: SimState = {
   transport: null,
   completed: null,
   customized: false,
+  recipe: { preset: 0, edits: [], rev: 0 },
   announcement: { text: "", seq: 0 },
 };
+
+function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
+  const rev = recipe.rev + 1;
+  if (edit.kind === "reset") return { preset: recipe.preset, edits: [], rev };
+  if (edit.kind === "loadPreset") return { preset: edit.presetId ?? preset, edits: [], rev };
+  return edit.record
+    ? { preset: recipe.preset, edits: [...recipe.edits, edit.record], rev }
+    : recipe;
+}
 
 function announce(state: SimState, text: string): SimState["announcement"] {
   return { text, seq: state.announcement.seq + 1 };
@@ -101,10 +130,11 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       halt: null,
       pending: null,
       transport: null,
-      completed: { id: edit.id, kind: edit.kind, subject: edit.subject },
+      completed: { id: edit.id, kind: edit.kind, subject: edit.subject, quiet: !!edit.quiet },
       // A freshly loaded preset is its own default; Reset restores the current preset.
       customized: edit.kind !== "reset" && edit.kind !== "loadPreset",
-      announcement: announce(state, editSuccessText(edit)),
+      recipe: nextRecipe(state.recipe, edit, e.snapshot.preset),
+      announcement: edit.quiet ? state.announcement : announce(state, editSuccessText(edit)),
     };
   }
 
@@ -114,6 +144,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       phase: e.running ? "running" : "paused",
       halt: null,
       transport: null,
+      // A (re)loaded engine starts a fresh recipe; `rev` is kept so this is not autosaved.
+      recipe: { preset: e.snapshot.preset, edits: [], rev: state.recipe.rev },
       announcement: announce(state, `Simulation ready. Paused at day ${days}.`),
     };
 
@@ -161,7 +193,9 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
       return {
         ...state,
         pending: null,
-        announcement: announce(state, `Not applied. ${e.message}`),
+        announcement: edit.quiet
+          ? state.announcement
+          : announce(state, `Not applied. ${e.message}`),
       };
     }
     case "halted": {
@@ -232,6 +266,9 @@ export function useSim() {
   const waiting = useRef(new Map<number, Waiter>());
   const nextId = useRef(1);
   const failed = useRef(false);
+  // The newest snapshot, readable synchronously when an awaited edit resolves (library replay
+  // resolves each name against it). Set before waiters resolve.
+  const latest = useRef<Snapshot | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -247,6 +284,7 @@ export function useSim() {
         if (failed.current && event.type !== "ready") return;
         // The reducer runs first so state is committed before any awaiting caller continues.
         dispatch({ type: "event", event });
+        if (event.type === "snapshot") latest.current = event.snapshot;
         if (event.type === "ready") failed.current = false;
         else if (event.type === "edit") {
           const w = waiters.get(event.id);
@@ -294,11 +332,16 @@ export function useSim() {
   const send = useCallback((cmd: Command) => client.current?.send(cmd), []);
 
   const edit = useCallback(
-    (kind: EditKind, subject: string, build: (id: number) => Command): Promise<EditResult> => {
+    (
+      kind: EditKind,
+      subject: string,
+      build: (id: number) => Command,
+      extra: Pick<PendingEdit, "quiet" | "record" | "presetId"> = {},
+    ): Promise<EditResult> => {
       const c = client.current;
       if (!c || failed.current) return Promise.resolve(ABORTED);
       const id = nextId.current++;
-      dispatch({ type: "editStart", edit: { id, kind, subject, acked: false } });
+      dispatch({ type: "editStart", edit: { id, kind, subject, acked: false, ...extra } });
       return new Promise<EditResult>((resolve) => {
         waiting.current.set(id, { resolve, acked: false });
         try {
@@ -338,26 +381,41 @@ export function useSim() {
     /** Routes a local message (e.g. a field validation error) through the single live region. */
     announce: useCallback((text: string) => dispatch({ type: "announce", text }), []),
     reset: useCallback(() => edit("reset", "", (id) => ({ type: "reset", id })), [edit]),
+    // `quiet` is for library replay: it announces and moves focus once, for the whole recipe.
     setMass: useCallback(
-      (index: number, name: string, massKg: number) =>
-        edit("setMass", name, (id) => ({ type: "setMass", id, index, massKg })),
+      (index: number, name: string, massKg: number, quiet = false) =>
+        edit("setMass", name, (id) => ({ type: "setMass", id, index, massKg }), {
+          quiet,
+          record: { type: "setMass", name, massKg },
+        }),
       [edit],
     ),
     addPlanet: useCallback(
-      (orbitM: number, massKg: number) =>
-        edit("addPlanet", "Nova", (id) => ({ type: "addPlanet", id, orbitM, massKg })),
+      (orbitM: number, massKg: number, quiet = false) =>
+        edit("addPlanet", "Nova", (id) => ({ type: "addPlanet", id, orbitM, massKg }), {
+          quiet,
+          record: { type: "addPlanet", orbitM, massKg },
+        }),
       [edit],
     ),
     loadPreset: useCallback(
-      (preset: Preset) =>
-        edit("loadPreset", preset.name, (id) => ({ type: "loadPreset", id, preset: preset.id })),
+      (preset: Preset, quiet = false) =>
+        edit("loadPreset", preset.name, (id) => ({ type: "loadPreset", id, preset: preset.id }), {
+          quiet,
+          presetId: preset.id,
+        }),
       [edit],
     ),
     removeBody: useCallback(
-      (index: number, name: string) =>
-        edit("removeBody", name, (id) => ({ type: "removeBody", id, index })),
+      (index: number, name: string, quiet = false) =>
+        edit("removeBody", name, (id) => ({ type: "removeBody", id, index }), {
+          quiet,
+          record: { type: "removeBody", name },
+        }),
       [edit],
     ),
+    /** The newest snapshot received, read synchronously (not a render value). */
+    latestSnapshot: useCallback(() => latest.current, []),
   };
 }
 

@@ -11,6 +11,8 @@ type Page = {
   Page: () => React.JSX.Element;
   /** Starts loading the chunk; main.tsx awaits this for the first route before rendering. */
   preload: () => Promise<unknown>;
+  /** Whether the chunk has loaded, so the page renders without suspending (LabsNav, TASK-0105). */
+  ready: () => boolean;
 };
 
 /**
@@ -39,7 +41,7 @@ function page(load: () => Promise<ComponentType>): Page {
     const [Component] = useState<ComponentType>(() => loaded ?? Lazy);
     return createElement(Component);
   };
-  return { Page, preload };
+  return { Page, preload, ready: () => loaded !== undefined };
 }
 
 export type PageRoute = Page & {
@@ -57,6 +59,8 @@ export type Lab = {
   pattern: RegExp | null;
   /** Starts loading the lab's chunk (LabsNav, on hover, focus or touch of its link). */
   preload: () => Promise<unknown>;
+  /** Whether the chunk has loaded (LabsNav holds a click on a link until it has, TASK-0105). */
+  ready: () => boolean;
 };
 
 /** A page route matches its hash alone or followed by a section, e.g. #/relativity/lensing. */

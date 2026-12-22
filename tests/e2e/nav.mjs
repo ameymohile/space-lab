@@ -146,6 +146,80 @@ export async function runNavTests({ browser, url, step, axeSource }) {
     },
   );
 
+  // TASK-0105: a click with no hover, focus or touch before it (element.click() from a script,
+  // some assistive-technology activation paths) waits on the old page for the chunk (at most
+  // 1 s), so React's ≥ 300 ms Suspense fallback is not shown; focus and announcement as before.
+  /** Records every "Loading …" status text the page shows from now on. */
+  const watchFallback = (page) =>
+    page.evaluate(() => {
+      window.__fallbacks = [];
+      const seen = () => {
+        for (const el of document.querySelectorAll('[role="status"]')) {
+          const text = el.textContent ?? "";
+          if (/^Loading /.test(text) && !window.__fallbacks.includes(text))
+            window.__fallbacks.push(text);
+        }
+      };
+      new MutationObserver(seen).observe(document.body, { childList: true, subtree: true });
+    });
+  const clickOnly = (page, hash) =>
+    page.evaluate((h) => {
+      const link = [...document.querySelectorAll(`nav[aria-label="Labs"] a[href="${h}"]`)].find(
+        (a) => a.getClientRects().length > 0,
+      );
+      link.click();
+    }, hash);
+
+  await step(
+    "TASK-0105: a click-only Labs link shows no loading fallback; focus on h1, announced",
+    async () => {
+      const { context, page, errors } = await open({ width: 1440, height: 900 });
+      try {
+        for (const to of ["stellar", "solar", "galaxies"]) {
+          await watchFallback(page);
+          await clickOnly(page, LABS[to].hash);
+          await arrived(page, to);
+          const shown = await page.evaluate(() => window.__fallbacks);
+          assert(shown.length === 0, `to ${to}, the fallback showed: ${shown.join(" | ")}`);
+        }
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "TASK-0105: a click-only Labs link whose chunk is slow navigates after at most ~1 s",
+    async () => {
+      const { context, page, errors } = await open({ width: 1440, height: 900 });
+      try {
+        await page.route(/\/StellarPage-[^/]*\.js$/, async (route) => {
+          await new Promise((r) => setTimeout(r, 3000));
+          await route.continue();
+        });
+        await watchFallback(page);
+        const t0 = Date.now();
+        await clickOnly(page, LABS.stellar.hash);
+        await page.waitForTimeout(300);
+        const early = await page.evaluate(() => window.location.hash);
+        assert(early === "" || early === "#/", `the hash changed at once: ${early}`);
+        await page.waitForFunction((h) => window.location.hash === h, LABS.stellar.hash, {
+          timeout: 2500,
+        });
+        const held = Date.now() - t0;
+        assert(held >= 800 && held < 2500, `navigated after ${held} ms`);
+        await arrived(page, "stellar");
+        const shown = await page.evaluate(() => window.__fallbacks);
+        assert(shown.length === 1, `fallback after the hold: ${JSON.stringify(shown)}`);
+        assert(errors.length === 0, errors.join(" | "));
+        console.log(`  nav: slow chunk, hash changed after ${held} ms`);
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
   await step(
     "TASK-0052: 320 px Labs disclosure (Escape returns to summary), N9 budget, axe",
     async () => {

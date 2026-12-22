@@ -23,6 +23,38 @@ const warm = (lab: Lab) => {
   lab.preload().catch(() => undefined);
 };
 
+/** How long a click waits on the current page for the next lab's chunk (TASK-0105). */
+export const NAV_HOLD_MS = 1000;
+// The latest held click; an earlier one that resolves later does nothing.
+let heldClick = 0;
+
+/**
+ * TASK-0105: a click with no hover, focus or touch before it (element.click() from a script, some
+ * assistive-technology activation paths) would mount the page before its chunk arrives and show
+ * the Suspense fallback for at least 300 ms. Instead the current page stays while the chunk loads,
+ * for at most NAV_HOLD_MS, then the hash changes; focus moves and the change is announced on
+ * arrival as for any navigation. A failed load navigates at once and the page's error boundary
+ * shows it. Modified clicks (new tab or window) and loaded labs keep the link's default.
+ */
+const hold = (e: React.MouseEvent<HTMLAnchorElement>, lab: Lab) => {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+    return;
+  if (lab.ready()) return;
+  e.preventDefault();
+  const click = ++heldClick;
+  const from = window.location.hash;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<void>((resolve) => {
+    timer = setTimeout(resolve, NAV_HOLD_MS);
+  });
+  void Promise.race([lab.preload().catch(() => undefined), timeout]).then(() => {
+    clearTimeout(timer);
+    // A later click, or a navigation meanwhile (Back, another link), wins.
+    if (click !== heldClick || window.location.hash !== from) return;
+    window.location.hash = lab.hash;
+  });
+};
+
 // The lab shown last, shared by every LabsNav. Null until the first page shows, so the initial
 // load never moves focus; after that, arriving at a different lab moves focus to its h1.
 let shownLab: LabId | null = null;
@@ -71,7 +103,10 @@ export function LabsNav({ current }: { current: LabId }) {
           <a
             href={lab.hash}
             aria-current={lab.id === current ? "page" : undefined}
-            onClick={() => close(false)}
+            onClick={(e) => {
+              close(false);
+              hold(e, lab);
+            }}
             onPointerEnter={() => warm(lab)}
             onFocus={() => warm(lab)}
             onTouchStart={() => warm(lab)}

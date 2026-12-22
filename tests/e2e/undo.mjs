@@ -645,6 +645,60 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
   });
 
   await step(
+    "undo (TASK-0105): the Library line drops “Loaded …” after a later edit or an undo of the load; Redo re-applies the saved view",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        const libStatus = () => page.locator("#library-status").innerText();
+        const recipe = {
+          ...scenario("Pair", 2, [
+            { type: "addStar", kind: 1, positionM: [0, 0, 0], velocityMS: [0, 0, 0] },
+            { type: "addCompanion", kind: 0, host: "Star 1", separationM: 3e12 },
+          ]),
+          view: { selected: "Star 2", trueScale: true },
+        };
+        await importAndLoad(page, recipe);
+        assert(/^Loaded “Pair”/.test(await libStatus()), `after load: "${await libStatus()}"`);
+        // A later edit: the line no longer describes the run.
+        await page.locator("#body-Star-2").check();
+        await button(page, /^Remove Star 2…/).click();
+        await button(page, /Remove Star 2 and restart/).click();
+        await page.locator("#body-Star-2").waitFor({ state: "detached" });
+        assert(!/Loaded/.test(await libStatus()), `after an edit: "${await libStatus()}"`);
+        await clickUndo(page, /^Undid: /);
+        // Load again (the run is the loaded one, so it asks first), then undo the load itself.
+        await page.locator('.library input[type="file"]').setInputFiles({
+          name: "scenario.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(recipe)),
+        });
+        await button(page, "Load Pair").click();
+        await button(page, "Load and restart").click();
+        await page.waitForFunction(() =>
+          /^Loaded “Pair”/.test(document.getElementById("library-status")?.textContent ?? ""),
+        );
+        await clickUndo(page, /Undid: load “Pair”/);
+        assert(!/Loaded/.test(await libStatus()), `after undoing the load: "${await libStatus()}"`);
+        // Undoing the second load restores the first (the same bodies). Change the view, then
+        // redo the load: its saved view comes back.
+        await page.locator("#body-Star-1").check();
+        await page.getByRole("radio", { name: "Enhanced" }).check();
+        await redoBtn(page).click();
+        await waitLive(page, /Redid: load “Pair”/);
+        await page.locator("#body-Star-2").waitFor();
+        assert(await page.locator("#body-Star-2").isChecked(), "Redo did not select Star 2");
+        assert(
+          await page.getByRole("radio", { name: "True scale" }).isChecked(),
+          "Redo did not restore True scale",
+        );
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
     "undo (TASK-0098): a load that stopped part way undoes as one step; Redo loads what applied",
     async () => {
       const { context, page, errors } = await open();
@@ -657,12 +711,14 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
           name: "scenario.json",
           mimeType: "application/json",
           buffer: Buffer.from(
-            JSON.stringify(
-              scenario("Half", 2, [
+            JSON.stringify({
+              ...scenario("Half", 2, [
                 { type: "addStar", kind: 1, positionM: [0, 0, 0], velocityMS: [0, 0, 0] },
                 { type: "addCompanion", kind: 0, host: "Star 1", separationM: 3e12 },
               ]),
-            ),
+              // TASK-0105: a load that stopped part way applies no view, nor does its Redo.
+              view: { trueScale: true },
+            }),
           ),
         });
         await button(page, "Load Half").click();
@@ -680,12 +736,19 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         let sent = await editsSince(page, from);
         assert(sent.join() === "loadPreset", `undoing the partial load sent ${sent}`);
         assert((await names(page)).includes("Earth"), "solar system not back");
+        // TASK-0105: the Library line about the partial run goes with it.
+        const libLine = await page.locator("#library-status").textContent();
+        assert(!/Stopped at step/.test(libLine), `after undoing the partial load: "${libLine}"`);
         from = await mark(page);
         await redoBtn(page).click();
         await waitLive(page, /Redid: load “Half”\. .* with 1 change\./);
         sent = await editsSince(page, from);
         assert(sent.join() === "loadPreset,addStar", `redo sent ${sent}`);
         assert((await names(page)).join() === "Star-1", `after redo: ${await names(page)}`);
+        assert(
+          await page.getByRole("radio", { name: "Enhanced" }).isChecked(),
+          "Redo of a partial load applied its view",
+        );
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();

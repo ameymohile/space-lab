@@ -41,7 +41,12 @@ const AUTOSAVE_NAME = "Last session";
 
 /** A status sentence: plain text, with each learner-supplied name kept apart (CLAUDE-0092 L10). */
 type Message = readonly (string | { name: string })[];
-type Status = { message: Message; error: boolean } | null;
+/**
+ * `rev`: TASK-0105, a status that describes the run (the end of a load) holds the recipe revision
+ * it describes, and is cleared once the run moves on (an edit, an undo, a reset). `null` until the
+ * render that shows it, when the load's edits are in the recipe.
+ */
+type Status = { message: Message; error: boolean; rev?: number | null } | null;
 /** `undo`: the replay rebuilds the run for Undo (TASK-0074), not a library load. */
 type Replay = { name: string; step: number; steps: number; undo?: boolean } | null;
 type StoreState = { ok: true } | { ok: false; reason: string } | null;
@@ -91,9 +96,11 @@ const messageText = (message: Message): string =>
  */
 export function markLoad(sim: Sim, prior: Recipe, scenario: Scenario, outcome: ReplayOutcome) {
   if (!outcome.ok && outcome.applied === 0) return;
+  // A partial load applied no view, so Redo of it applies none either (TASK-0105).
+  const { view: _view, ...withoutView } = scenario;
   const applied = outcome.ok
     ? scenario
-    : { ...scenario, edits: scenario.edits.slice(0, outcome.applied - 1) };
+    : { ...withoutView, edits: scenario.edits.slice(0, outcome.applied - 1) };
   const rev = prior.rev + (outcome.ok ? outcome.steps : outcome.applied);
   sim.markLoad(prior, rev, scenario.name, applied);
 }
@@ -195,13 +202,21 @@ export function useLibrary(deps: LibraryDeps) {
   const storeOk = storeState?.ok === true;
 
   const say = useCallback(
-    (text: string | Message, error = false) => {
+    (text: string | Message, error = false, aboutRun = false) => {
       const message = typeof text === "string" ? [text] : text;
-      setStatus({ message, error });
+      setStatus(aboutRun ? { message, error, rev: null } : { message, error });
       sim.announce(messageText(message));
     },
     [sim.announce],
   );
+
+  // TASK-0105 (WALKTHROUGH-0100 L4): "Loaded “…”" is true of the run it describes only; once
+  // the run moves on (an edit, an undo of the load, a reset) the line is cleared, not left stale.
+  useEffect(() => {
+    if (status?.rev === undefined || replaying) return;
+    if (status.rev === null) setStatus({ ...status, rev: recipe.rev });
+    else if (status.rev !== recipe.rev) setStatus(null);
+  }, [status, recipe.rev, replaying]);
 
   const refresh = useCallback(async () => {
     try {
@@ -375,7 +390,7 @@ export function useLibrary(deps: LibraryDeps) {
       markLoad(depsRef.current.sim, prior, scenario, outcome);
       if (outcome.ok) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
-        say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
+        say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.`, false, true);
       } else {
         // The engine's "The run is unchanged." describes the refused step only; with earlier
         // steps applied the run has changed, so say what the run holds instead.
@@ -384,7 +399,7 @@ export function useLibrary(deps: LibraryDeps) {
           outcome.applied === 0
             ? "The previous run is unchanged."
             : `That step was not applied. The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
-        say(`Stopped at step ${outcome.step} of ${outcome.steps}. ${reason} ${kept}`, true);
+        say(`Stopped at step ${outcome.step} of ${outcome.steps}. ${reason} ${kept}`, true, true);
       }
       // A banner that started the load is gone; keep focus somewhere meaningful.
       if (!document.activeElement || document.activeElement === document.body) {
@@ -442,6 +457,8 @@ export function useLibrary(deps: LibraryDeps) {
     },
     current,
     say,
+    /** Applies a scenario's saved view (Undo's redo of a load, TASK-0105). */
+    applyView: (view: ScenarioView) => depsRef.current.applyView(view),
     guard,
     rebuild,
     refresh,

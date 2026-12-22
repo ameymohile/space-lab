@@ -424,7 +424,12 @@ export function useUndo(deps: UndoDeps): UndoView {
           const outcome = await now.deps.lib.rebuild(step.scenario, { name: step.name });
           if (!outcome) return { ok: false as const, message: "", applied: 0, gone: true };
           markLoad(s, prior, step.scenario, outcome);
-          if (outcome.ok) return { ok: true as const, applied: outcome.steps };
+          if (outcome.ok) {
+            // TASK-0105: as the load did, apply the scenario's saved view (selection, size,
+            // guides, overlays). View only: no edit, no undo step, nothing autosaved.
+            if (step.scenario.view) now.deps.lib.applyView(step.scenario.view);
+            return { ok: true as const, applied: outcome.steps };
+          }
           const reason = outcome.message.replace(/\s*The run is unchanged\.$/, "");
           const held =
             outcome.applied === 0

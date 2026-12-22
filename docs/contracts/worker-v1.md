@@ -52,3 +52,9 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 
 ## v1.6 replaceStar (accepted 2026-12-22; TASK-0044)
 - Request `{ type: "replaceStar", id, index, kind }` → the usual edit result (wasm-v1.9). Scenario v2 edit `{ type: "replaceStar", name, kind }`.
+
+## v1.7 fast time (accepted 2026-12-22; TASK-0047)
+- Rates become `RATES_DAYS_PER_S = [1, 5, 20, 60, 365.25, 3652.5, 36525, 365250, 3652500, 36525000, 365250000]`, i.e. up to 1 Myr/s. `Rate` stays the union of these literals.
+- The worker picks h per rate: the smallest h from a ladder (3600 s, 6 h, 1 d, 5 d, 30 d) such that the steps needed per frame fit a frame budget of about 8 ms of measured wall time. If the guard throws ENCOUNTER at the chosen h, the worker retries that frame at the next lower h before reporting a halt, and stays there for 10 s of wall time.
+- The snapshot reports `achievedDaysPerS` (moving average over 1 s) and `stepS`. A new `limit` field explains why the achieved rate falls short, one of `"budget"` (compute-limited) or `"encounter"` (h lowered for a close pass), or null. The UI must show "requested X, achieving Y" when Y < 0.9 X, with the reason in words: "limited by the shortest orbit (Moon, 27 d)" is computed from derived periods, i.e. the body with the smallest period.
+- Labelling: at h > 3600 s the inspector diagnostics show the step size and say "larger steps: energy drift grows; see diagnostics".

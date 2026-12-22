@@ -1,0 +1,8 @@
+# TASK-0047 Fast time up to 1 Myr/s (brief v1 Physics)
+Assigned. Owner: Claude "fasttime". Branch task/0047-fast-time, worktree .tools/0047-fast-time, base d1c7e29.
+**Allowed:** crates/simulation-wasm/**, crates/simulation-core/** (only if h must become a parameter; keep step() bit-identical at 3600 s and keep every existing test green), apps/web/src/sim/**, apps/web/src/model.ts (the Snapshot fields), apps/web/src/ui/Transport.tsx, ui/Readout.tsx (the diagnostics step-size line only), ui/useSim.ts (rate handling), ui/format.ts, styles.css (a marked block), tests/e2e/** (a new fast-time.mjs plus fixes to modules that assert rate lists), worker unit tests, docs/SCIENCE.md (a fast-time section with measured drift), this file.
+## Acceptance
+- [ ] wasm-v1.10 and worker-v1.7 implemented with tests. Rust: h ∈ [60 s, 30 d] accepted, 3600 s bit-identical to before, a 100-year run of the outer planets at h = 30 d keeps |ΔE/E| below a measured bound that you record in SCIENCE.md, and an inner system with the Moon at h = 30 d either substeps correctly or raises ENCOUNTER (no silent garbage).
+- [ ] Measured achieved rates in Chrome for the preset-0 inner system and a builder outer-planet system at each rate. Record them honestly in SCIENCE.md; it is fine that 1 Myr/s is not reached with the Moon present, as long as the UI says why.
+- [ ] Transport: the rate control stays keyboard-first. It can be a radio group with the new values in words (1 day/s … 1 Myr/s), or a labelled slider; choose with HCI reasoning, keeping 24 px targets and 320 px reflow. "Requested X, achieving Y (reason)" is visible, and announced politely once on change, not every second.
+- [ ] e2e and `node scripts/check.mjs --require-browser` pass.

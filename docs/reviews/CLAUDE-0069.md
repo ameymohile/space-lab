@@ -117,3 +117,6 @@ console.log(w.lab_derived(0, 6), w.lab_derived(2, 4), T(2, [1])); // NaN 15.860 
 ## Gate run
 
 `node scripts/check.mjs --require-browser` (exported `.tools` Rust toolchain, local Chrome): exit 0, **22 passed, 0 failed, 0 skipped**; Chrome smoke 109.0 s.
+
+## Status
+- TASK-0072 (autosave2): L1 and L2 fixed in `Library.tsx`; L3 and L4 now tested; read-failure notice says a reload checks again; replay-failure text no longer says "unchanged" for a partial run. Each new assertion fails with its fix reverted. M1 not in scope.

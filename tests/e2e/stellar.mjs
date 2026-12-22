@@ -211,6 +211,57 @@ export async function runStellarTests({ browser, url, step }) {
       },
     );
 
+    await step(
+      "CLAUDE-0093 L4: a kept invalid age follows the range when the mass changes it",
+      async () => {
+        const M = main();
+        const age = M.getByRole("textbox", { name: /age, exact/i });
+        const mass = choose().getByRole("textbox", { name: /initial mass, exact/i });
+        const error = () =>
+          age.evaluate((el) => el.closest("label")?.querySelector(".field-error")?.textContent);
+        const range = async () => {
+          const t = await M.locator("legend", { hasText: /^Age/ }).innerText();
+          return /, (0 to [\d,.]+)/.exec(t)?.[1];
+        };
+        const setMass = async (m) => {
+          const before = await range();
+          await mass.fill(String(m));
+          await mass.blur();
+          for (let i = 0; i < 100 && (await range()) === before; i += 1) {
+            await page.waitForTimeout(50);
+          }
+          assert((await range()) !== before, `age range did not change at ${m} M☉`);
+        };
+        assert((await mass.inputValue()) === "1", `mass ${await mass.inputValue()}`);
+        await age.fill("0");
+        await age.blur();
+        await until(M, "Age", (t) => readNumber(t) === 0, "age 0");
+        await age.fill("20000");
+        await age.blur();
+        const r1 = await range();
+        assert(
+          (await error()) === `Not applied, still 0. Use a value from ${r1}.`,
+          `at 1 M☉: ${await error()}`,
+        );
+        // 2 M☉ lives shorter: still invalid, and the error names the new range, not the old one.
+        await setMass(2);
+        const r2 = await range();
+        assert(r2 !== r1, `range ${r2}`);
+        assert(
+          (await error()) === `Not applied, still 0. Use a value from ${r2}.`,
+          `at 2 M☉ (range ${r2}): ${await error()}`,
+        );
+        assert((await age.getAttribute("aria-invalid")) === "true", "valid at 2 M☉");
+        // 0.8 M☉ lives longer than 20,000 million years: the kept error would be false, so the
+        // field drops it and shows the applied value again.
+        await setMass(0.8);
+        assert((await error()) === "", `at 0.8 M☉ (range ${await range()}): ${await error()}`);
+        assert((await age.getAttribute("aria-invalid")) === "false", "still invalid at 0.8 M☉");
+        assert((await age.inputValue()) === "0", `draft ${await age.inputValue()}`);
+        await setMass(1);
+      },
+    );
+
     await step("TASK-0048: section links focus their heading; nothing animates", async () => {
       await page
         .getByRole("navigation", { name: "On this page" })

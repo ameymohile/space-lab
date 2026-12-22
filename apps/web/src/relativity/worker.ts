@@ -482,16 +482,19 @@ export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Pro
   let raw: WebAssembly.Exports | null = null;
   let kerr: KerrExports | null = null;
   let loading: Promise<WebAssembly.Exports> | null = null;
-  /** id of the newest kerrImage request; an older one still tracing stops with SUPERSEDED. */
+  /**
+   * id of the newest valid kerrImage request; an older one still tracing stops with SUPERSEDED.
+   * Set only after validation, so a rejected request never cancels a good one (CLAUDE-0093 L5).
+   */
   let newestImage = 0;
 
   const image = async (req: { id: number } & KerrImageRequest): Promise<KerrImage> => {
-    newestImage = req.id;
     if (rel === null) throw new Error("The relativity engine has not loaded yet.");
     kerr ??= asKerrExports(raw ?? {});
     const ray = (raw as { kerr_ray?: unknown } | null)?.kerr_ray;
     if (typeof ray !== "function") throw new Error(NO_KERR_RAY);
     checkKerrImage(req, kerr);
+    newestImage = req.id;
     return traceKerrImage(ray as KerrRay, req, {
       pause: deps.pause ?? yieldToEvents,
       cancelled: () => newestImage !== req.id,

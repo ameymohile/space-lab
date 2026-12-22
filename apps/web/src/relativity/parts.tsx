@@ -99,6 +99,20 @@ function ExactField(props: NumberProps & { describedBy?: string }) {
     }
   }, [props.value, sig]);
   const range = `${fmt(props.min)} to ${fmt(props.max)}`;
+  // A new range (the page changed min or max but not the value) re-checks a kept invalid draft:
+  // its error names the new range, or, if the draft would now be accepted, the field shows the
+  // applied value again rather than a false error (CLAUDE-0093 L4). Nothing is applied here.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs only when the range changes
+  useEffect(() => {
+    if (editing.current || error === "") return;
+    const v = parse(draft);
+    const still = `Not applied, still ${plain(props.value, sig)}.`;
+    if (!Number.isFinite(v)) setError(`${still} Enter a number from ${range}.`);
+    else if (v < props.min || v > props.max) {
+      const reason = props.rangeReason ? ` ${props.rangeReason}` : "";
+      setError(`${still} Use a value from ${range}.${reason}`);
+    } else restore();
+  }, [props.min, props.max]);
   const restore = () => {
     setDraft(plain(props.value, sig));
     setError("");

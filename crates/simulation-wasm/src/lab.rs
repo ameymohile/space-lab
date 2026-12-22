@@ -1,8 +1,9 @@
-//! Pure inner-system lab: seed catalog, editable config, one `System` and its
+//! Pure simulation lab: seed catalog, editable config, one `System` and its
 //! conservation baselines. Implements docs/contracts/wasm-v1.md without any ABI
 //! concerns, so it is tested natively. Seed provenance: docs/DATA_SOURCES.md.
 #![forbid(unsafe_code)]
 
+use crate::horizons;
 use simulation_core::{Body, Error, System, G};
 
 /// Result codes shared with the ABI layer (wasm-v1 "Status codes").
@@ -48,10 +49,19 @@ struct Seed {
     name: &'static str,
     gm_m3_s2: f64,
     radius_m: f64,
-    orbit_m: f64,
 }
 
-const CATALOG: [Seed; 5] = [
+// Preset 0 uses the first five catalog entries and these circular radii.
+// Earth uses the Earth-Moon barycenter's fitted semi-major axis.
+const INNER_ORBITS_M: [f64; 5] = [
+    0.0,
+    0.387_099_27 * AU_M,
+    0.723_335_66 * AU_M,
+    1.000_002_61 * AU_M,
+    1.523_710_34 * AU_M,
+];
+
+const CATALOG: [Seed; horizons::VECTORS.len()] = [
     // GM: JPL SSD astro_par (DE440), published as 1.32712440041279419e20; the
     // literal below is the same binary64 value with the unrepresentable tail
     // dropped. Radius: IAU 2015 B3 nominal / NSSDC 695 700 km.
@@ -59,36 +69,86 @@ const CATALOG: [Seed; 5] = [
         name: "Sun",
         gm_m3_s2: 1.327_124_400_412_794_2e20,
         radius_m: 6.957e8,
-        orbit_m: 0.0,
     },
     // GM: JPL DE440. Radius: JPL phys_par. a: JPL approx_pos Table 1 (J2000).
     Seed {
         name: "Mercury",
         gm_m3_s2: 2.203_186_855_1e13,
         radius_m: 2.4394e6,
-        orbit_m: 0.387_099_27 * AU_M,
     },
     Seed {
         name: "Venus",
         gm_m3_s2: 3.248_585_92e14,
         radius_m: 6.0518e6,
-        orbit_m: 0.723_335_66 * AU_M,
     },
     // Earth alone (no Moon); a is the Earth-Moon barycenter's.
     Seed {
         name: "Earth",
         gm_m3_s2: 3.986_004_355_07e14,
         radius_m: 6.371_008_4e6,
-        orbit_m: 1.000_002_61 * AU_M,
     },
     // Mars system GM (Phobos and Deimos add ~2e-8 relative).
     Seed {
         name: "Mars",
         gm_m3_s2: 4.282_837_581_6e13,
         radius_m: 3.3895e6,
-        orbit_m: 1.523_710_34 * AU_M,
+    },
+    // DE440 system GM for unresolved satellites. Mean radii are planet-only.
+    Seed {
+        name: "Jupiter",
+        gm_m3_s2: 1.267_127_641e17,
+        radius_m: 6.9911e7,
+    },
+    Seed {
+        name: "Saturn",
+        gm_m3_s2: 3.794_058_484_18e16,
+        radius_m: 5.8232e7,
+    },
+    Seed {
+        name: "Uranus",
+        gm_m3_s2: 5.794_556_4e15,
+        radius_m: 2.5362e7,
+    },
+    Seed {
+        name: "Neptune",
+        gm_m3_s2: 6.836_527_100_58e15,
+        radius_m: 2.4622e7,
+    },
+    Seed {
+        name: "Moon",
+        gm_m3_s2: 4.902_800_118e12,
+        radius_m: 1.7374e6,
+    },
+    Seed {
+        name: "Pluto",
+        gm_m3_s2: 9.755e11,
+        radius_m: 1.1883e6,
     },
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Inner,
+    Horizons,
+}
+
+pub const PRESETS: [Preset; 2] = [Preset::Inner, Preset::Horizons];
+
+impl Preset {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inner => "Inner System (idealized)",
+            Self::Horizons => "Solar System (JPL Horizons)",
+        }
+    }
+
+    pub fn epoch_jd_tdb(self) -> f64 {
+        match self {
+            Self::Inner => f64::NAN,
+            Self::Horizons => horizons::JD_TDB,
+        }
+    }
+}
 
 const EARTH: usize = 3;
 
@@ -112,6 +172,18 @@ pub fn limit(kind: u32) -> f64 {
     }
 }
 
+/// Initial states are relative to the Sun, before the common barycenter shift.
+#[derive(Clone, Debug, PartialEq)]
+enum Initial {
+    Circular {
+        slot: u32,
+    },
+    Fixed {
+        position_m: [f64; 3],
+        velocity_m_s: [f64; 3],
+    },
+}
+
 /// One configured body. Order in `Lab::entries` is identity and ABI index.
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
@@ -121,11 +193,35 @@ struct Entry {
     orbit_m: f64,
     /// `None` for the generated Nova.
     catalog_mass_kg: Option<f64>,
-    /// k in the phase `k × golden angle`; stable across removals.
-    slot: u32,
+    initial: Initial,
 }
 
 impl Entry {
+    fn body(&self, sun_mass: f64) -> Body {
+        let (position_m, velocity_m_s) = match self.initial {
+            Initial::Fixed {
+                position_m,
+                velocity_m_s,
+            } => (position_m, velocity_m_s),
+            Initial::Circular { slot: 0 } => ([0.0; 3], [0.0; 3]),
+            Initial::Circular { slot } => {
+                let (sin, cos) = (f64::from(slot) * GOLDEN_ANGLE_RAD).sin_cos();
+                let speed = (G * (sun_mass + self.mass_kg) / self.orbit_m).sqrt();
+                // ẑ × r̂: prograde, counter-clockwise seen from +z.
+                (
+                    [self.orbit_m * cos, self.orbit_m * sin, 0.0],
+                    [-speed * sin, speed * cos, 0.0],
+                )
+            }
+        };
+        Body {
+            mass_kg: self.mass_kg,
+            radius_m: self.radius_m,
+            position_m,
+            velocity_m_s,
+        }
+    }
+
     fn mass_range(&self) -> (f64, f64) {
         match self.catalog_mass_kg {
             Some(m) => (MASS_SCALE_MIN * m, MASS_SCALE_MAX * m),
@@ -144,6 +240,7 @@ struct Baseline {
 
 #[derive(Clone, Debug)]
 pub struct Lab {
+    preset: Preset,
     entries: Vec<Entry>,
     system: System,
     baseline: Baseline,
@@ -154,51 +251,57 @@ pub struct Lab {
 impl Lab {
     /// Default config: the catalog at catalog masses, no added body.
     pub fn new() -> Result<Self, Status> {
-        let entries = CATALOG
+        Self::from_preset(Preset::Inner)
+    }
+
+    pub fn preset(&self) -> Preset {
+        self.preset
+    }
+
+    pub fn from_preset(preset: Preset) -> Result<Self, Status> {
+        let count = match preset {
+            Preset::Inner => INNER_ORBITS_M.len(),
+            Preset::Horizons => CATALOG.len(),
+        };
+        let entries = CATALOG[..count]
             .iter()
-            .zip(0u32..)
-            .map(|(seed, slot)| {
+            .enumerate()
+            .map(|(i, seed)| {
+                let (orbit_m, initial) = match preset {
+                    Preset::Inner => (INNER_ORBITS_M[i], Initial::Circular { slot: i as u32 }),
+                    Preset::Horizons => {
+                        let (x, v) = horizons::VECTORS[i];
+                        let (sun_x, sun_v) = horizons::VECTORS[0];
+                        let position_m = difference(x, sun_x).map(|km| km * 1000.0);
+                        let velocity_m_s = difference(v, sun_v).map(|km_s| km_s * 1000.0);
+                        (
+                            norm(position_m),
+                            Initial::Fixed {
+                                position_m,
+                                velocity_m_s,
+                            },
+                        )
+                    }
+                };
                 let mass_kg = seed.gm_m3_s2 / G;
                 Entry {
                     name: seed.name,
                     mass_kg,
                     radius_m: seed.radius_m,
-                    orbit_m: seed.orbit_m,
+                    orbit_m,
                     catalog_mass_kg: Some(mass_kg),
-                    slot,
+                    initial,
                 }
             })
             .collect();
-        Self::build(entries)
+        Self::build(preset, entries)
     }
 
     /// Construct bodies from config and capture baselines. Pure: nothing is
     /// committed by the caller unless this succeeds.
-    fn build(entries: Vec<Entry>) -> Result<Self, Status> {
+    fn build(preset: Preset, entries: Vec<Entry>) -> Result<Self, Status> {
         let sun_mass = entries[0].mass_kg;
-        let mut bodies: Vec<Body> = entries
-            .iter()
-            .map(|e| {
-                if e.slot == 0 {
-                    return Body {
-                        mass_kg: e.mass_kg,
-                        radius_m: e.radius_m,
-                        position_m: [0.0; 3],
-                        velocity_m_s: [0.0; 3],
-                    };
-                }
-                let angle = f64::from(e.slot) * GOLDEN_ANGLE_RAD;
-                let (sin, cos) = angle.sin_cos();
-                let speed = (G * (sun_mass + e.mass_kg) / e.orbit_m).sqrt();
-                Body {
-                    mass_kg: e.mass_kg,
-                    radius_m: e.radius_m,
-                    position_m: [e.orbit_m * cos, e.orbit_m * sin, 0.0],
-                    // ẑ × r̂: prograde, counter-clockwise seen from +z.
-                    velocity_m_s: [-speed * sin, speed * cos, 0.0],
-                }
-            })
-            .collect();
+        let mut bodies: Vec<Body> = entries.iter().map(|e| e.body(sun_mass)).collect();
 
         let total_mass: f64 = bodies.iter().map(|b| b.mass_kg).sum();
         let center: [f64; 3] = std::array::from_fn(|i| {
@@ -243,6 +346,7 @@ impl Lab {
             return Err(Status::Numerical);
         }
         Ok(Self {
+            preset,
             entries,
             system,
             baseline,
@@ -253,7 +357,7 @@ impl Lab {
 
     /// Rebuild from t = 0 with new config; commit only on success.
     fn rebuild(&mut self, entries: Vec<Entry>) -> Result<(), Status> {
-        *self = Self::build(entries)?;
+        *self = Self::build(self.preset, entries)?;
         Ok(())
     }
 
@@ -277,13 +381,18 @@ impl Lab {
             return Err(Status::Invalid);
         }
         let mut entries = self.entries.clone();
+        // Fix the phase at insertion so later removals do not rotate Nova.
+        let slot = match self.preset {
+            Preset::Inner => NOVA_SLOT,
+            Preset::Horizons => 1 + self.body_count() as u32,
+        };
         entries.push(Entry {
             name: NOVA_NAME,
             mass_kg,
             radius_m: nova_radius_m(mass_kg),
             orbit_m,
             catalog_mass_kg: None,
-            slot: NOVA_SLOT,
+            initial: Initial::Circular { slot },
         });
         self.rebuild(entries)
     }
@@ -401,9 +510,10 @@ mod tests {
             radius_m: 1e6,
             orbit_m: x.abs(),
             catalog_mass_kg: Some(1e24),
-            slot: 0,
+            initial: Initial::Circular { slot: 0 },
         };
         Lab {
+            preset: Preset::Inner,
             entries: vec![entry("A", -1e9), entry("B", 1e9)],
             baseline: Baseline {
                 energy_j: system.energy_j(),

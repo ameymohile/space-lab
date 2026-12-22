@@ -1,4 +1,6 @@
-# Data sources: inner-system seed catalog (TASK-0005)
+# Data sources
+
+## Preset 0, idealized inner system (TASK-0005)
 
 These values seed the Wasm adapter (`crates/simulation-wasm/src/lab.rs`, `CATALOG`). They are immutable catalog inputs. User edits change config copies and never the catalog.
 
@@ -32,7 +34,7 @@ Source: JPL SSD astrodynamic parameters, https://ssd.jpl.nasa.gov/astro_par.html
 Cross-check: JPL planetary physical parameters (https://ssd.jpl.nasa.gov/planets/phys_par.html, change log 2019-Dec-12, where masses were "updated from current estimates of GM") gives masses (10²⁴ kg) of Mercury 0.330103 ± 0.000021, Venus 4.86731 ± 0.00023, Earth 5.97217 ± 0.00028 and Mars 0.641691 ± 0.000030. Our derived masses agree to within those uncertainties. The NASA Planetary Fact Sheet (https://nssdc.gsfc.nasa.gov/planetary/factsheet/, last updated 13 November 2026) gives 0.330, 4.87, 5.97 and 0.642, and the Sun fact sheet (https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html, last updated 9 May 2024) gives GM 132 712 × 10⁶ km³/s² and mass 1 988 400 × 10²⁴ kg. Both are consistent.
 
 **GM choice, planet-only or system:**
-- **Earth: planet only (no Moon).** The simulator has no Moon body. Folding the Moon's GM (4902.800118 km³/s², about 1.23 % of Earth's) into Earth would misstate Earth's mass, the quantity users see and edit. The cost is that Earth's orbit is seeded at the Earth–Moon barycenter's semi-major axis but with Earth's mass only. The circular speed √(G(M☉+m)/a) then differs from the EM-barycenter speed by about ½ × 1.23 % × m/M☉ ≈ 2 × 10⁻⁸ relative, which is negligible.
+- **Earth: planet only (no Moon).** Preset 0 has no Moon body. Folding the Moon's GM (4902.800118 km³/s², about 1.23 % of Earth's) into Earth would misstate Earth's mass, the quantity users see and edit. The cost is that Earth's orbit is seeded at the Earth–Moon barycenter's semi-major axis but with Earth's mass only. The circular speed √(G(M☉+m)/a) then differs from the EM-barycenter speed by about ½ × 1.23 % × m/M☉ ≈ 2 × 10⁻⁸ relative, which is negligible.
 - **Mars: system GM.** It is the only Mars value on astro_par. Phobos and Deimos add about 1.1 × 10⁻³ km³/s² (not re-verified this session), so the system and planet-only values differ by about 2.5 × 10⁻⁸ relative, far below anything the simulator resolves.
 - **Mercury and Venus have no satellites**, so the planet and system values are the same.
 - **Sun**: GM☉ alone, not the solar-system total.
@@ -69,7 +71,7 @@ Cross-check: the NASA Planetary Fact Sheet "Distance from Sun" values (57.9, 108
 - **Nova** (the one user-added body) is **generated data**. Its mass and orbit come from the user, within limits. Its radius is R⊕ (m / M⊕)^(1/3), Earth's mean density, so it gets a plausible contact radius. Its catalog mass is reported as NaN.
 
 ## Contract interpretations (docs/contracts/wasm-v1.md)
-These are points the contract leaves open, recorded for orchestrator review.
+These interpretations apply to the original preset under v1.1. Under v1.2, loading a preset also restores its defaults.
 1. **Phase index after removal.** "Body k (catalog order, then Nova)" is read as the *catalog slot*, not the current array position. Removing Venus therefore does not move Earth's or Mars's starting phase. In the default config the two readings coincide.
 2. **"At most one added body"** means at most one Nova *present at a time*. After Nova is removed, a new one may be added. The task's "Nova at most once" test checks that a second add is refused while one exists.
 3. **Nova radius.** The contract does not specify it. We use an Earth-density radius (above).
@@ -87,3 +89,66 @@ These are points the contract leaves open, recorded for orchestrator review.
 ## Not re-verified this session
 - IAU 2015 B3 nominal solar radius document text (the identical NASA value was verified).
 - The Phobos and Deimos GM figure used in the planet-versus-system note above. It is used only for that order-of-magnitude statement and does not enter the code.
+
+## Preset 1, Solar System (JPL Horizons), TASK-0011
+
+### Ephemeris data
+
+Retrieved 2026-12-22 UTC from the [JPL Horizons API](https://ssd-api.jpl.nasa.gov/doc/horizons.html), version 1.2. The states are ephemeris estimates fitted to observations. Horizons supplied no component uncertainties in these responses. The first set seeds the simulation at **2026-Jan-01 00:00 TDB** (JD 2461041.5). The second set, **2026-Jan-31 00:00 TDB** (JD 2461071.5), is a test fixture only. Both use geometric Cartesian position (km) and velocity (km/s) relative to the Solar System barycenter, with no aberration or light-time corrections. The J2000 ecliptic frame has the ICRF x-axis and an 84381.448 arcsecond obliquity per the Horizons output.
+
+All 22 headers give **DE441** for center 0. The target sources at both epochs were DE441 for the Sun (10), Mercury (199), Venus (299), Earth (399) and Moon (301), mar099 for Mars (499), jup365_merged for Jupiter (599), sat441l for Saturn (699), ura184_merged for Uranus (799), nep098_merged for Neptune (899) and plu060_merged for Pluto (999). These IDs select body centers. Using system barycenter IDs would change the initial velocities.
+
+The exact requests were issued sequentially from the worktree root. `%400` decodes to `@0`. Run manually only when reviewing new data. The converter checks headers and dates and copies the six decimal components into `crates/simulation-wasm/src/horizons.rs` and `crates/simulation-wasm/tests/fixtures/day30.rs`. Builds and tests use those checked-in files offline.
+
+```sh
+mkdir -p target/horizons && for jd in 2461041.5 2461071.5; do
+  for id in 10 199 299 399 301 499 599 699 799 899 999; do
+    out="target/horizons/$jd-$id.txt"
+    curl -fsS --retry 2 --max-time 60 "https://ssd.jpl.nasa.gov/api/horizons.api?format=text&COMMAND=$id&OBJ_DATA=NO&EPHEM_TYPE=VECTORS&CENTER=%400&TLIST=$jd&TIME_TYPE=TDB&REF_PLANE=ECLIPTIC&REF_SYSTEM=ICRF&OUT_UNITS=KM-S&VEC_TABLE=2&VEC_CORR=NONE&CSV_FORMAT=YES" -o "$out" || exit 1
+    grep -E 'Target body name|^246' "$out" || exit 1
+  done
+done
+node scripts/data/horizons.mjs
+```
+
+### Physical parameters and model choices
+
+The first five bodies share the values above. Additional measured or fitted quantities were checked 2026-12-22 against the [JPL DE440 GM table](https://ssd.jpl.nasa.gov/astro_par.html), [planetary and dwarf planet mean radii](https://ssd.jpl.nasa.gov/planets/phys_par.html) and [satellite mean radii](https://ssd.jpl.nasa.gov/sats/phys_par/). The GM table gives no uncertainties. The satellite table independently lists lunar GM as 4902.800 ± 0.001 km³/s². Convert GM by multiplying by 10⁹ and mean radii by 1000. Catalog mass in kg is the SI GM divided by G.
+
+| Body | GM (km³/s²) | GM (m³/s²) | Mean radius (km) | Radius (m) |
+|---|---:|---:|---:|---:|
+| Jupiter system | 126712764.100000 | 1.267127641e17 | 69911 ± 6 | 69911000 |
+| Saturn system | 37940584.841800 | 3.79405848418e16 | 58232 ± 6 | 58232000 |
+| Uranus system | 5794556.400000 | 5.7945564e15 | 25362 ± 7 | 25362000 |
+| Neptune system | 6836527.100580 | 6.83652710058e15 | 24622 ± 19 | 24622000 |
+| Moon | 4902.800118 | 4.902800118e12 | 1737.4 ± 0.1 | 1737400 |
+| Pluto system | 975.500000 | 9.755e11 | 1188.3 ± 1.6 | 1188300 |
+
+Earth and the Moon have separate masses. Mars, the giant planets and Pluto approximate each unresolved system by its total GM at the primary's center and use the primary's radius for contact. A mass edit on one of these bodies scales that system mass. In particular, the Pluto value includes Charon.
+
+The adapter subtracts the Sun's vector from each input and multiplies all six components by 1000 for SI. Field 8 is the norm of this initial heliocentric position, even for the Moon. A mass edit restarts at the epoch with the same heliocentric catalog positions and velocities. Generated Nova uses a circular orbit in this plane at golden-angle slot 1 + the body count before insertion, held fixed through removals. Each rebuild subtracts the new mass-weighted position and velocity of the modeled bodies. Absolute coordinates can therefore change on an edit. The unedited preset gave |Σmx|/Σm|x| = 3.69e-17 and |Σmv|/Σm|v| = 1.95e-16 after the shift, below the 1e-13 cancellation budget.
+
+### One-year numerical check
+
+At h = 3600 s, the core tests q = h√((GM⊕ + GM☾)/r³) ≤ 0.1. The initial Earth–Moon distance of 361026011 m gives q = 0.0105419. Sampling the initial state and every step through 8766 steps gave 356644212–406442784 m and a peak q of 0.0107368. The limit is 9.31 times the peak phase, leaving a minimum margin of **0.0892632 rad**. Earth's heliocentric distance ranged from 0.98330206 to 1.01664413 au. These checks cover one unedited Julian year only.
+
+### Thirty-day regression
+
+Compare Euclidean errors in heliocentric position and velocity after 720 steps. Subtract the contemporaneous Sun separately in each dataset so a different barycenter or uniform drift cancels. The last column of measurements repeats the position comparison with 1440 steps of 1800 s using the same initial state. Reproduce with `cargo test -p simulation-wasm --test horizons -- --nocapture --test-threads=1`.
+
+| Body | Error (km) | Error (m/s) | Half-step error (km) | Limits (km, m/s) |
+|---|---:|---:|---:|---:|
+| Mercury | 94.7206 | 0.0922515 | 20.1223 | 200, 0.2 |
+| Venus | 17.5608 | 0.00437245 | 4.43138 | 40, 0.01 |
+| Earth | 7.69625 | 0.00269856 | 1.99302 | 16, 0.006 |
+| Mars | 1.89947 | 0.00005591 | 0.47710 | 4, 0.00015 |
+| Jupiter | 4242.657 | 1.10691 | 4242.647 | 9000, 2.5 |
+| Saturn | 3647.176 | 0.959764 | 3647.177 | 8000, 2 |
+| Uranus | 702.0271 | 0.169511 | 702.0271 | 1500, 0.4 |
+| Neptune | 2326.9073 | 0.592222 | 2326.9073 | 5000, 1.3 |
+| Moon | 79.2410 | 0.261259 | 20.5641 | 170, 0.55 |
+| Pluto | 64980.701 | 39.5515 | 64980.701 | 140000, 85 |
+
+The per-body limits round up twice the measured residuals from a preliminary Python Verlet calculation in the original barycentric frame. This allows a comparable additional error while catching large changes, including the roughly fourfold numerical increase expected from doubling h in a second-order regime. A single limit sized for Pluto would mask severe inner-planet errors. These are empirical regression thresholds for this epoch and duration.
+
+For the inner planets and Moon, halving h reduces the position error by factors of 3.85–4.71, consistent with a large Verlet contribution. The outer residuals barely change. The body-center velocities include reflex motion about each system's barycenter. Without the moons' forces this component persists as an initial velocity offset. Even 1 m/s sustained for 30 days gives 2592 km. Pluto's residual corresponds to about 25 m/s over this span. The comparison does not isolate individual satellite, asteroid, relativistic or other model effects. It gives no long-term prediction guarantee.

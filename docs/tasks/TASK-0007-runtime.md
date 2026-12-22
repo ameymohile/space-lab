@@ -135,3 +135,33 @@ I synced with `git merge task/0001-lab` (a fast-forward to fdd3c49), then fixed 
 ### Notes
 - The 2–16 body bound follows core contract v1. If the v2 merging rule ever lets a run end with one body, the bound and the message must be revisited.
 - biome reports 3 `noDescendingSpecificity` warnings in apps/web/src/styles.css (TASK-0006). They are warnings, not errors.
+
+## worker-v1.2 presets (2026-12-22)
+I merged task/0001-lab (merge commit ce385fe, which includes 6108799 and 4d3cf0b) and rebuilt lab.wasm (53,937 bytes).
+- **Types.**
+  - protocol.ts: new `Preset` type (`{ id, name, epochJdTdb: number | null }`), `ready.presets`, and the `loadPreset` command (`{ type, id, preset }`).
+  - model.ts (authorized edit): `Snapshot.preset` and `Snapshot.epochJdTdb`.
+- **abi.ts.**
+  - New exports in `LabExports` and the export check: `lab_preset_count`, `lab_preset_name_ptr`/`len`, `lab_load_preset` and `lab_epoch_jd_tdb`.
+  - `loadPreset(id)` maps INVALID to "That starting system does not exist. The run is unchanged."
+  - `listPresets()` loads each preset once to read its epoch (NaN → null), then reloads preset 0, as the contract requires. It caps the count at 16 and throws a readable error if a preset fails to build or reports a non-finite epoch.
+  - The wrapper tracks the current preset, because it is the only caller of `lab_load_preset`. It fills `snapshot.preset` and `snapshot.epochJdTdb`, and the validator checks both.
+  - String reads from Wasm memory are bounds-checked.
+- **worker.ts.**
+  - init calls `listPresets()` after reset. `ready` carries the presets, including on a repeated init.
+  - `loadPreset` follows the edit rules: it is refused while running, accepted while paused or halted, and replies `edit` followed by a t = 0 snapshot.
+- **Tests.**
+  - worker-unit (33/33, 6 new):
+    - `ready` lists presets and epochs; the load order is [0, 1, 0]; the run starts on preset 0.
+    - `loadPreset` behaves as an edit.
+    - An unknown, fractional or negative preset is rejected and the run is unchanged.
+    - `reset` restores the current preset after a removal and a run.
+    - `loadPreset` works after a halt.
+    - A preset that fails to build at init gives `halted`/`load`.
+  - abi-wasm against the rebuilt lab.wasm (13/13, 4 new):
+    - The presets are listed. Preset 1 is "Solar System (JPL Horizons)" with epoch 2461041.5.
+    - Loading preset 1 gives 11 named bodies at t = 0, all with catalog masses, and the epoch is fixed while stepping.
+    - Switching is atomic: an unknown id leaves the snapshot deep-equal unchanged.
+    - After removing Pluto and stepping, `reset` gives a snapshot deep-equal to a freshly loaded preset 1. `loadPreset(0)` returns the idealized system with a null epoch.
+- **Result.** `node scripts/check.mjs --require-browser`: 11 passed, 0 failed, 0 skipped.
+- **Not in scope.** The UI (TASK-0006) does not yet send `loadPreset` or show epochs. tsc passes because nothing in the UI constructs a `Snapshot`.

@@ -6,6 +6,7 @@ import { accrue, asLabExports, createLab, type Lab, type Outcome, planTick, TICK
 import {
   type Command,
   type Limits,
+  type Preset,
   RATES_DAYS_PER_S,
   type Rate,
   type WorkerEvent,
@@ -34,6 +35,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 export function createRuntime(deps: RuntimeDeps): Runtime {
   let lab: Lab | null = null;
   let limits: Limits | null = null;
+  let presets: readonly Preset[] = [];
   let loading = false;
   let running = false;
   let rate: Rate = RATES_DAYS_PER_S[0];
@@ -96,7 +98,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   const init = async (): Promise<void> => {
     if (lab !== null && limits !== null) {
       // Idempotent: a repeated init re-announces the current state.
-      deps.post({ type: "ready", limits });
+      deps.post({ type: "ready", limits, presets });
       try {
         report(lab);
       } catch (err) {
@@ -111,14 +113,16 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       const reset = fresh.reset();
       if (!reset.ok) throw new Error(reset.message);
       const freshLimits = fresh.limits();
+      const freshPresets = fresh.listPresets(); // ends with preset 0 loaded at t = 0
       const snapshot = fresh.snapshot();
       if (!snapshot) throw new Error("The default system contains an invalid value.");
       lab = fresh;
       limits = freshLimits;
+      presets = freshPresets;
       running = false;
       carry = 0;
       halt = null;
-      deps.post({ type: "ready", limits: freshLimits });
+      deps.post({ type: "ready", limits: freshLimits, presets: freshPresets });
       sendSnapshot(snapshot);
     } catch (err) {
       deps.post({
@@ -264,6 +268,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return edit(cmd.id, (l) => l.addPlanet(cmd.orbitM, cmd.massKg));
       case "removeBody":
         return edit(cmd.id, (l) => l.removeBody(cmd.index));
+      case "loadPreset":
+        return edit(cmd.id, (l) => l.loadPreset(cmd.preset));
     }
   };
 

@@ -17,6 +17,8 @@ export type Snapshot = Readonly<{
   energyDrift: number;
   momentumDrift: number;
   angularDrift: number;
+  preset: number; // id of the preset this run was built from (worker-v1.2)
+  epochJdTdb: number | null; // TDB Julian date at t = 0 for epoch presets; null for idealized ones
 }>;
 export type ViewportProps = {
   snapshot: Snapshot;

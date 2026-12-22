@@ -20,6 +20,17 @@ const SEED = [
   ["Mars", 6.417e23, 3.39e6, 1.524 * AU],
 ];
 
+const EPOCH_2026 = 2461041.5; // 2026-01-01 00:00 TDB
+/** Mock presets: 0 idealized (no epoch), 1 an epoch preset with a different body set. */
+const PRESETS = [
+  { name: "Inner Solar System (idealized)", epoch: Number.NaN, seed: SEED },
+  {
+    name: "Solar System (JPL Horizons)",
+    epoch: EPOCH_2026,
+    seed: [...SEED, ["Jupiter", 1.898e27, 6.9911e7, 5.2 * AU], ["Moon", 7.342e22, 1.7374e6, AU]],
+  },
+];
+
 /** JS stand-in for lab.wasm. Physics is a placeholder; only the ABI behaviour matters here. */
 function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnStep = false } = {}) {
   const memory = new WebAssembly.Memory({ initial: 1 });
@@ -55,12 +66,23 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
     if (knobs.corruptAfterRebuild) knobs.energy = Number.NaN;
     return 0;
   };
-  const calls = { step: [], body: 0 };
+  const calls = { step: [], body: 0, loadPreset: [] };
+  let current = 0;
   /** Fault injection: override count, energy drift or one catalog mass after the fact. */
   const knobs = { count: null, energy: null, catalog: null, corruptAfterRebuild: false };
   const exports = {
     memory,
-    lab_reset: () => rebuild(SEED.map(([n, m, r, o]) => [n, m, r, o, m])),
+    lab_reset: () => rebuild(PRESETS[current].seed.map(([n, m, r, o]) => [n, m, r, o, m])),
+    lab_preset_count: () => PRESETS.length,
+    lab_preset_name_ptr: (id) => (PRESETS[id] ? intern(PRESETS[id].name)[0] : 0),
+    lab_preset_name_len: (id) => (PRESETS[id] ? intern(PRESETS[id].name)[1] : 0),
+    lab_load_preset: (id) => {
+      calls.loadPreset.push(id);
+      if (!PRESETS[id]) return 1;
+      current = id;
+      return exports.lab_reset();
+    },
+    lab_epoch_jd_tdb: () => (bodies ? PRESETS[current].epoch : Number.NaN),
     lab_set_mass: (i, m) => {
       if (!bodies) return 4;
       const b = bodies[i];
@@ -675,4 +697,120 @@ test("M1a-3: a disposed client emits nothing and terminates its worker", async (
   await flush();
   assert.equal(events.length, 0);
   assert.equal(w.posted.length, 1);
+});
+
+// ---- worker-v1.2 presets ---------------------------------------------------------------------
+
+test("v1.2: ready lists presets with epochs, and the run starts on preset 0", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  assert.deepEqual(h.events[0].presets, [
+    { id: 0, name: "Inner Solar System (idealized)", epochJdTdb: null },
+    { id: 1, name: "Solar System (JPL Horizons)", epochJdTdb: EPOCH_2026 },
+  ]);
+  assert.deepEqual(h.lab.calls.loadPreset, [0, 1, 0]);
+  const s = h.events[1].snapshot;
+  assert.equal(s.preset, 0);
+  assert.equal(s.epochJdTdb, null);
+  assert.equal(s.bodies.length, 5);
+  assert.equal(s.elapsedS, 0);
+  // A repeated init re-announces the same list without rebuilding.
+  await h.runtime.handle({ type: "init" });
+  assert.deepEqual(h.last("ready").presets, h.events[0].presets);
+  assert.deepEqual(h.lab.calls.loadPreset, [0, 1, 0]);
+});
+
+test("v1.2: loadPreset is an edit: ok, then a t = 0 snapshot with preset and epoch", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  await h.runtime.handle({ type: "loadPreset", id: 1, preset: 1 });
+  assert.deepEqual(h.last("edit"), {
+    type: "edit",
+    id: 1,
+    ok: false,
+    code: "invalid",
+    message: "Pause before editing.",
+  });
+  await h.runtime.handle({ type: "pause" });
+  const n = h.events.length;
+  await h.runtime.handle({ type: "loadPreset", id: 2, preset: 1 });
+  assert.deepEqual(
+    h.events.slice(n).map((e) => e.type),
+    ["edit", "snapshot"],
+  );
+  assert.deepEqual(h.events[n], { type: "edit", id: 2, ok: true });
+  const s = h.events[n + 1].snapshot;
+  assert.equal(h.events[n + 1].running, false);
+  assert.equal(s.preset, 1);
+  assert.equal(s.epochJdTdb, EPOCH_2026);
+  assert.equal(s.elapsedS, 0);
+  assert.deepEqual(
+    s.bodies.map((b) => b.name),
+    ["Sun", "Mercury", "Venus", "Earth", "Mars", "Jupiter", "Moon"],
+  );
+});
+
+test("v1.2: an unknown preset is rejected atomically", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  await h.runtime.handle({ type: "pause" });
+  const before = h.last("snapshot");
+  for (const [id, preset] of [
+    [3, 9],
+    [4, 1.5],
+    [5, -1],
+  ]) {
+    const n = h.events.length;
+    await h.runtime.handle({ type: "loadPreset", id, preset });
+    assert.equal(h.events.length, n + 1, `preset ${preset}`);
+    assert.equal(h.events[n].ok, false);
+    assert.equal(h.events[n].code, "invalid");
+    assert.match(h.events[n].message, /does not exist/);
+  }
+  await h.runtime.handle({ type: "pause" });
+  assert.deepEqual(h.last("snapshot").snapshot, before.snapshot);
+});
+
+test("v1.2: reset restores the current preset, not preset 0", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "loadPreset", id: 1, preset: 1 });
+  await h.runtime.handle({ type: "removeBody", id: 2, index: 6 });
+  assert.equal(h.last("snapshot").snapshot.bodies.length, 6);
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  await h.runtime.handle({ type: "pause" });
+  await h.runtime.handle({ type: "reset", id: 3 });
+  const s = h.last("snapshot").snapshot;
+  assert.equal(s.preset, 1);
+  assert.equal(s.epochJdTdb, EPOCH_2026);
+  assert.equal(s.bodies.length, 7);
+  assert.equal(s.elapsedS, 0);
+});
+
+test("v1.2: loadPreset is accepted after a halt and clears it", async () => {
+  const h = harness({ encounterAfter: 10 });
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  await h.runtime.handle({ type: "play" });
+  h.run(10);
+  assert.equal(h.events.at(-1).type, "halted");
+  await h.runtime.handle({ type: "loadPreset", id: 1, preset: 1 });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 1, ok: true });
+  assert.equal(h.last("snapshot").snapshot.preset, 1);
+});
+
+test("v1.2: a preset that fails to build at init is a load failure", async () => {
+  const lab = mockLab();
+  const broken = { ...lab.exports, lab_load_preset: (id) => (id === 1 ? 3 : 0) };
+  const h = harness({}, async () => broken);
+  await h.runtime.handle({ type: "init" });
+  assert.equal(h.events.length, 1);
+  assert.equal(h.events[0].type, "halted");
+  assert.equal(h.events[0].code, "load");
+  assert.match(h.events[0].message, /Starting system 1 could not be built/);
 });

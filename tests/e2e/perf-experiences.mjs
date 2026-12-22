@@ -5,6 +5,7 @@
 // machine hit every build alike.
 // Run: node tests/e2e/perf-experiences.mjs [sections] [--dists=dist,/path/to/other] [--runs=5]
 //        [--routes=relativity,kerr,stars-life,stars,galaxies,wormhole] [--memory-ms=60000] [--rounds=5]
+//   --routes may also name solar (#/, the solar system lab; Play), which is not in the default list
 //   sections: comma list of load,act,memory,churn (default load,act)
 //   load   first-load JS (gzip, from the files fetched), time to ready, long tasks while loading
 //   act    5 s of the route's interaction (galaxies: Play; others: a slider or the star map driven
@@ -31,6 +32,7 @@ const ACT_MS = 5000;
 
 // Each scenario: the hash, whether it draws with WebGL, and its interaction.
 const SCENARIOS = {
+  solar: { hash: "#/", gl: true, play: true },
   relativity: { hash: "#/relativity", gl: true, slider: "Observer distance (slider)" },
   kerr: { hash: "#/relativity", gl: true, slider: "Spin a* (slider)" },
   "stars-life": { hash: "#/stars-life", gl: false, slider: "Initial mass (slider)" },
@@ -42,7 +44,12 @@ const SCENARIOS = {
     slider: "Observer distance from the throat (slider)",
   },
 };
-const routes = flag("routes", Object.keys(SCENARIOS).join(",")).split(",");
+const routes = flag(
+  "routes",
+  Object.keys(SCENARIOS)
+    .filter((k) => k !== "solar")
+    .join(","),
+).split(",");
 
 for (const d of dists) {
   if (!existsSync(`${d}/index.html`)) {
@@ -137,7 +144,8 @@ const INSTR = (gl) => {
     for (const e of l.getEntries()) c.long.push({ t: e.startTime, d: e.duration });
   }).observe({ type: "longtask", buffered: true });
   // Ready: no loading message is shown, an input can be used, and a WebGL route has drawn.
-  const busy = /(Loading|Starting|Computing|Calculating|Preparing)[^.…]*…/;
+  // One line: the solar lab's "Starting system" legend is not a loading message (TASK-0091).
+  const busy = /(Loading|Starting|Computing|Calculating|Preparing)[^.…\n]*…/;
   const poll = () => {
     const body = document.body;
     const usable = document.querySelector(

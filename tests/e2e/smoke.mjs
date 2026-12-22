@@ -142,6 +142,52 @@ try {
   const playButton = page.getByRole("button", { name: /^\W*play$/i });
   const pauseButton = page.getByRole("button", { name: /^\W*pause$/i });
 
+  // SECURITY-0087 L3: the MIT notices of the bundled packages travel with dist/ and are served.
+  await step(
+    "dist/third-party-licenses.md names react, react-dom, scheduler and three",
+    async () => {
+      const file = fileURLToPath(new URL("../../dist/third-party-licenses.md", import.meta.url));
+      if (!existsSync(file)) throw new Error("dist/third-party-licenses.md is missing");
+      const text = readFileSync(file, "utf8");
+      for (const name of ["react", "react-dom", "scheduler", "three"]) {
+        if (!new RegExp(`^## ${name} - \\S+ \\(MIT\\)$`, "m").test(text))
+          throw new Error(`no MIT notice for ${name}`);
+      }
+      if (!/Permission is hereby granted/.test(text)) throw new Error("no MIT licence text");
+      const served = await fetch(new URL("third-party-licenses.md", url));
+      if (!served.ok || (await served.text()) !== text)
+        throw new Error(`vite preview serves it as HTTP ${served.status}, or different content`);
+    },
+  );
+
+  // TASK-0091: App (the solar system lab) is a lazy chunk, so an experience page that uses
+  // neither does not download it or three, and #/ does not download the experience pages.
+  await step("route splitting: #/stars-life loads neither App nor three; #/ no pages", async () => {
+    /** JS files a cold load of `hash` fetches, in a fresh context, once `ready` is visible. */
+    const coldJs = async (hash, ready) => {
+      const context = await browser.newContext();
+      try {
+        const fetched = [];
+        context.on("request", (r) => fetched.push(r.url().split("/").pop()));
+        const p = await context.newPage();
+        await p.goto(url + hash, { waitUntil: "load" });
+        await ready(p).waitFor({ timeout: 15_000 });
+        return fetched.filter((f) => f.endsWith(".js"));
+      } finally {
+        await context.close();
+      }
+    };
+    const life = await coldJs("#/stars-life", (p) =>
+      p.getByLabel("Initial mass (slider)", { exact: true }).first(),
+    );
+    const bad = life.filter((f) => /^(App|three)-/.test(f));
+    if (bad.length) throw new Error(`#/stars-life fetched ${bad.join(", ")}`);
+    const solar = await coldJs("#/", (p) => p.getByRole("button", { name: /^\W*play$/i }).first());
+    if (!solar.some((f) => /^App-/.test(f))) throw new Error("#/ did not fetch the App chunk");
+    const pages = solar.filter((f) => /Page-/.test(f));
+    if (pages.length) throw new Error(`#/ fetched ${pages.join(", ")}`);
+  });
+
   const loaded = await step("page loads", async () => {
     const response = await page.goto(url, { waitUntil: "load" });
     if (!response?.ok()) throw new Error(`HTTP ${response?.status()}`);

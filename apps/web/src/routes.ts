@@ -1,25 +1,69 @@
-import { lazy } from "react";
+import { type ComponentType, createElement, lazy, useState } from "react";
 
 // The one list of labs (TASK-0063): main.tsx routes the hash with it and LabsNav lists it, in
 // this order. The solar system lab has no pattern: any hash no page matches renders App.
+// Every lab's page is a lazy chunk, App included (TASK-0091): an experience route then loads
+// neither the solar system lab nor three, and #/ does not load the experience pages.
 export type LabId = "solar" | "relativity" | "stellar" | "stars" | "galaxies" | "wormhole";
 
-type Page = React.LazyExoticComponent<() => React.JSX.Element>;
-export type PageRoute = {
+type Page = {
+  /** Renders the page; suspends (React.lazy) only if its chunk has not loaded yet. */
+  Page: () => React.JSX.Element;
+  /** Starts loading the chunk; main.tsx awaits this for the first route before rendering. */
+  preload: () => Promise<unknown>;
+};
+
+/**
+ * A lazily loaded page. React 19 keeps a Suspense fallback up for at least 300 ms once shown
+ * (FALLBACK_THROTTLE_MS), so suspending on a chunk that arrives in 20 ms would still delay the
+ * page by 300 ms. A page whose chunk has already loaded (main.tsx preloads the first route's)
+ * renders the component directly and never suspends; otherwise it renders the React.lazy
+ * component. Each mounted instance keeps the type it started with, so it never remounts.
+ */
+function page(load: () => Promise<ComponentType>): Page {
+  let loaded: ComponentType | undefined;
+  let pending: Promise<ComponentType> | undefined;
+  const preload = () => {
+    pending ??= load().then(
+      (c) => (loaded = c),
+      (err) => {
+        pending = undefined; // a failed chunk is fetched again (and fails visibly) on render
+        throw err;
+      },
+    );
+    return pending;
+  };
+  const Lazy = lazy(() => preload().then((c) => ({ default: c })));
+  // biome-ignore lint/correctness/noComponentHookFactories: called once per route at module load
+  const Page = () => {
+    const [Component] = useState<ComponentType>(() => loaded ?? Lazy);
+    return createElement(Component);
+  };
+  return { Page, preload };
+}
+
+export type PageRoute = Page & {
   id: Exclude<LabId, "solar">;
   pattern: RegExp;
   hash: string;
   label: string;
   title: string;
   loading: string;
-  Page: Page;
 };
 export type Lab = { id: LabId; hash: string; label: string; pattern: RegExp | null };
 
 /** A page route matches its hash alone or followed by a section, e.g. #/relativity/lensing. */
 const at = (hash: string) => new RegExp(`^${hash.replace("/", "\\/")}(\\/|$)`);
 
-export const SOLAR: Lab = { id: "solar", hash: "#/", label: "Solar system lab", pattern: null };
+export type SolarLab = Lab & Page & { loading: string };
+export const SOLAR: SolarLab = {
+  id: "solar",
+  hash: "#/",
+  label: "Solar system lab",
+  pattern: null,
+  loading: "Loading the solar system lab…",
+  ...page(() => import("./App").then((m) => m.App)),
+};
 
 export const ROUTES: readonly PageRoute[] = [
   {
@@ -29,7 +73,7 @@ export const ROUTES: readonly PageRoute[] = [
     label: "Black hole lab",
     title: "Space Lab · Black hole up close",
     loading: "Loading the relativity lab…",
-    Page: lazy(() => import("./relativity/RelativityPage")),
+    ...page(() => import("./relativity/RelativityPage").then((m) => m.default)),
   },
   {
     id: "stellar",
@@ -38,7 +82,7 @@ export const ROUTES: readonly PageRoute[] = [
     label: "Life of a star",
     title: "Space Lab · Life of a star",
     loading: "Loading the life of a star…",
-    Page: lazy(() => import("./stellar/StellarPage")),
+    ...page(() => import("./stellar/StellarPage").then((m) => m.default)),
   },
   {
     id: "stars",
@@ -47,7 +91,7 @@ export const ROUTES: readonly PageRoute[] = [
     label: "Nearby stars",
     title: "Space Lab · Nearby stars",
     loading: "Loading nearby stars…",
-    Page: lazy(() => import("./stars/StarsPage").then((m) => ({ default: m.StarsPage }))),
+    ...page(() => import("./stars/StarsPage").then((m) => m.StarsPage)),
   },
   {
     id: "galaxies",
@@ -56,7 +100,7 @@ export const ROUTES: readonly PageRoute[] = [
     label: "Galaxy collisions",
     title: "Space Lab · Galaxy collisions",
     loading: "Loading galaxy collisions…",
-    Page: lazy(() => import("./galaxy/GalaxyPage")),
+    ...page(() => import("./galaxy/GalaxyPage").then((m) => m.default)),
   },
   {
     id: "wormhole",
@@ -65,7 +109,7 @@ export const ROUTES: readonly PageRoute[] = [
     label: "Wormholes (hypothetical)",
     title: "Space Lab · Wormholes (hypothetical)",
     loading: "Loading the wormhole lab…",
-    Page: lazy(() => import("./wormhole/WormholePage")),
+    ...page(() => import("./wormhole/WormholePage").then((m) => m.default)),
   },
 ];
 

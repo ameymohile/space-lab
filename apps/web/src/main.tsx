@@ -1,12 +1,12 @@
 import { StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { App } from "./App";
-import { routeFor } from "./routes";
+import { routeFor, SOLAR } from "./routes";
 import { ErrorBoundary } from "./ui/ErrorBoundary";
 import "./styles.css";
 
 // Hash routing (TASK-0042, generalised by the orchestrator; the table is routes.ts since
-// TASK-0063): each experience page has a route; everything else renders App. Once App has been
+// TASK-0063): each experience page has a route; everything else renders App. Every page,
+// App included, is a lazy chunk loaded on first visit (TASK-0091). Once App has been
 // shown it stays mounted (hidden) while another page is open, so a sandbox run and its unsaved
 // edits survive the visit (App pauses a running sandbox when the hash changes). Error boundaries
 // (TASK-0090) keep a render failure in one part from unmounting the others.
@@ -30,7 +30,9 @@ function Root() {
       {appSeen ? (
         <div hidden={route !== null} style={{ display: route !== null ? "none" : "contents" }}>
           <ErrorBoundary part="the solar system lab">
-            <App />
+            <Suspense fallback={<p role="status">{SOLAR.loading}</p>}>
+              <SOLAR.Page />
+            </Suspense>
           </ErrorBoundary>
         </div>
       ) : null}
@@ -48,6 +50,10 @@ function Root() {
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Space Lab: #root element is missing from index.html");
+// Load the first route's chunk before the first render, so it shows without a Suspense
+// fallback (see page() in routes.ts). A failed load is retried by the render, whose error
+// boundary then shows it.
+await (routeFor(window.location.hash) ?? SOLAR).preload().catch(() => undefined);
 createRoot(root).render(
   <StrictMode>
     <Root />

@@ -1,9 +1,8 @@
 // TASK-0062: panel render cost, page scroll and focus after an experiment. Called from smoke.mjs
 // with its browser, URL and step().
-// - While the run plays, no snapshot re-renders the inspector's, the mode bar's or the rate
-//   control's inputs (React re-sets the name and type attributes of every input it re-renders,
-//   so a re-render shows as attribute mutations). The view's own overlay controls (scene/) are
-//   outside this task and not counted.
+// - While the run plays, no snapshot re-renders the inspector's, the mode bar's, the rate
+//   control's or the view's overlay inputs (React re-sets the name and type attributes of every
+//   input it re-renders, so a re-render shows as attribute mutations). TASK-0066 added the view.
 // - At 1440x900 the document does not scroll; the inspector scrolls inside itself.
 // - An experiment that cancels a placement moves focus to its result heading, and the
 //   announcement still says the placement was cancelled.
@@ -25,48 +24,52 @@ export async function runUiPerfTests({ browser, url, step }) {
     if (!ok) throw new Error(message);
   };
 
-  await step("TASK-0062: playing re-renders no inspector, mode bar or rate inputs", async () => {
-    const { context, page, errors } = await open();
-    try {
-      await page.getByText("60 days/s", { exact: true }).click();
-      await page.locator("#play-button").click();
-      await button(page, /^\W*pause$/i).waitFor();
-      await page.waitForTimeout(500);
-      const result = await page.evaluate(async () => {
-        const counts = {};
-        let snapshots = 0;
-        const clock = document.querySelector(".clock-days .num");
-        const mo = new MutationObserver((records) => {
-          for (const r of records) {
-            if (r.target === clock || r.target.parentNode === clock) snapshots++;
-            const el = r.target;
-            if (r.type !== "attributes" || el.tagName !== "INPUT") continue;
-            if (el.closest(".viewport-frame")) continue; // scene/, TASK-0063
-            const where = el.closest("section, fieldset, .modebar")?.className ?? "?";
-            const key = `${where} ${r.attributeName}`;
-            counts[key] = (counts[key] ?? 0) + 1;
-          }
+  await step(
+    "TASK-0062/0066: playing re-renders no inspector, mode bar, rate or view inputs",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await page.getByText("60 days/s", { exact: true }).click();
+        await page.locator("#play-button").click();
+        await button(page, /^\W*pause$/i).waitFor();
+        await page.waitForTimeout(500);
+        const result = await page.evaluate(async () => {
+          const counts = {};
+          let snapshots = 0;
+          const clock = document.querySelector(".clock-days .num");
+          const viewInputs = document.querySelectorAll(".viewport-frame input").length;
+          const mo = new MutationObserver((records) => {
+            for (const r of records) {
+              if (r.target === clock || r.target.parentNode === clock) snapshots++;
+              const el = r.target;
+              if (r.type !== "attributes" || el.tagName !== "INPUT") continue;
+              const where = el.closest("section, fieldset, .modebar")?.className ?? "?";
+              const key = `${where} ${r.attributeName}`;
+              counts[key] = (counts[key] ?? 0) + 1;
+            }
+          });
+          mo.observe(document.body, {
+            subtree: true,
+            attributes: true,
+            childList: true,
+            characterData: true,
+          });
+          await new Promise((r) => setTimeout(r, 2000));
+          mo.disconnect();
+          return { counts, snapshots, viewInputs };
         });
-        mo.observe(document.body, {
-          subtree: true,
-          attributes: true,
-          childList: true,
-          characterData: true,
-        });
-        await new Promise((r) => setTimeout(r, 2000));
-        mo.disconnect();
-        return { counts, snapshots };
-      });
-      assert(result.snapshots >= 10, `only ${result.snapshots} clock updates in 2 s of play`);
-      assert(
-        Object.keys(result.counts).length === 0,
-        `inputs re-rendered while playing: ${JSON.stringify(result.counts)}`,
-      );
-      assert(errors.length === 0, errors.join(" | "));
-    } finally {
-      await context.close();
-    }
-  });
+        assert(result.snapshots >= 10, `only ${result.snapshots} clock updates in 2 s of play`);
+        assert(result.viewInputs >= 3, `only ${result.viewInputs} view overlay inputs observed`);
+        assert(
+          Object.keys(result.counts).length === 0,
+          `inputs re-rendered while playing: ${JSON.stringify(result.counts)}`,
+        );
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
 
   await step("TASK-0062: at 1440x900 only the inspector scrolls, not the page", async () => {
     const { context, page, errors } = await open();

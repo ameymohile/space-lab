@@ -15,14 +15,24 @@ const INSTRUMENT = () => {
       window.__worker = this;
     }
     set onmessage(fn) {
-      let last = 0;
+      // TASK-0066: one FIFO queue and one timer. A timer per event (the old form) could fire out
+      // of order: delays from a coarsened performance.now() are truncated to whole ms, so an edit
+      // reply and its snapshot arriving < 1 ms apart could swap. The snapshot then found the edit
+      // unacknowledged, and the paused worker never sent another (a stuck "pending" edit).
+      const queue = [];
+      let timer = null;
+      const pump = () => {
+        timer = null;
+        while (queue.length > 0 && queue[0].due <= performance.now()) fn(queue.shift().e);
+        if (queue.length > 0) timer = setTimeout(pump, queue[0].due - performance.now());
+      };
       super.onmessage = (e) => {
         window.__events.push(e.data);
         const ms = window.__delay(e.data);
-        if (!ms && last <= performance.now()) return fn(e);
+        if (!ms && queue.length === 0) return fn(e);
         // Keep order: never deliver before an earlier, still-delayed event.
-        last = Math.max(last, performance.now() + ms);
-        setTimeout(() => fn(e), last - performance.now());
+        queue.push({ e, due: Math.max(performance.now() + ms, queue.at(-1)?.due ?? 0) });
+        timer ??= setTimeout(pump, queue[0].due - performance.now());
       };
     }
     postMessage(cmd) {

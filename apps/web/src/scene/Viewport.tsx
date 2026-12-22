@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type KeyboardEvent,
+  memo,
   useCallback,
   useEffect,
   useId,
@@ -129,6 +130,10 @@ export function Viewport(props: ViewportProps) {
     setOwnOverlays,
     props.onOverlaysChange,
   );
+  // TASK-0066: one handler identity for the memoised checkboxes; it calls the newest toggle.
+  const toggleRef = useRef(toggle);
+  toggleRef.current = toggle;
+  const onToggle = useCallback((key: keyof OverlayLayers) => toggleRef.current(key), []);
   const [merged, setMerged] = useState(false);
   const [rocheHidden, setRocheHidden] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -806,22 +811,12 @@ export function Viewport(props: ViewportProps) {
         </fieldset>
         <fieldset className="plate-tools plate-overlays">
           <legend>Overlays</legend>
-          <label>
-            <input type="checkbox" checked={overlayLayers.hz} onChange={() => toggle("hz")} />
-            Habitable zone
-          </label>
-          <label>
-            <input type="checkbox" checked={overlayLayers.roche} onChange={() => toggle("roche")} />
-            Roche limit
-          </label>
-          <label>
-            <input
-              type="checkbox"
-              checked={overlayLayers.lagrange}
-              onChange={() => toggle("lagrange")}
-            />
-            Lagrange points
-          </label>
+          <OverlayChecks
+            hz={overlayLayers.hz}
+            roche={overlayLayers.roche}
+            lagrange={overlayLayers.lagrange}
+            onToggle={onToggle}
+          />
         </fieldset>
         <fieldset className="plate-tools plate-options plate-fit" aria-label="Fit view">
           <button
@@ -870,6 +865,36 @@ export function Viewport(props: ViewportProps) {
     </div>
   );
 }
+
+/**
+ * The overlay checkboxes, memoised on their three flags and a stable handler, so a snapshot does
+ * not re-render them: React re-sets the name and type of every input it re-renders (TASK-0062,
+ * TASK-0066).
+ */
+const OverlayChecks = memo(function OverlayChecks(props: {
+  hz: boolean;
+  roche: boolean;
+  lagrange: boolean;
+  onToggle: (key: keyof OverlayLayers) => void;
+}) {
+  const { onToggle } = props;
+  return (
+    <>
+      <label>
+        <input type="checkbox" checked={props.hz} onChange={() => onToggle("hz")} />
+        Habitable zone
+      </label>
+      <label>
+        <input type="checkbox" checked={props.roche} onChange={() => onToggle("roche")} />
+        Roche limit
+      </label>
+      <label>
+        <input type="checkbox" checked={props.lagrange} onChange={() => onToggle("lagrange")} />
+        Lagrange points
+      </label>
+    </>
+  );
+});
 
 // Overlay description of the placement cursor: the conic is sampled out to four view radii
 // (or twice the cursor distance) from the host and moved to absolute metres.

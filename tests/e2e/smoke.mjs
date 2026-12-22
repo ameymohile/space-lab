@@ -27,6 +27,7 @@ import { runReviewAppFixTests } from "./review-app-fixes.mjs";
 import { runStarsTests } from "./stars.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
+import { runTidyTests } from "./tidy.mjs";
 import { runTourTests } from "./tour.mjs";
 import { runUiPerfTests } from "./ui-perf.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
@@ -223,13 +224,14 @@ try {
   // TASK-0030: builder flow from Empty space (fresh page).
   if (ready) await runBuilderTests({ browser, url, step });
   if (ready) await runOverlayTests({ browser, url, step });
+  if (ready) await runTidyTests({ browser, url, step }); // TASK-0063 Center names the frame origin
   // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
   if (ready) await runAgeTests({ browser, url, step });
   // TASK-0045: HCI-M1b panel findings (preset buttons, focus, announcements, stability).
   if (ready) await runHciUiTests({ browser, url, step });
   // TASK-0040: viewport HCI-M1b findings (in-flow plate, scaled labels, camera controls).
   if (ready) await runHciSceneTests({ browser, url, step });
-  if (loaded) await runRelativityTests({ browser, url, step });
+  if (loaded) await runRelativityTests({ browser, url, step, chromePath });
   if (loaded) await runStellarTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });

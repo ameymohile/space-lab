@@ -1533,13 +1533,22 @@ impl Lab {
         }
     }
 
-    /// Luminous stars other than `index`: (state index, L, T_eff).
-    fn lights(&self, index: usize) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
-        self.entries
+    /// Both total flux and the brightest star require every stellar luminosity.
+    /// Black holes are a separate kind and emit no starlight in this model.
+    fn lights(&self) -> Option<impl Iterator<Item = (usize, f64, f64)> + '_> {
+        if self
+            .entries
             .iter()
-            .enumerate()
-            .filter(move |(j, _)| *j != index)
-            .filter_map(|(j, e)| e.light.map(|(l, t)| (j, l, t)))
+            .any(|e| e.origin.kind() == Kind::Star && e.light.is_none_or(|(l, _)| !l.is_finite()))
+        {
+            return None;
+        }
+        Some(
+            self.entries
+                .iter()
+                .enumerate()
+                .filter_map(|(j, e)| e.light.map(|(l, t)| (j, l, t))),
+        )
     }
 
     /// T_eq from the bolometric flux of every luminous star:
@@ -1551,7 +1560,7 @@ impl Lab {
         let albedo = self.entries[index].origin.albedo();
         let mut flux = 0.0;
         let mut any = false;
-        for (j, l, _) in self.lights(index) {
+        for (j, l, _) in self.lights()? {
             let d = norm(difference(states[index].position_m, states[j].position_m));
             if !(l > 0.0 && d.is_finite() && d > states[j].radius_m) {
                 return None;
@@ -1566,7 +1575,7 @@ impl Lab {
     /// −1 inside, 0 within, 1 outside the Kopparapu et al. (2014) conservative
     /// habitable zone of the brightest star.
     fn habitable_status(&self, states: &[Body], index: usize) -> Option<f64> {
-        let (j, l, teff) = self.lights(index).max_by(|a, b| a.1.total_cmp(&b.1))?;
+        let (j, l, teff) = self.lights()?.max_by(|a, b| a.1.total_cmp(&b.1))?;
         let zone = astro_models::habitable_zone(l, teff).ok()?;
         let d = norm(difference(states[index].position_m, states[j].position_m));
         Some(if d < zone.inner_m.value {

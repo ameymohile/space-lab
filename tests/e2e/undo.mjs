@@ -270,7 +270,7 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
   );
 
   await step(
-    "undo: every builder edit type undoes by Ctrl+Z and redoes by Shift+Ctrl+Z and Ctrl+Y",
+    "undo (TASK-0098): a loaded builder recipe undoes by Ctrl+Z as one step and redoes by Shift+Ctrl+Z, Ctrl+Y and Cmd+Shift+Z",
     async () => {
       const { context, page, errors } = await open();
       try {
@@ -295,6 +295,8 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
             { type: "replaceStar", name: "Star 2", kind: 5 },
           ],
         };
+        const types = recipe.edits.map((e) => e.type);
+        const loaded = "Star-1,Star-2-black-hole-,Super-Earth-1";
         await page.locator('.library input[type="file"]').setInputFiles({
           name: "builder.json",
           mimeType: "application/json",
@@ -302,44 +304,32 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         });
         await button(page, "Load Builder edits").click();
         await waitLive(page, /Loaded “Builder edits”/);
-        assert(
-          (await names(page)).join() === "Star-1,Star-2-black-hole-,Super-Earth-1",
-          `loaded bodies ${await names(page)}`,
-        );
+        assert((await names(page)).join() === loaded, `loaded bodies ${await names(page)}`);
         await page.locator("#play-button").focus();
-        // Ctrl+Z from a non-text control, one edit at a time, newest first.
-        const steps = [
-          ["replace Star 2", "Star-1,Star-2,Super-Earth-1", "replaceStar"],
-          ["set Star 1's age", "Star-1,Star-2,Super-Earth-1", "setStarAge"],
-          ["place Super-Earth 1", "Star-1,Star-2,Super-Earth-1", "setState"],
-          ["add a body around Star 1", "Star-1,Star-2", "addBody"],
-          ["add a companion star to Star 1", "Star-1", "addCompanion"],
-          ["add a star", "", "addStar"],
-        ];
-        let left = 6;
-        for (const [what, bodies, type] of steps) {
-          assert((await label(undoBtn(page))) === `Undo ${what}`, `Undo label for ${what}`);
+        const undoLoad = async () => {
+          assert(
+            (await label(undoBtn(page))) === "Undo load “Builder edits”",
+            `Undo label after the load: ${await label(undoBtn(page))}`,
+          );
           const from = await mark(page);
-          left -= 1;
           await page.keyboard.press("Control+z");
           await waitLive(
             page,
-            new RegExp(
-              `Undid: ${what.replace(/'/g, "'")}\\. The run restarted from day 0 with ${left} change`,
-            ),
+            /Undid: load “Builder edits”\. The run restarted from day 0 with 0 changes\./,
           );
           const sent = await editsSince(page, from);
-          assert(sent.length === left + 1 && sent[0] === "loadPreset", `undo sent ${sent}`);
-          assert(!sent.includes(type), `the undone ${type} was replayed`);
-          assert((await names(page)).join() === bodies, `after undo ${what}: ${await names(page)}`);
+          assert(sent.join() === "loadPreset", `undoing the load sent ${sent}`);
+          assert((await names(page)).includes("Earth"), `after undo: ${await names(page)}`);
           assert((await focusedId(page)) === "play-button", "the shortcut moved focus");
-        }
-        await waitAutosave(page, 2, []);
-        // TASK-0085: the library load's change of starting system is the next undo step.
-        assert(
-          /^Undo change starting system to /.test(await label(undoBtn(page))),
-          `Undo label in empty space: ${await label(undoBtn(page))}`,
-        );
+          assert((await label(redoBtn(page))) === "Redo load “Builder edits”", "Redo label");
+          assert(
+            (await description(undoBtn(page))).includes(NOTHING_UNDO),
+            "the load restored more than the fresh run",
+          );
+        };
+        // Ctrl+Z from a non-text control undoes the whole load in one replay.
+        await undoLoad();
+        await waitAutosave(page, 0, []);
 
         // A text field keeps Ctrl/Cmd+Z for itself.
         const scenarioName = page.getByLabel(/Scenario name/);
@@ -350,32 +340,22 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         await page.waitForTimeout(300);
         assert((await editsSince(page, before)).length === 0, "redo ran inside a text field");
 
-        // Redo by Shift+Ctrl+Z and Ctrl+Y: each sends exactly the undone edit.
+        // Each redo shortcut loads the recipe again: its preset, then every builder edit type.
         await page.locator("#play-button").focus();
-        const redo = [
-          ["Control+Shift+z", "add a star", "addStar", "Star-1"],
-          ["Control+y", "add a companion star to Star 1", "addCompanion", "Star-1,Star-2"],
-          ["Meta+Shift+z", "add a body around Star 1", "addBody", "Star-1,Star-2,Super-Earth-1"],
-        ];
-        let count = 0;
-        for (const [keys, what, type, bodies] of redo) {
-          assert((await label(redoBtn(page))) === `Redo ${what}`, `Redo label for ${what}`);
+        for (const keys of ["Control+Shift+z", "Control+y", "Meta+Shift+z"]) {
           const from = await mark(page);
-          count += 1;
           await page.keyboard.press(keys);
           await waitLive(
             page,
-            new RegExp(`Redid: ${what}\\. The run restarted from day 0 with ${count} change`),
+            /Redid: load “Builder edits”\. The run restarted from day 0 with 6 changes\./,
           );
           const sent = await editsSince(page, from);
-          assert(sent.join() === type, `${keys} sent ${sent}`);
-          assert((await names(page)).join() === bodies, `after redo ${what}: ${await names(page)}`);
+          assert(sent.join() === ["loadPreset", ...types].join(), `${keys} sent ${sent}`);
+          assert((await names(page)).join() === loaded, `after ${keys}: ${await names(page)}`);
+          assert((await label(redoBtn(page))) === "Redo", "the redo stack after the load");
+          if (keys !== "Meta+Shift+z") await undoLoad();
         }
-        await waitAutosave(page, 2, ["addStar", "addCompanion", "addBody"]);
-        assert(
-          (await label(redoBtn(page))) === "Redo place Super-Earth 1",
-          "the rest of the stack",
-        );
+        await waitAutosave(page, 2, types);
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();
@@ -488,8 +468,8 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
           massKg: 4.8e24 + k * 1e21,
         }));
         await importAndLoad(page, scenario("Sixty-four", 0, edits));
-        // Wording: a library load's own edits can be undone one by one.
-        assert((await label(undoBtn(page))) === "Undo change Venus's mass", "after a library load");
+        // TASK-0098: a library load is one undo step.
+        assert((await label(undoBtn(page))) === "Undo load “Sixty-four”", "after a library load");
         await removeBody(page, "Mercury");
         await removeBody(page, "Mars");
         assert(!(await disabled(undoBtn(page))), `66 changes: ${await description(undoBtn(page))}`);
@@ -585,6 +565,133 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
       await context.close();
     }
   });
+
+  await step("undo (TASK-0098): a library load is one undo step; Redo loads it again", async () => {
+    const { context, page, errors } = await open();
+    try {
+      // A name with ” and right-to-left text, shown isolated in <bdi> on the buttons.
+      const name = "Two ”stars“ שלום";
+      await removeBody(page, "Mercury");
+      const recipe = scenario(name, 2, [
+        { type: "addStar", kind: 1, positionM: [0, 0, 0], velocityMS: [0, 0, 0] },
+        { type: "addCompanion", kind: 0, host: "Star 1", separationM: 3e12 },
+      ]);
+      await page.locator('.library input[type="file"]').setInputFiles({
+        name: "scenario.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(recipe)),
+      });
+      await button(page, `Load ${name}`).click();
+      await button(page, "Load and restart").click(); // the run has a change, so it asks
+      await waitLive(page, /Loaded “Two/);
+      const undoLoad = `Undo load “${name}”`;
+      assert(
+        (await label(undoBtn(page))) === undoLoad,
+        `after load: ${await label(undoBtn(page))}`,
+      );
+      const bdi = (b) => b.locator("bdi").allInnerTexts();
+      assert(
+        (await bdi(undoBtn(page))).join("|") === name,
+        `Undo bdi: ${await bdi(undoBtn(page))}`,
+      );
+      // A learner edit after the load still undoes on its own, then the load as one step.
+      await page.locator("#body-Star-2").check();
+      await button(page, /^Remove Star 2…/).click();
+      await button(page, /Remove Star 2 and restart/).click();
+      await page.locator("#body-Star-2").waitFor({ state: "detached" });
+      assert((await label(undoBtn(page))) === "Undo remove Star 2", "edit after the load");
+      let from = await mark(page);
+      await clickUndo(page, /Undid: remove Star 2\. .* with 2 changes\./);
+      let sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,addStar,addCompanion", `undo after load sent ${sent}`);
+      assert(
+        (await label(undoBtn(page))) === undoLoad,
+        `back to the load: ${await label(undoBtn(page))}`,
+      );
+
+      from = await mark(page);
+      await clickUndo(
+        page,
+        new RegExp(`Undid: load “${name}”\\. The run restarted from day 0 with 1 change\\.`),
+      );
+      sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,removeBody", `undoing the load sent ${sent}`);
+      const bodies = await names(page);
+      assert(bodies.includes("Earth") && !bodies.includes("Mercury"), `restored ${bodies}`);
+      assert((await label(undoBtn(page))) === "Undo remove Mercury", "the edit before the load");
+      assert((await label(redoBtn(page))) === `Redo load “${name}”`, "Redo label");
+      assert(
+        (await bdi(redoBtn(page))).join("|") === name,
+        `Redo bdi: ${await bdi(redoBtn(page))}`,
+      );
+      await waitAutosave(page, 0, ["removeBody"]);
+
+      from = await mark(page);
+      await redoBtn(page).click();
+      await waitLive(page, new RegExp(`Redid: load “${name}”\\. .* with 2 changes\\.`));
+      sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,addStar,addCompanion", `redoing the load sent ${sent}`);
+      assert((await names(page)).join() === "Star-1,Star-2", `after redo: ${await names(page)}`);
+      assert((await label(undoBtn(page))) === undoLoad, "the redone load is one step again");
+      assert((await label(redoBtn(page))) === "Redo remove Star 2", "the rest of the stack");
+      await waitAutosave(page, 2, ["addStar", "addCompanion"]);
+      // And the redone load still undoes back to the run before it.
+      await clickUndo(page, new RegExp(`Undid: load “${name}”\\. .* with 1 change\\.`));
+      assert((await label(undoBtn(page))) === "Undo remove Mercury", "after undoing the redo");
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "undo (TASK-0098): a load that stopped part way undoes as one step; Redo loads what applied",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        // The worker refuses the companion for real (no body 99), so the load stops at step 3.
+        await page.evaluate(() => {
+          window.__mangle = (c) => (c.type === "addCompanion" ? { ...c, host: 99 } : c);
+        });
+        await page.locator('.library input[type="file"]').setInputFiles({
+          name: "scenario.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(
+            JSON.stringify(
+              scenario("Half", 2, [
+                { type: "addStar", kind: 1, positionM: [0, 0, 0], velocityMS: [0, 0, 0] },
+                { type: "addCompanion", kind: 0, host: "Star 1", separationM: 3e12 },
+              ]),
+            ),
+          ),
+        });
+        await button(page, "Load Half").click();
+        await waitLive(page, /Stopped at step 3 of 3\./);
+        await page.evaluate(() => {
+          window.__mangle = null;
+        });
+        assert((await names(page)).join() === "Star-1", `partial load: ${await names(page)}`);
+        assert(
+          (await label(undoBtn(page))) === "Undo load “Half”",
+          `after a partial load: ${await label(undoBtn(page))}`,
+        );
+        let from = await mark(page);
+        await clickUndo(page, /Undid: load “Half”\. .* with 0 changes\./);
+        let sent = await editsSince(page, from);
+        assert(sent.join() === "loadPreset", `undoing the partial load sent ${sent}`);
+        assert((await names(page)).includes("Earth"), "solar system not back");
+        from = await mark(page);
+        await redoBtn(page).click();
+        await waitLive(page, /Redid: load “Half”\. .* with 1 change\./);
+        sent = await editsSince(page, from);
+        assert(sent.join() === "loadPreset,addStar", `redo sent ${sent}`);
+        assert((await names(page)).join() === "Star-1", `after redo: ${await names(page)}`);
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
 
   await step(
     "undo (CODEX-0074 L4, L2): a failed undo or redo is shown in the bar; nothing applied keeps redo",

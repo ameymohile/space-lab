@@ -268,6 +268,44 @@ test("displayed-name safety (SECURITY-0087 L1): bidi controls, separators, blank
   }
 });
 
+test("scenario-v1 Revision 2: Hangul fillers count as invisible (current rule only)", async () => {
+  const fillers = ["\u115F", "\u1160", "\u3164", "\uFFA0"];
+  for (const f of fillers) {
+    invalid({ ...base, name: f }, /no visible characters/);
+    invalid({ ...base, name: `${f} \u200B${f}` }, /no visible characters/);
+    // Body names in edits follow the same rule.
+    invalid({ ...base, edits: [{ ...mass, name: f }] }, /^Edit 1 names a body that has no visible/);
+  }
+  // Mixed with any visible character, a filler is just a character: the name stays valid.
+  for (const name of ["\u3164Orbit", "궤도\u3164실험", "\uFFA0 a", "\u115F\u1160한"]) {
+    assert.ok(parseScenario({ ...base, name }).ok, JSON.stringify(name));
+  }
+  // Import and write (export, store put/autosave) refuse it.
+  const blank = { ...base, name: "\u3164\u3164" };
+  const imported = await importScenario(new File([JSON.stringify(blank)], "x.json"));
+  assert.equal(imported.ok, false);
+  assert.match(
+    imported.message,
+    /^The scenario name has no visible characters\. Choose a new name/,
+  );
+  assert.throws(() => exportScenario(blank), /no visible characters/);
+  assert.match(S.nameRuleIssue(blank.name), /no visible characters/);
+  const idb = new FakeIndexedDB();
+  const store = createIndexedDbStore(() => idb);
+  await store.list();
+  await rejectsWith(store.put(blank), "invalid", /no visible characters/);
+  await rejectsWith(store.saveAutosave(blank), "invalid", /no visible characters/);
+  // Revision 1's stored-row rule is unchanged: an older row named only with fillers still
+  // lists, loads and exports as stored.
+  idb.seed({ id: 1, scenario: blank });
+  idb.seed({ id: AUTOSAVE_KEY, scenario: blank });
+  assert.deepEqual((await store.list()).saved, [{ id: 1, scenario: blank }]);
+  assert.deepEqual(await store.get(1), blank);
+  assert.deepEqual(await store.getAutosave(), blank);
+  assert.deepEqual(parseScenario(blank, "stored"), { ok: true, value: blank });
+  assert.equal(await exportScenario(blank, "stored").text(), JSON.stringify(blank));
+});
+
 test("file input: cap before reading, lying sizes, deep nesting, bad UTF-8, non-JSON", async () => {
   const json = JSON.stringify({ ...base, name: "🌍" });
   const padding = " ".repeat(65536 - Buffer.byteLength(json));

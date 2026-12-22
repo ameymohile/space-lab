@@ -43,3 +43,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated: TASK-0029 (Hurley 2000 main-sequence evolution, end states, tides; separate `EvolutionError` and the 7–10 / 15–25 M☉ envelopes accepted as labelled approximations), TASK-0032 (wasm-v1.6 overlays and builder metadata; contract clarified).
 - Running: TASK-0030 builder panel UI, TASK-0031 inspector derived values, TASK-0033 worker-v1.4 and renderer science overlays, TASK-0034 wasm-v1.7 star age, TASK-0035 scenario v2 codec.
 - Next: UI wiring for star age and scenario v2 replay; one full gate run per batch; Codex cross-reviews after its limit resets (about 06:06).
+
+## Update 03:05
+- Integrated 0029–0035; gates 14/14 with --require-browser at 2082b9f.
+- Running: TASK-0036 relativity crate (M4a), TASK-0037 HCI audit (review), TASK-0038 star age UI + scenario v2 save/replay, TASK-0039 scene fixes (placement keys, overlay orbital plane, controlled overlay state).
+- Known: overlays previously drawn parallel to z = 0 (0039 fixes); a ui-state delay test flaked once in six runs (watch).

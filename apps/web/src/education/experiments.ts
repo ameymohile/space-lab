@@ -23,7 +23,7 @@ export const experiments: readonly Entry[] = [
     beginner:
       "Gravity depends on mass and distance, not on what the mass is made of. A black hole with exactly the Sun’s mass pulls on Earth just as the Sun does, so every orbit stays the same. What disappears is sunlight: the lab can no longer compute an equilibrium temperature because no luminous star is left.",
     advanced:
-      "Outside a spherical mass, Newtonian gravity acts as if all the mass sat at the centre (the shell theorem), so swapping the Sun for an equal point mass leaves every acceleration unchanged. The swap only changes the contact radius, from the Sun’s 696,000 km to the Schwarzschild radius r_s = 2GM/c², about 2.95 km for one solar mass. With L = 0 the equilibrium temperature formula has no input, so the lab shows none.",
+      "Outside a spherical mass, Newtonian gravity acts as if all the mass sat at the centre (the shell theorem), so swapping the Sun for an equal point mass leaves every acceleration unchanged. The contact radius shrinks from the Sun’s 696,000 km to the Schwarzschild radius r_s = 2GM/c², about 2.95 km for one solar mass. The lab records the black hole’s luminosity as unavailable (NaN) and skips it when adding up starlight. With no other star, Earth has no equilibrium temperature estimate.",
     equations: [
       {
         tex: "r_s = \\frac{2GM}{c^2}",

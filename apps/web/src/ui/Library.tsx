@@ -94,13 +94,16 @@ export function useLibrary(deps: LibraryDeps) {
   const [progress, setProgress] = useState<Replay>(null);
   const [status, setStatus] = useState<Status>(null);
   const [askLoad, setAskLoad] = useState<Scenario | null>(null);
+  // Listing manual saves says nothing about whether the recovery slot is safe to write.
+  const [checkedStore, setCheckedStore] = useState<ScenarioStore | null>(null);
   /**
    * Why autosave is not writing (CODEX-APP-M1c #2, #4), shown until it writes again. "unreadable":
    * the slot holds a save this build cannot open (a newer version), kept until the learner lets
-   * autosave replace it. "recipe": this run cannot be a scenario (for example over 64 changes).
+   * autosave replace it. "readFailed": storage could not verify the slot. "recipe": this run
+   * cannot be a scenario (for example over 64 changes).
    */
   const [autosaveOff, setAutosaveOff] = useState<{
-    kind: "unreadable" | "recipe";
+    kind: "unreadable" | "readFailed" | "recipe";
     reason: string;
   } | null>(null);
   const autosaveOffRef = useRef(autosaveOff);
@@ -139,22 +142,30 @@ export function useLibrary(deps: LibraryDeps) {
   // Startup: probe storage, list saves, and offer the autosaved session if it holds changes.
   useEffect(() => {
     live.current = true;
+    let cancelled = false;
     void (async () => {
       await refresh();
+      if (cancelled) return;
       try {
         const saved = await store.getAutosave();
-        if (live.current && saved && (saved.edits.length > 0 || saved.preset !== 0)) {
+        if (cancelled) return;
+        setCheckedStore(store);
+        if (saved && (saved.edits.length > 0 || saved.preset !== 0)) {
           setOffer(saved);
         }
       } catch (error) {
-        if (live.current && error instanceof StoreError && error.code === "invalid") {
+        if (cancelled) return;
+        if (error instanceof StoreError && error.code === "invalid") {
           setStatus({ text: error.message, error: true });
           // Hold autosave, so the first edit does not overwrite a save from a newer version.
           setAutosaveOff({ kind: "unreadable", reason: error.message });
+        } else {
+          setAutosaveOff({ kind: "readFailed", reason: errorText(error) });
         }
       }
     })();
     return () => {
+      cancelled = true;
       live.current = false;
     };
   }, [refresh, store]);
@@ -203,12 +214,18 @@ export function useLibrary(deps: LibraryDeps) {
   // Autosave after each successful edit (recipe.rev), never during a replay (saved at its end),
   // and never before the first edit, so startup cannot overwrite the session it offers back.
   useEffect(() => {
-    if (recipe.rev === 0 || replaying || !storeOk || recipe.merged) return;
+    if (recipe.rev === 0) {
+      // Retry starts a new revision sequence. A failed replay held the old engine's revision.
+      autosaveHeld.current = null;
+      if (autosaveOffRef.current?.kind === "recipe") setAutosaveOff(null);
+      return;
+    }
+    if (replaying || recipe.merged) return;
     if (autosaveHeld.current === "failed") autosaveHeld.current = recipe.rev;
     if (autosaveHeld.current === recipe.rev) return;
     autosaveHeld.current = null;
+    if (!storeOk || checkedStore !== store) return;
     const off = autosaveOffRef.current;
-    if (off?.kind === "unreadable") return;
     const scenario = current(AUTOSAVE_NAME);
     if (!scenario.ok) {
       // Fail visibly: a persistent notice, said once when it starts or its reason changes.
@@ -219,15 +236,20 @@ export function useLibrary(deps: LibraryDeps) {
       }
       return;
     }
+    // The transaction can finish after a later edit has already posted its own warning.
+    let stale = false;
     store.saveAutosave(scenario.value).then(
       () => {
-        if (live.current) setAutosaveOff((now) => (now?.kind === "recipe" ? null : now));
+        if (!stale) setAutosaveOff((now) => (now?.kind === "recipe" ? null : now));
       },
       (error: unknown) => {
-        if (live.current) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
+        if (!stale) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
       },
     );
-  }, [recipe.rev, recipe.merged, replaying, storeOk, current, store]);
+    return () => {
+      stale = true;
+    };
+  }, [recipe.rev, recipe.merged, replaying, storeOk, checkedStore, current, store]);
 
   const runLoad = useCallback(
     async (scenario: Scenario) => {
@@ -320,6 +342,9 @@ export function useLibrary(deps: LibraryDeps) {
     autosaveOff,
     /** CODEX-APP-M1c #4: the learner lets autosave replace the save it cannot open. */
     allowAutosave: () => {
+      // Permission applies to the next change, even if edits already happened during startup.
+      autosaveHeld.current = recipe.rev;
+      setCheckedStore(store);
       setAutosaveOff(null);
       say("Autosave is on. The unreadable autosave is replaced after your next change.");
     },
@@ -622,7 +647,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
             {mergedWhy} Autosave is off until then.
           </p>
         )}
-        {lib.autosaveOff && !mergedWhy && (
+        {lib.autosaveOff && !mergedWhy && storeOk && (
           <div className="hint gate lib-autosave-off" id={`${uid}-autosave-off`}>
             {lib.autosaveOff.kind === "unreadable" ? (
               <>

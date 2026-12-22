@@ -269,3 +269,5 @@ try {
   }
 } finally {await browser.close();await server.close();}
 ```
+
+2026-12-22 · [TASK-0069](../tasks/TASK-0069-autosave-safety.md) · In review. H1, H2 and M3 passed all four new Chrome regressions after failing on base. L1 updates Learn and DATA_SOURCES. All 22 gates passed. M1 and M2 remain with TASK-0068.

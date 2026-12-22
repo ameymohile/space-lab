@@ -15,6 +15,7 @@ import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
+import { runStarsTests } from "./stars.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -210,6 +211,7 @@ try {
   if (ready) await runOverlayTests({ browser, url, step });
   // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
   if (ready) await runAgeTests({ browser, url, step });
+  await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars
 } finally {
   await browser.close();
   await server.close();

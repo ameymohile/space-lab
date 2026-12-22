@@ -113,6 +113,7 @@ const gates = [
     name: "education content integrity",
     fn: nodeTest("tests/e2e/education-unit.mjs"),
   },
+  { id: "stars-unit", name: "nearby-star catalogue", fn: nodeTest("tests/e2e/stars-unit.mjs") },
   {
     id: "build-wasm",
     name: "build lab.wasm",

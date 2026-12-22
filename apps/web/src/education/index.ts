@@ -1,5 +1,6 @@
 import { bodies } from "./bodies";
 import { model } from "./model";
+import { nearby } from "./nearby";
 import { orbits } from "./orbits";
 import { planets } from "./planets";
 import { simulation } from "./simulation";
@@ -18,6 +19,7 @@ export const entries: readonly Entry[] = [
   ...planets,
   ...thermal,
   ...simulation,
+  ...nearby,
 ];
 
 export function getEntry(id: string): Entry | undefined {

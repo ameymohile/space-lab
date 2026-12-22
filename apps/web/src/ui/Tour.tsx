@@ -80,7 +80,7 @@ type Step = Readonly<{
 const STEPS: readonly Step[] = [
   {
     title: "Run the simulation",
-    text: "Play starts simulated time and Pause stops it. The rate choices set how much simulated time passes each real second; they never change the physics.",
+    text: "Play starts simulated time and Pause stops it. The rate sets how much simulated time passes each real second. Fast rates take longer steps, which are less accurate; the Step size and energy drift readouts show the cost.",
     target: () => document.getElementById("play-button"),
     frame: (t) => t.closest("section.transport"),
   },

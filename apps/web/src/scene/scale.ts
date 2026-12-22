@@ -80,7 +80,7 @@ export function originOf(bodies: readonly Body[]) {
 type Derived = { derived?: { host?: number | null } | null };
 
 /**
- * The worker's host for body `index` (worker-v1.3 `derived.host`, largest acceleration),
+ * The worker's host for body `index` (worker-v1.3 `derived.host`, the wasm-v1.5 Hill-sphere rule),
  * followed up the chain to a star or black hole, since reference circles are drawn about host
  * stars (a moon's derived host is its planet). Undefined when the field is absent, null, out of
  * range, or the chain does not reach a primary within a few steps: the caller then falls back

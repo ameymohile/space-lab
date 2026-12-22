@@ -7,7 +7,7 @@ export const model: readonly Entry[] = [
     title: "Velocity Verlet integrator",
     classification: "approximation",
     beginner:
-      "The lab estimates an orbit one hour at a time. It uses gravity at the start to estimate each body’s motion for the hour, then uses gravity at the new positions to finish updating velocities.",
+      "The lab estimates an orbit one step at a time. A step is 1 hour, or longer at fast playback rates, up to 30 days. It uses gravity at the start to estimate each body’s motion over the step, then uses gravity at the new positions to finish updating velocities.",
     advanced:
       "Each step applies two half kicks around a full drift. The method is second order. Over a fixed interval of smooth motion, halving a sufficiently small step typically cuts the leading error by a factor of four.",
     equations: [
@@ -19,7 +19,7 @@ export const model: readonly Entry[] = [
       },
     ],
     established: [
-      "Playback rate changes how many steps the lab takes per real second. Each step spans the same amount of simulated time.",
+      "Playback rate sets how much simulated time passes each real second. Up to about 10 years per second the lab usually keeps 1-hour steps and takes more of them. Faster rates use longer steps, up to 30 days, which trades accuracy for speed. The Step size readout and the energy drift show the cost.",
     ],
     limitations: [
       "This error scaling assumes time discretization dominates roundoff. The lab can pause before a close pass that the step cannot resolve.",

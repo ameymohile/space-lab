@@ -10,6 +10,7 @@ import {
   starTypes,
   stellarLifetimes,
   stellarMasses,
+  sukhbold2016,
   sunFactSheet,
   tout1996,
 } from "./sources";
@@ -23,7 +24,7 @@ export const stars: readonly Entry[] = [
     beginner:
       "Stars change slowly while they fuse hydrogen. Pick a star you added and set its age: an older Sun-like star is brighter and a little larger. The lab also says how such a star is likely to end, as a white dwarf, a neutron star or a black hole.",
     advanced:
-      "The age control uses the Hurley, Pols & Tout (2000) formulae for main-sequence luminosity and radius as functions of mass, metallicity (fixed at Z = 0.02) and age. Ages run from 0 to the main-sequence lifetime t_MS, which shrinks steeply with mass. The likely remnant follows literature mass ranges for single stars: below about 8 solar masses a white dwarf, around 8–10 either a white dwarf or a neutron star, then neutron stars, and above roughly 20–25 a neutron star or a black hole.",
+      "The age control uses the Hurley, Pols & Tout (2000) formulae for main-sequence luminosity and radius as functions of mass, metallicity (fixed at Z = 0.02) and age. Ages run from 0 to the main-sequence lifetime t_MS, which shrinks steeply with mass. The likely remnant follows literature mass ranges for single stars: below about 7 solar masses a white dwarf, 7–10 either a white dwarf or a neutron star, 10–15 a neutron star, and from 15 a neutron star or a black hole (black holes begin somewhere between 15 and 25).",
     established: [
       "A star of one solar mass spends about 11 billion years on the main sequence in this model; a star of two solar masses about 1.2 billion.",
       "At 4.57 billion years the model gives a Sun-like star 0.956 of today's solar luminosity and 0.985 of its radius, within the paper's stated 5% accuracy.",
@@ -34,7 +35,7 @@ export const stars: readonly Entry[] = [
       "The end-state boundaries depend on metallicity, rotation, binary companions and mass loss, none of which are modelled. Treat them as ranges, not thresholds.",
       "Outside 0.1–100 solar masses, for example after two massive stars merge, the formulae do not apply and the lab shows no luminosity or lifetime.",
     ],
-    sources: [hurley2000, heger2003, doherty2015],
+    sources: [hurley2000, heger2003, doherty2015, sukhbold2016],
   },
   {
     id: "main-sequence",
@@ -53,14 +54,14 @@ export const stars: readonly Entry[] = [
       },
     ],
     established: [
-      "More massive stars use their fuel much faster. A star of about 16 solar masses spends roughly 10 million years on the main sequence, against about 9 billion for one of 1.1 solar masses.",
+      "More massive stars use their fuel much faster. The OpenStax table gives a star of about 16 solar masses roughly 10 million years on the main sequence, against about 9 billion for one of 1.1 solar masses. This lab’s model gives 11.5 million and 7.7 billion years. Published lifetimes differ by up to a few tens of percent between stellar models.",
       "The fits describe a star at zero age, when it starts fusing hydrogen. For one solar mass they give about 0.70 of today’s solar luminosity and 0.89 of today’s radius, which is the young Sun.",
     ],
     limitations: [
       "A new star starts at zero age, so a “Sun-like” star is the young Sun, cooler and dimmer than the present-day Sun option, until you set its age (see Stellar ageing and end states).",
       "Tout et al. report errors under 3% in luminosity and 1.2% in radius at solar metallicity, larger elsewhere. The lab refuses masses outside 0.1–100 solar masses.",
     ],
-    sources: [tout1996, stellarMasses, stellarLifetimes, starTypes],
+    sources: [tout1996, stellarMasses, stellarLifetimes, hurley2000, starTypes],
   },
   {
     id: "present-day-sun",
@@ -86,29 +87,29 @@ export const stars: readonly Entry[] = [
       "A red dwarf is a class M star, roughly 2400–3700 K at the surface. The lab’s red dwarf has 0.2 solar masses, and the zero-age fit gives it about 3300 K. Because luminosity falls steeply with mass, its habitable zone lies much closer in than the Sun’s.",
     established: [
       "Red dwarfs make up around 75% of the stars in the Milky Way.",
-      "Low-mass red dwarfs burn so slowly that some may live longer than the current age of the universe.",
+      "Red dwarfs burn so slowly that every one ever formed is still on the main sequence: their lifetimes far exceed the age of the universe. In this model a red dwarf of 0.2 solar masses lasts over 900 billion years.",
     ],
     limitations: [
       "The lab treats the star as a steady source of light. Flares and other activity are not modelled.",
       "The equilibrium temperature uses full-globe heat redistribution. A planet that always shows the same face to its star could have a much hotter dayside.",
     ],
-    sources: [starTypes, spectralClasses, tout1996],
+    sources: [starTypes, spectralClasses, tout1996, hurley2000],
   },
   {
     id: "f-stars",
     title: "F-type stars",
     classification: "observed",
     beginner:
-      "F-type stars are a little hotter, heavier and brighter than the Sun and look yellow-white. Procyon and Canopus are examples. Add one and see how far out its habitable zone sits.",
+      "F-type stars are a little hotter, heavier and brighter than the Sun and look yellow-white. Procyon is an example. Add one and see how far out its habitable zone sits.",
     advanced:
       "Class F covers about 6000–7500 K. The lab’s F-type star has 1.4 solar masses, and the zero-age fit gives it about 6700 K. Its higher luminosity moves the habitable zone outward compared with the Sun.",
     established: [
-      "A main-sequence star of class F0 and about 1.7 solar masses lasts about 2.7 billion years, much less than the Sun.",
+      "In this lab’s model the 1.4-solar-mass F-type star lasts about 3.4 billion years on the main sequence, much less than the Sun’s 11 billion. The OpenStax table gives about 2.7 billion years for a class F0 star of 1.7 solar masses, where the model gives 1.9 billion; the model’s zero-age fit makes a 1.7-solar-mass star about 7900 K, which the lab calls class A.",
     ],
     limitations: [
       "The label is a temperature bin only. The lab gives no subtype or luminosity class.",
     ],
-    sources: [spectralClasses, stellarLifetimes, tout1996],
+    sources: [spectralClasses, stellarLifetimes, tout1996, hurley2000],
   },
   {
     id: "b-stars",
@@ -119,12 +120,12 @@ export const stars: readonly Entry[] = [
     advanced:
       "Class B covers about 10,000–30,000 K. The lab’s B-type star has 8 solar masses, and the zero-age fit gives it about 22,000 K. That is hotter than the 2600–7200 K range of the habitable-zone fit, so the lab reports no habitable-zone status around it.",
     established: [
-      "A class B0 star of about 16 solar masses spends only about 10 million years on the main sequence.",
+      "In this lab’s model the 8-solar-mass B-type star lasts about 37 million years on the main sequence. The OpenStax table gives about 10 million years for a class B0 star of 16 solar masses, where the model gives 11.5 million; the model’s zero-age fit makes a 16-solar-mass star about 31,000 K, just inside class O.",
     ],
     limitations: [
       "The lab gives the star a fixed luminosity. It does not model stellar winds, mass loss or the star’s later evolution.",
     ],
-    sources: [spectralClasses, stellarLifetimes, tout1996],
+    sources: [spectralClasses, stellarLifetimes, tout1996, hurley2000],
   },
   {
     id: "stellar-colour",

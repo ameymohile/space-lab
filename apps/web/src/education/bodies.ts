@@ -89,7 +89,7 @@ export const bodies: readonly Entry[] = [
       "Earth spins on its axis while it orbits. A day measures rotation and a year measures revolution.",
     ],
     limitations: [
-      "The sandbox omits the Moon and Earth’s spin. Elapsed time starts at zero without a calendar date.",
+      "Earth does not spin in the lab. The Inner System preset also leaves out the Moon, and its time starts at zero with no date. The Solar System preset includes the Moon and starts at 1 January 2026 TDB.",
     ],
     sources: [
       {

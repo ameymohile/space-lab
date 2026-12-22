@@ -7,8 +7,10 @@ import {
   gasGiants,
   halley,
   oceanWorlds,
+  pitjeva2018,
   planetTypes,
   uranusFacts,
+  wong2021,
 } from "./sources";
 import type { Entry } from "./types";
 
@@ -51,14 +53,14 @@ export const planets: readonly Entry[] = [
     beginner:
       "A hot Jupiter is a gas giant that orbits extremely close to its star, so it is heated to thousands of degrees. Place one close to a Sun-like star and read its period and equilibrium temperature.",
     advanced:
-      "Some hot Jupiters circle their stars in as little as 18 hours. The first planet found around a Sun-like star, 51 Pegasi b in 1995, was one.",
+      "Some hot Jupiters circle their stars in less than a day; TOI-2109b takes about 16 hours. The first planet found around a Sun-like star, 51 Pegasi b in 1995, was one.",
     established: [
       "Hot Jupiters have no counterpart in our solar system, where the gas giants orbit far from the Sun.",
     ],
     limitations: [
       "The lab’s hot Jupiter is a generated archetype on a circular orbit. Tides, atmospheric escape and the planet’s own glow are not modelled.",
     ],
-    sources: [gasGiants, planetTypes],
+    sources: [gasGiants, planetTypes, wong2021],
   },
   {
     id: "ice-giants",
@@ -97,14 +99,14 @@ export const planets: readonly Entry[] = [
     beginner:
       "Asteroids are rocky leftovers from the formation of the solar system about 4.6 billion years ago. Most orbit between Mars and Jupiter. Add one and notice that it barely tugs on the planets.",
     advanced:
-      "Ceres, the largest object in the main belt, has a radius of about 476 km and holds about 25% of the belt’s mass. It was classed as a dwarf planet in 2006. All asteroids together have less mass than Earth’s Moon.",
+      "Ceres, the largest object in the main belt, has a radius of about 476 km and holds roughly a third of the belt’s mass (estimates range from about 25% to 40%). It was classed as a dwarf planet in 2006. All asteroids together have less mass than Earth’s Moon.",
     established: [
       "The main belt contains between 1.1 and 1.9 million asteroids larger than 1 kilometer across.",
     ],
     limitations: [
       "The lab’s asteroid is a generated, Ceres-like archetype treated as a sphere. Real small asteroids are often irregular, and the gravity of the belt as a whole is not included.",
     ],
-    sources: [asteroidFacts, ceresFacts],
+    sources: [asteroidFacts, ceresFacts, pitjeva2018],
   },
   {
     id: "comets",

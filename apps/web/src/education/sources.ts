@@ -158,6 +158,22 @@ export const ceresFacts: Source = {
   url: "https://science.nasa.gov/dwarf-planets/ceres/facts/",
 };
 
+// TASK-0089 (SCIENCE-TEXT-0086 L2, L3).
+export const pitjeva2018: Source = {
+  title:
+    "Pitjeva & Pitjev (2018), Masses of the Main Asteroid Belt and the Kuiper Belt from the Motions of Planets and Spacecraft, Astronomy Letters 44, 554",
+  publisher: "arXiv (1811.05191)",
+  url: "https://arxiv.org/abs/1811.05191",
+  accessed: "2026-12-22",
+};
+
+export const wong2021: Source = {
+  title: "Wong et al. (2021), TOI-2109b: An Ultrahot Gas Giant on a 16 hr Orbit, AJ 162, 256",
+  publisher: "arXiv (2111.12074)",
+  url: "https://arxiv.org/abs/2111.12074",
+  accessed: "2026-12-22",
+};
+
 export const cometFacts: Source = {
   title: "Comets: Facts",
   publisher: "NASA Science",
@@ -289,6 +305,15 @@ export const vanDerMarel2012: Source = {
     "van der Marel et al. (2012), The M31 Velocity Vector. III. Future Milky Way–M31–M33 Orbital Evolution, Merging, and Fate of the Sun, ApJ 753, 9",
   publisher: "arXiv (1205.6865)",
   url: "https://arxiv.org/abs/1205.6865",
+  accessed: "2026-12-22",
+};
+
+// TASK-0089 (SCIENCE-TEXT-0086 M5).
+export const sawala2025: Source = {
+  title:
+    "Sawala et al. (2025), Apocalypse When? No Certainty of a Milky Way–Andromeda Collision, Nature Astronomy (DOI 10.1038/s41550-025-02563-1)",
+  publisher: "arXiv (2408.00064)",
+  url: "https://arxiv.org/abs/2408.00064",
   accessed: "2026-12-22",
 };
 

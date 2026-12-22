@@ -50,7 +50,7 @@ export const stellar: readonly Entry[] = [
       "The lab chooses the likely remnant of a single, non-rotating star of roughly solar metallicity from its initial mass, using literature ranges rather than sharp thresholds. Around 7–10 solar masses a star may end as either a white dwarf or a neutron star (Smartt 2009; Heger et al. 2003; Doherty et al. 2015). Black holes begin to form somewhere between about 15 and 25 solar masses, and above that explosions and quiet collapses interleave (Sukhbold et al. 2016). In this lab's main-sequence model, only stars heavier than about 0.94 solar masses have lifetimes shorter than the 13.8-billion-year age of the universe (Planck 2018), so lighter stars cannot have reached any of these stages yet.",
     established: [
       "The minimum initial mass that produces a core-collapse supernova is about 8 ± 1 solar masses (Smartt 2009).",
-      "Iron cannot release energy by fusion, so the iron core of a massive star collapses.",
+      "Fusing iron releases no energy, so a massive star’s iron core gets no new heat source. Once it grows past about 1.4 solar masses, electron captures and the breakup of iron nuclei remove its pressure support and it collapses in under a second.",
     ],
     limitations: [
       "Nothing after the main sequence is computed: the stages, their order and the remnant are described from the literature.",

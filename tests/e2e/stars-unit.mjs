@@ -170,32 +170,76 @@ test("schema validation rejects broken copies", () => {
   assert.deepEqual(catalogProblems(null), ["catalogue is not an object"]);
 });
 
+// TASK-0094 (CLAUDE-0092 M1 erratum, 2026-12-22): these three archive sources are the
+// companions, not the named primaries. The rows keep their index values; their records say so.
+const COMPANION_PARALLAX = {
+  sirius: "Sirius B",
+  "61-cygni": "61 Cygni B",
+  "gj-1245": "GJ 1245 B (G 208-45)",
+};
+
 test("verified sample: at least 10 rows, each matching the archive transcription", () => {
   const cat = parseCatalog(raw);
   const verified = cat.rows.filter((r) => r.verification.status === "verified");
+  const companion = cat.rows.filter((r) => r.verification.status === "companion");
   assert.ok(verified.length >= 10, `${verified.length} verified`);
-  assert.equal(verified.length, ARCHIVE.length, "verified rows and archive transcription differ");
+  assert.equal(verified.length, 39);
+  assert.deepEqual(companion.map((r) => r.id).sort(), Object.keys(COMPANION_PARALLAX).sort());
+  assert.equal(
+    verified.length + companion.length,
+    ARCHIVE.length,
+    "checked rows and archive transcription differ",
+  );
   const byId = new Map(ARCHIVE.map((a) => [a[0], a]));
-  for (const r of verified) {
+  for (const r of [...verified, ...companion]) {
     const a = byId.get(r.id);
-    assert.ok(a, `${r.name} is marked verified but is not in the archive transcription`);
-    assert.equal(r.verification.gaiaDr3SourceId, a[1], `${r.name} source_id`);
+    const v = r.verification;
+    assert.ok(a, `${r.name} is marked checked but is not in the archive transcription`);
+    const sourceId = v.status === "verified" ? v.gaiaDr3SourceId : v.parallaxSourceId;
+    assert.equal(sourceId, a[1], `${r.name} source_id`);
     near(r.parallaxMas, a[2], 5e-5, `${r.name} parallax`);
     near(r.parallaxErrorMas, a[3], 5e-5, `${r.name} parallax error`);
     assert.equal(r.parallaxSource, "gaia-dr3");
     // J2000 position within 0.06° of Gaia's epoch-2016 position (proper motion over 16 yr is at
     // most ~0.046°, Barnard's Star; Gaia positions were read rounded to 0.01°).
     const dRa =
-      Math.abs(((r.raDeg - r.verification.gaiaRaDeg2016 + 540) % 360) - 180) *
+      Math.abs(((r.raDeg - v.gaiaRaDeg2016 + 540) % 360) - 180) *
       Math.cos((r.decDeg * Math.PI) / 180);
     assert.ok(dRa < 0.06, `${r.name} RA offset ${dRa}°`);
-    assert.ok(Math.abs(r.decDeg - r.verification.gaiaDecDeg2016) < 0.06, `${r.name} Dec offset`);
-    assert.equal(sourceLabel(r), "Gaia DR3 (checked)");
+    assert.ok(Math.abs(r.decDeg - v.gaiaDecDeg2016) < 0.06, `${r.name} Dec offset`);
+    if (v.status === "verified") assert.equal(sourceLabel(r), "Gaia DR3 (checked)");
+    else {
+      assert.equal(v.parallaxComponent, COMPANION_PARALLAX[r.id], r.id);
+      assert.equal(sourceLabel(r), "Gaia DR3, companion's parallax (checked)");
+    }
   }
   for (const r of cat.rows.filter((x) => x.verification.status === "unverified")) {
     assert.match(sourceLabel(r), /unverified/, `${r.name} must be labelled unverified`);
     assert.ok(!byId.has(r.id), `${r.name} is in the transcription but marked unverified`);
   }
+});
+
+test("companion records are validated (TASK-0094)", () => {
+  const cat = copy();
+  const sirius = () => cat.rows.find((r) => r.id === "sirius");
+  assert.equal(sirius().verification.status, "companion");
+  assert.deepEqual(catalogProblems(cat), []);
+  const noId = copy();
+  delete noId.rows.find((r) => r.id === "sirius").verification.parallaxSourceId;
+  assert.ok(catalogProblems(noId).some((p) => /Sirius A: .*parallax source_id/.test(p)));
+  const stranger = copy();
+  stranger.rows.find((r) => r.id === "sirius").verification.parallaxComponent = "Procyon B";
+  assert.ok(catalogProblems(stranger).some((p) => /not one of its companions/.test(p)));
+  const badOwn = copy();
+  badOwn.rows.find((r) => r.id === "61-cygni").verification.componentSourceId = 42;
+  assert.ok(catalogProblems(badOwn).some((p) => /componentSourceId/.test(p)));
+  const noNote = copy();
+  noNote.rows.find((r) => r.id === "gj-1245").verification.erratum = "";
+  assert.ok(catalogProblems(noNote).some((p) => /erratum/.test(p)));
+  assert.ok(
+    cat.notes.some((n) => /^Erratum 2026-12-22/.test(n)),
+    "erratum note missing",
+  );
 });
 
 test("spectral colour and the Lab note follow the stated rules", () => {
@@ -311,16 +355,18 @@ test("v2 tiles: fixture decodes; bad rows, wrong shell and wrong counts fail vis
 
 test("v2 matching: source_id first, then exact index name; verified flag follows the index", () => {
   const rows = indexRows();
-  const sirius = rows.find((r) => r.id === "sirius");
+  const proxima = rows.find((r) => r.id === "proxima-centauri");
   const match = v2.indexMatcher(rows);
-  assert.equal(match(sirius.verification.gaiaDr3SourceId, null)?.id, "sirius");
+  assert.equal(match(proxima.verification.gaiaDr3SourceId, null)?.id, "proxima-centauri");
+  // TASK-0094: a companion-parallax record does not match its companion's source.
+  assert.equal(match("2947050466531873024", null), null);
   assert.equal(match("FIXTURE-1", "Sirius A")?.id, "sirius");
   assert.equal(match("FIXTURE-1", null), null);
   const filter = (membership, shells = [0, 1, 2, 3, 4]) => ({
     shells: new Set(shells),
     membership,
   });
-  const r = { shell: 2, indexId: null, verified: false };
+  const r = { shell: 2, indexId: null, verified: false, member: null };
   assert.ok(v2.passes(r, filter("all")));
   assert.ok(v2.passes(r, filter("gaia")));
   assert.ok(!v2.passes(r, filter("verified")));
@@ -475,4 +521,113 @@ test("v2 real data (TASK-0083), when present: every tile decodes under the view'
   const indexVerified = indexRows().filter((r) => r.verification.status === "verified").length;
   assert.equal(verified, indexVerified, "every verified index system found by source_id");
   assert.match(idx.licence, /Credit: ESA, Gaia DPAC|ESA, Gaia DPAC/);
+});
+
+// ---------- TASK-0094: CLAUDE-0092 L1, L2, L3, L5 ----------
+
+test("L1: sorting by name puts unnamed Gaia rows last in both directions", () => {
+  const rows = [
+    { name: null, sourceId: "5853", pc: 1 },
+    { name: "Barnard's Star", sourceId: "4472", pc: 1.8 },
+    { name: null, sourceId: "1002", pc: 3 },
+    { name: "61 Cygni B", sourceId: "1872", pc: 3.5 },
+  ];
+  const order = (dir) =>
+    [...rows].sort((a, b) => v2.compareGaiaRows(a, b, { key: "name", dir })).map((r) => r.sourceId);
+  // Unnamed rows tie, so they follow distance (then source_id) in either direction.
+  assert.deepEqual(order(1), ["1872", "4472", "5853", "1002"]);
+  assert.deepEqual(order(-1), ["4472", "1872", "5853", "1002"]);
+});
+
+test("L2: a name-only match is never verified; a source_id repeated in one tile fails", () => {
+  const tile = { file: "t.json", minPc: 0, maxPc: 5, count: 1, sha256: "0".repeat(64) };
+  const match = v2.indexMatcher(indexRows());
+  const [row] = v2.decodeTile(
+    [["1234", 217.4, -62.7, 768.0665, 0.05, 0, 0, 9, 3.8, null, "Proxima Centauri"]],
+    tile,
+    0,
+    v2.V2_COLUMNS,
+    match,
+  );
+  assert.equal(row.indexId, "proxima-centauri");
+  assert.equal(row.verified, false);
+  assert.notEqual(v2.membershipLabel(row), "Verified index system");
+  const dup = ["999", 10, 10, 300, 0.05, 0, 0, 9, 2, null, null];
+  assert.throws(
+    () => v2.decodeTile([dup, [...dup]], { ...tile, count: 2 }, 0, v2.V2_COLUMNS, match),
+    /duplicate source_id 999/,
+  );
+});
+
+const realTiles = () => {
+  const base = new URL("../../apps/web/public/data/stars-v2/", import.meta.url);
+  const idx = v2.parseIndex(JSON.parse(readFileSync(new URL("index.json", base), "utf8")));
+  const rows53 = indexRows();
+  const match = v2.indexMatcher(rows53);
+  const member = v2.memberFinder(rows53);
+  return idx.tiles.flatMap((t, i) =>
+    v2.decodeTile(
+      JSON.parse(readFileSync(new URL(t.file, base), "utf8")),
+      t,
+      i,
+      idx.columns,
+      match,
+      member,
+    ),
+  );
+};
+
+test("L3: index-system members are labelled as members, not 'Gaia only'", () => {
+  const rows = realTiles();
+  const by = new Map(rows.map((r) => [r.sourceId, r]));
+  const all = { shells: new Set([0, 1, 2, 3, 4]), membership: "all" };
+  const only = (membership) => ({ ...all, membership });
+  // Members identified by the corrected verification records (photometry, TASK-0094).
+  const cases = [
+    ["1872046609345556480", "61 Cygni", "61 Cygni A"],
+    ["1872046574983497216", "61 Cygni", "61 Cygni B"],
+    ["2947050466531873024", "Sirius", "Sirius B"],
+    ["2079073928612821760", "GJ 1245", "GJ 1245 B (G 208-45)"],
+    // Members by position and parallax only (component not identified).
+    ["5140693571158946048", "Gliese 65", null],
+    ["5140693571158739840", "Gliese 65", null],
+    ["2154880616774131712", "Struve 2398", null],
+    ["385334196532776576", "Groombridge 34", null],
+    ["6412596012146801152", "Epsilon Indi", null],
+    ["3902874650602495232", "Wolf 424", null],
+    ["778947608243864320", "Gliese 412", null],
+  ];
+  for (const [id, system, component] of cases) {
+    const r = by.get(id);
+    assert.ok(r, `${id} missing`);
+    assert.equal(r.indexId, null, id);
+    assert.equal(r.member?.system, system, id);
+    assert.equal(r.member?.component ?? null, component, id);
+    assert.ok(!v2.passes(r, only("gaia")), `${id} counted as Gaia only`);
+    assert.ok(v2.passes(r, only("members")), `${id} not in the members filter`);
+    assert.match(v2.membershipLabel(r), new RegExp(`${system} system`));
+  }
+  const members = rows.filter((r) => r.member !== null).map((r) => r.sourceId);
+  assert.deepEqual(members.sort(), cases.map((c) => c[0]).sort(), "unexpected members");
+  assert.equal(rows.filter((r) => r.verified).length, 39);
+  assert.equal(v2.membershipLabel(by.get("5853498713190525696")), "Verified index system");
+  assert.equal(v2.membershipLabel(rows.find((r) => r.indexId === null && !r.member)), "Gaia only");
+});
+
+test("L5: a rejected index.json request is an error with its reason, not 'absent'", async () => {
+  const events = [];
+  await v2.loadCatalogV2(
+    "/data/stars-v2/",
+    indexRows(),
+    (e) => events.push(e),
+    undefined,
+    async () => {
+      throw new TypeError("Failed to fetch");
+    },
+  );
+  assert.deepEqual(
+    events.map((e) => e.kind),
+    ["error"],
+  );
+  assert.match(events[0].message, /index\.json could not be requested.*Failed to fetch/);
 });

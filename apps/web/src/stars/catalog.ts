@@ -27,6 +27,22 @@ export type Verification =
       gaiaDecDeg2016: number;
       fields: string[];
     }
+  /**
+   * TASK-0094 erratum (CLAUDE-0092 M1): the row's parallax, error and position equal a Gaia DR3
+   * source that is a companion of this object, not the object itself. The index values are kept
+   * (they are the system's parallax); `componentSourceId` is this object's own source, if any.
+   */
+  | {
+      status: "companion";
+      against: "gaia-dr3-archive";
+      parallaxSourceId: string;
+      parallaxComponent: string;
+      gaiaRaDeg2016: number;
+      gaiaDecDeg2016: number;
+      fields: string[];
+      componentSourceId: string | null;
+      erratum: string;
+    }
   | { status: "unverified"; reason: string };
 
 export type StarRow = {
@@ -277,9 +293,33 @@ export function catalogProblems(data: unknown): string[] {
         problems.push(`${at}: verified row lacks a Gaia DR3 source_id`);
       if (!finite(v.gaiaRaDeg2016) || !finite(v.gaiaDecDeg2016))
         problems.push(`${at}: verified row lacks the Gaia comparison position`);
+    } else if (v.status === "companion") {
+      if (r.parallaxSource !== "gaia-dr3")
+        problems.push(`${at}: companion-parallax rows must take their parallax from gaia-dr3`);
+      if (typeof v.parallaxSourceId !== "string" || !/^\d{6,20}$/.test(v.parallaxSourceId))
+        problems.push(`${at}: companion-parallax row lacks the parallax source_id`);
+      const companions = Array.isArray(r.companions) ? (r.companions as unknown[]) : [];
+      if (
+        !text(v.parallaxComponent) ||
+        !companions.some((c) => isObj(c) && c.name === v.parallaxComponent)
+      )
+        problems.push(
+          `${at}: parallaxComponent ${String(v.parallaxComponent)} is not one of its companions`,
+        );
+      if (
+        !(
+          v.componentSourceId === null ||
+          (typeof v.componentSourceId === "string" && /^\d{6,20}$/.test(v.componentSourceId))
+        )
+      )
+        problems.push(`${at}: componentSourceId must be a source_id or null`);
+      if (!finite(v.gaiaRaDeg2016) || !finite(v.gaiaDecDeg2016))
+        problems.push(`${at}: companion-parallax row lacks the Gaia comparison position`);
+      if (!text(v.erratum)) problems.push(`${at}: companion-parallax row gives no erratum`);
     } else if (v.status === "unverified") {
       if (!text(v.reason)) problems.push(`${at}: unverified row gives no reason`);
-    } else problems.push(`${at}: verification status must be "verified" or "unverified"`);
+    } else
+      problems.push(`${at}: verification status must be "verified", "companion" or "unverified"`);
   });
   return problems;
 }
@@ -299,9 +339,12 @@ export function parseCatalog(data: unknown): Catalog {
 
 /** Short source label for the table: which catalogue the parallax came from and its status. */
 export function sourceLabel(row: StarRow): string {
-  const verified = row.verification.status === "verified";
-  if (row.parallaxSource === "gaia-dr3")
-    return verified ? "Gaia DR3 (checked)" : "Gaia DR3 (unverified)";
+  const status = row.verification.status;
+  if (row.parallaxSource === "gaia-dr3") {
+    if (status === "verified") return "Gaia DR3 (checked)";
+    if (status === "companion") return "Gaia DR3, companion's parallax (checked)";
+    return "Gaia DR3 (unverified)";
+  }
   return "Cited by index (unverified)";
 }
 

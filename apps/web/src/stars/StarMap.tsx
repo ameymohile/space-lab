@@ -72,6 +72,12 @@ const ringsFor = (extent: number) => [
   ...OUTER_RINGS_PC.filter((r) => r <= extent + 1e-9),
 ];
 const VIEW = { azimuth: 0.6, elevation: 0.45, distance: 13 };
+/** Home view for a catalogue extent (CLAUDE-0092 L8): 13 for the 5 pc index, scaled with the
+ * extent so the 25 pc Gaia layer is framed the same way (distance 65). */
+export const homeView = (extentPc: number) => ({
+  ...VIEW,
+  distance: VIEW.distance * (Math.max(5, extentPc) / 5),
+});
 const LIMITS = { elevation: 1.45, near: 3, far: 30, farWide: 90 };
 const STEP = { angle: 0.15, zoom: 1.15 };
 const NO_COLOUR_WD = "#dfe6f0";
@@ -117,6 +123,8 @@ export function StarMap({
   const [failure, setFailure] = useState<string | null>(null);
   const [selectedAt, setSelectedAt] = useState<{ x: number; y: number } | null>(null);
   const [drawn, setDrawn] = useState(0);
+  const [viewDistance, setViewDistance] = useState(VIEW.distance);
+  const homeExtent = useRef(5);
 
   useEffect(() => {
     const host = wrap.current;
@@ -148,6 +156,26 @@ export function StarMap({
   // biome-ignore lint/correctness/useExhaustiveDependencies: these reach draw() through `latest`.
   useEffect(() => engine.current?.draw(), [stars, selectedId, points, extentPc]);
 
+  // When the extent grows (the Gaia layer arrives), a camera still at the old Home moves to the
+  // new Home, unless the learner has already moved it or selected something (the picture must not
+  // jump under a pointer that is aiming at a star).
+  useEffect(() => {
+    const e = engine.current;
+    const previous = homeView(homeExtent.current);
+    homeExtent.current = extentPc;
+    if (!e || latest.current.selectedId !== null) return;
+    const v = e.view;
+    if (
+      v.azimuth === previous.azimuth &&
+      v.elevation === previous.elevation &&
+      v.distance === previous.distance
+    ) {
+      Object.assign(v, homeView(extentPc));
+      setViewDistance(v.distance);
+      e.draw();
+    }
+  }, [extentPc]);
+
   const move = (change: (v: View) => void) => {
     const e = engine.current;
     if (!e) return;
@@ -155,12 +183,13 @@ export function StarMap({
     e.view.elevation = Math.max(-LIMITS.elevation, Math.min(LIMITS.elevation, e.view.elevation));
     const far = latest.current.extentPc > 5 ? LIMITS.farWide : LIMITS.far;
     e.view.distance = Math.max(LIMITS.near, Math.min(far, e.view.distance));
+    setViewDistance(e.view.distance);
     e.draw();
   };
   const rotate = (d: number) => move((v) => (v.azimuth += d));
   const tilt = (d: number) => move((v) => (v.elevation += d));
   const zoom = (f: number) => move((v) => (v.distance *= f));
-  const reset = () => move((v) => Object.assign(v, VIEW));
+  const reset = () => move((v) => Object.assign(v, homeView(latest.current.extentPc)));
 
   const step = (dir: 1 | -1) => {
     if (stars.length === 0) return;
@@ -243,6 +272,7 @@ export function StarMap({
         data-selected-y={selectedAt ? selectedAt.y.toFixed(1) : ""}
         data-points={points?.ids.length ?? 0}
         data-points-drawn={drawn}
+        data-view-distance={viewDistance}
       >
         <canvas ref={gl} />
         <canvas ref={overlay} className="stars-overlay" />

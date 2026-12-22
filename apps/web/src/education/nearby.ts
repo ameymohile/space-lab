@@ -34,6 +34,7 @@ export const nearby: readonly Entry[] = [
       "Positions are J2000 coordinates and do not move with time on the page, although nearby stars drift by up to about 10 arcseconds a year.",
       "Map colours are approximate, from the class letter only, and marker sizes do not show real radii.",
       "Some rows take their parallax from papers that were cited but not read; the page marks those rows unverified.",
+      "Three rows (Sirius A, 61 Cygni A and GJ 1245 A) carry their companion's Gaia DR3 parallax, which the system shares; an erratum of 2026-12-22 corrected their labels after a photometric check showed the Gaia source was the companion.",
       "Distances in the 25 pc Gaia catalogue are 1000 / parallax with no bias correction; with parallax errors up to 10% that simple inverse is slightly biased, and the first-order error bar understates the spread.",
     ],
     sources: [gaiaArchive, spectralClasses],

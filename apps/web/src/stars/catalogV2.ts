@@ -66,8 +66,26 @@ export type GaiaRow = {
   shell: number;
   /** Id of the matching row of the 53-row index, or null for a Gaia-only star. */
   indexId: string | null;
-  /** True when the matched index row is verified against the Gaia DR3 archive. */
+  /**
+   * True only when the matched index row is verified against the Gaia DR3 archive AND its
+   * verified source_id is this row's (CLAUDE-0092 L2: a name-only match is never verified).
+   */
   verified: boolean;
+  /** Set when this unmatched row belongs to an index system (CLAUDE-0092 L3), else null. */
+  member: Member | null;
+};
+
+/**
+ * Membership of an unmatched Gaia row in a system of the 53-row index. "record": named in a
+ * verification record (TASK-0094 erratum: the companion whose parallax was checked, or the
+ * object's own source). "position": within MEMBER_RADIUS_DEG of an index row's J2000 position
+ * with a parallax within MEMBER_PARALLAX_FRACTION of it; the component is not identified.
+ */
+export type Member = {
+  indexId: string;
+  system: string;
+  component: string | null;
+  basis: "record" | "position";
 };
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -133,7 +151,8 @@ export function tileRows(data: unknown): unknown[] | null {
   return null;
 }
 
-/** Matches a Gaia row to the 53-row index: by source_id first, then by exact name. */
+/** Matches a Gaia row to the 53-row index: by source_id first, then by exact name. A name-only
+ * match exists for test fixtures; decodeTile never marks it verified. */
 export function indexMatcher(rows: readonly StarRow[]) {
   const bySource = new Map<string, StarRow>();
   const byName = new Map<string, StarRow>();
@@ -143,6 +162,47 @@ export function indexMatcher(rows: readonly StarRow[]) {
   }
   return (sourceId: string, name: string | null) =>
     bySource.get(sourceId) ?? (name !== null ? byName.get(name) : undefined) ?? null;
+}
+
+/** Angular radius (deg) and fractional parallax window of the positional member rule. The widest
+ * real pair is Epsilon Indi A to B, 0.13°; Wolf 424 B's parallax differs from A's by 3.4%. */
+export const MEMBER_RADIUS_DEG = 0.15;
+export const MEMBER_PARALLAX_FRACTION = 0.05;
+
+/** Finds the index system an unmatched Gaia row belongs to, if any (see Member). */
+export function memberFinder(rows: readonly StarRow[]) {
+  const byRecord = new Map<string, Member>();
+  const systemOf = (r: StarRow) => r.system ?? r.name;
+  for (const r of rows) {
+    const v = r.verification;
+    if (v.status !== "companion") continue;
+    const base = { indexId: r.id, system: systemOf(r), basis: "record" as const };
+    byRecord.set(v.parallaxSourceId, { ...base, component: v.parallaxComponent });
+    if (v.componentSourceId !== null)
+      byRecord.set(v.componentSourceId, { ...base, component: r.name });
+  }
+  const rad = Math.PI / 180;
+  const cosRadius = Math.cos(MEMBER_RADIUS_DEG * rad);
+  return (g: { sourceId: string; raDeg: number; decDeg: number; parallaxMas: number }) => {
+    const known = byRecord.get(g.sourceId);
+    if (known) return known;
+    let best: { row: StarRow; cos: number } | null = null;
+    for (const r of rows) {
+      if (Math.abs(g.parallaxMas - r.parallaxMas) > MEMBER_PARALLAX_FRACTION * r.parallaxMas)
+        continue;
+      const cos =
+        Math.sin(g.decDeg * rad) * Math.sin(r.decDeg * rad) +
+        Math.cos(g.decDeg * rad) * Math.cos(r.decDeg * rad) * Math.cos((g.raDeg - r.raDeg) * rad);
+      if (cos >= cosRadius && (best === null || cos > best.cos)) best = { row: r, cos };
+    }
+    if (!best) return null;
+    return {
+      indexId: best.row.id,
+      system: systemOf(best.row),
+      component: null,
+      basis: "position" as const,
+    };
+  };
 }
 
 const SHELL_EPS = 1e-9;
@@ -158,6 +218,7 @@ export function decodeTile(
   shell: number,
   columns: readonly string[],
   match: ReturnType<typeof indexMatcher>,
+  member: ReturnType<typeof memberFinder> = () => null,
 ): GaiaRow[] {
   const raw = tileRows(data);
   if (!raw) throw new Error(`${tile.file}: no rows array`);
@@ -167,6 +228,7 @@ export function decodeTile(
   >;
   const problems: string[] = [];
   const out: GaiaRow[] = [];
+  const seen = new Set<string>();
   raw.forEach((r, i) => {
     if (!Array.isArray(r) || r.length !== columns.length) {
       problems.push(`row ${i}: expected ${columns.length} values`);
@@ -200,8 +262,16 @@ export function decodeTile(
       return;
     }
     const sourceId = get("source_id") as string;
+    // CLAUDE-0092 L2: duplicates inside one tile, not only across tiles.
+    if (seen.has(sourceId)) {
+      problems.push(`row ${i}: duplicate source_id ${sourceId}`);
+      return;
+    }
+    seen.add(sourceId);
     const name = get("name") as string | null;
     const index = match(sourceId, name);
+    const v = index?.verification;
+    const verified = v?.status === "verified" && v.gaiaDr3SourceId === sourceId;
     const rad = Math.PI / 180;
     const c = Math.cos(dec * rad);
     out.push({
@@ -223,7 +293,8 @@ export function decodeTile(
       xyzPc: [pc * c * Math.cos(ra * rad), pc * c * Math.sin(ra * rad), pc * Math.sin(dec * rad)],
       shell,
       indexId: index?.id ?? null,
-      verified: index?.verification.status === "verified",
+      verified,
+      member: index ? null : member({ sourceId, raDeg: ra, decDeg: dec, parallaxMas: plx }),
     });
   });
   if (raw.length !== tile.count) problems.unshift(`${raw.length} rows, index says ${tile.count}`);
@@ -235,19 +306,56 @@ export function decodeTile(
 /** Selection id of a Gaia row: its index row's id when matched, otherwise "gaia:<source_id>". */
 export const gaiaId = (r: GaiaRow) => r.indexId ?? `gaia:${r.sourceId}`;
 
-export type Membership = "all" | "verified" | "gaia";
+export type Membership = "all" | "verified" | "members" | "gaia";
 export type Filter = { shells: ReadonlySet<number>; membership: Membership };
 
 export function passes(r: GaiaRow, f: Filter): boolean {
   if (!f.shells.has(r.shell)) return false;
   if (f.membership === "verified") return r.verified;
-  if (f.membership === "gaia") return r.indexId === null;
+  if (f.membership === "members") return r.indexId === null && r.member !== null;
+  if (f.membership === "gaia") return r.indexId === null && r.member === null;
   return true;
 }
 
 export function membershipLabel(r: GaiaRow): string {
-  if (r.indexId === null) return "Gaia only";
-  return r.verified ? "Verified index system" : "Index system (unverified)";
+  if (r.indexId !== null) return r.verified ? "Verified index system" : "Index system (unverified)";
+  const m = r.member;
+  if (m === null) return "Gaia only";
+  if (m.component !== null) return `Member of the ${m.system} system (${m.component})`;
+  return `Probable member of the ${m.system} system (position and parallax)`;
+}
+
+export type GaiaSortKey = "name" | "distance" | "absG" | "gMag" | "bpRp" | "status";
+export type GaiaSort = { key: GaiaSortKey; dir: 1 | -1 };
+const GAIA_KEYS: Record<
+  GaiaSortKey,
+  (
+    r: Pick<GaiaRow, "name" | "pc" | "absG" | "gMag" | "bpRp"> & Partial<GaiaRow>,
+  ) => number | string | null
+> = {
+  name: (r) => r.name,
+  distance: (r) => r.pc,
+  absG: (r) => r.absG,
+  gMag: (r) => r.gMag,
+  bpRp: (r) => r.bpRp,
+  status: (r) => membershipLabel(r as GaiaRow),
+};
+
+/**
+ * Table order. Missing values (an unnamed row's name, a missing BP − RP) sort last in both
+ * directions (CLAUDE-0092 L1); ties fall back to distance, then source_id.
+ */
+export function compareGaiaRows(
+  a: Pick<GaiaRow, "sourceId" | "pc"> & Partial<GaiaRow>,
+  b: Pick<GaiaRow, "sourceId" | "pc"> & Partial<GaiaRow>,
+  { key, dir }: GaiaSort,
+): number {
+  const x = GAIA_KEYS[key](a as GaiaRow);
+  const y = GAIA_KEYS[key](b as GaiaRow);
+  const tie = () => a.pc - b.pc || (a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0);
+  if (x === null || y === null) return x === y ? tie() : x === null ? 1 : -1;
+  const order = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
+  return order * dir || tie();
 }
 
 export const shellLabel = (t: { minPc: number; maxPc: number }) => `${t.minPc}–${t.maxPc} pc`;
@@ -271,7 +379,8 @@ type Fetch = (url: string) => Promise<Response>;
 
 /**
  * Loads index.json then each tile, nearest shell first, reporting through `emit`. A missing
- * index (HTTP 404, or the SPA fallback page instead of JSON) is "absent", not an error. A tile
+ * index (HTTP 404, or the SPA fallback page instead of JSON) is "absent", not an error; a request
+ * that fails outright (network) is an error. A tile
  * that fails its sha256, count or row checks is reported and skipped; the others still load.
  * Duplicate source_ids across tiles are reported as an error for the later tile.
  */
@@ -286,7 +395,8 @@ export async function loadCatalogV2(
   try {
     response = await fetchFn(`${baseUrl}index.json`);
   } catch (err) {
-    emit({ kind: "absent", reason: `index.json could not be requested (${String(err)})` });
+    // CLAUDE-0092 L5: the files ship with the build, so a failed request is an error.
+    emit({ kind: "error", message: `index.json could not be requested (${String(err)})` });
     return;
   }
   if (!isLive()) return;
@@ -314,6 +424,7 @@ export async function loadCatalogV2(
   const tiles = nearestFirst(index.tiles);
   emit({ kind: "index", index, total: tiles.reduce((n, t) => n + t.count, 0) });
   const match = indexMatcher(index53);
+  const member = memberFinder(index53);
   const seen = new Set<string>();
   for (const tile of tiles) {
     try {
@@ -331,6 +442,7 @@ export async function loadCatalogV2(
         shell,
         index.columns,
         match,
+        member,
       );
       const dup = rows.find((row) => seen.has(row.sourceId));
       if (dup) throw new Error(`${tile.file}: duplicate source_id ${dup.sourceId}`);

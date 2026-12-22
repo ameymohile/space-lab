@@ -150,6 +150,13 @@ export async function runStarsTests({ browser, url, step, axeSource }) {
     await step("stars: map pointer and keyboard selection sync with the table", async () => {
       const { context, page } = await open();
       try {
+        // With the 25 pc Gaia layer loaded, Home frames 25 pc (CLAUDE-0092 L8), where the 5 pc
+        // index is small and its labels overlap: zoom back in to about the 5 pc framing first.
+        await page
+          .locator(".stars-v2-status [role=status]")
+          .filter({ hasText: /Loaded|not installed|could not/ })
+          .waitFor();
+        for (let i = 0; i < 11; i++) await page.getByRole("button", { name: "Zoom in" }).click();
         // Find Lalande 21185 on screen through its reticle position, then select something else.
         await table(page).getByRole("button", { name: "Lalande 21185", exact: true }).click();
         const canvas = page.locator(".stars-canvas");

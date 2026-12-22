@@ -1,0 +1,5 @@
+# TASK-0070: cross-review of TASK-0068 and TASK-0069
+Base: 388c046 (task/0001-lab). Review only; change no product code.
+- Part A (Codex, branch review/0070a-codex, worktree .tools/0070a-codex): review TASK-0068 (core compact merges, commit fc362cd; contract text in docs/contracts/wasm-v1.md lab_merge bullet and the review-clarifications line). Check momentum/mass conservation, atomic rollback on refused steps, flag bookkeeping across removals/rebuilds/set_step_s/replace_star/edits, ordering of multiple merges in one interval, and whether CODEX-SECOND M1/M2 are really closed. Output docs/reviews/CODEX-0068.md.
+- Part B (Claude, branch review/0070b-claude, worktree .tools/0070b-claude): review TASK-0069 (autosave safety, commit cf78760). Check the H1/H2/M3 gating logic for remaining races (slot read error, replace click during a pending write, Retry then load, multiple tabs are out of scope), the new tests' ability to fail, and the L1 docs against lab_derived field 4. Output docs/reviews/CLAUDE-0069.md.
+Each: findings High/Medium/Low with reproduction, plus "confirmed" items with evidence. One commit; no push.

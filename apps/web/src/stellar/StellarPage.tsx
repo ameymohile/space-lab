@@ -108,8 +108,8 @@ function Choose(props: {
       </h2>
       <p className="rel-model">
         A star’s initial mass decides almost everything about its life. Pick one and follow it
-        below. All stars here have solar metallicity (Z = 0.02), do not rotate and have no
-        companion.
+        below. Masses are in solar masses (M☉): 1 M☉ is the mass of the Sun. All stars here have
+        solar metallicity (Z = 0.02), do not rotate and have no companion.
       </p>
       <div className="rel-split">
         <div className="rel-controls">

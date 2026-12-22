@@ -115,10 +115,17 @@ export async function runOverlayTests({ browser, url, step }) {
       assert(await box("Habitable zone").isChecked(), "habitable zone should start on");
       assert(!(await box("Roche limit").isChecked()), "Roche limit should start off");
       assert(!(await box("Lagrange points").isChecked()), "Lagrange points should start off");
+      // TASK-0109: plain words in the legend; the contract label is in the row's Help.
       const text = await legend.innerText();
       assert(
-        text.includes("Kopparapu et al. 2014 conservative habitable zone (estimate)"),
+        text.includes("Green band: where an Earth-like planet could have liquid water (estimate)"),
         "HZ label missing",
+      );
+      assert(
+        (await legend.textContent()).includes(
+          "Kopparapu et al. 2014 conservative habitable zone (estimate)",
+        ),
+        "HZ contract label missing from Help",
       );
       // The Sun at 5772 K: 0.951 to 1.68 au (wasm-v1.6 reference values).
       assert(/Sun 0\.95\d? au to 1\.68 au/.test(text), `HZ values missing: ${text}`);
@@ -133,7 +140,7 @@ export async function runOverlayTests({ browser, url, step }) {
       await page.waitForTimeout(100);
       const without = await shot();
       assert(!before.equals(without), "turning the habitable zone off did not change the plate");
-      assert(!(await legend.innerText()).includes("Kopparapu"), "HZ legend still shown when off");
+      assert(!(await legend.textContent()).includes("Kopparapu"), "HZ legend still shown when off");
 
       await page.keyboard.press("Tab");
       assert(
@@ -146,10 +153,13 @@ export async function runOverlayTests({ browser, url, step }) {
       assert(await box("Roche limit").isChecked(), "Roche did not toggle on");
       assert(await box("Lagrange points").isChecked(), "Lagrange did not toggle on");
       const text = await legend.innerText();
-      assert(text.includes("Fluid Roche limit (approximation)"), "Roche label missing");
+      const all = await legend.textContent();
+      assert(text.includes("Dashed ring: closer in"), "Roche plain label missing");
+      assert(all.includes("Fluid Roche limit (approximation)"), "Roche label missing");
       assert(/Earth about Sun, fluid/.test(text), `Roche values missing: ${text}`);
+      assert(text.includes("Lagrange points, where a small object"), "Lagrange plain label");
       assert(
-        text.includes(
+        all.includes(
           "L1\u2013L5, circular restricted three-body approximation at the current separation",
         ),
         "Lagrange label missing",
@@ -173,7 +183,7 @@ export async function runOverlayTests({ browser, url, step }) {
           hidden,
         );
         assert(
-          (await legend.innerText()).includes("Fluid Roche limit (approximation)"),
+          (await legend.textContent()).includes("Fluid Roche limit (approximation)"),
           "Roche legend lost in true scale",
         );
         await page.getByRole("radio", { name: "Enhanced" }).check();

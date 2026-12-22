@@ -24,7 +24,8 @@ export async function runDerivedTests({ browser, url, step }) {
     await page.getByRole("button", { name: /^Load .*JPL Horizons/ }).click();
     await page.getByRole("dialog").waitFor();
     await page.getByRole("button", { name: "Load and restart" }).click();
-    await page.getByText(/Initial state: JPL Horizons/).waitFor();
+    // TASK-0109: the plain label; "Initial state: JPL Horizons …" is in its Help.
+    await page.getByText(/^Starts where NASA JPL's data put every body on/).waitFor();
     await page.locator("#play-button:enabled").waitFor();
   };
   const select = async (page, name) => {

@@ -315,7 +315,8 @@ export function StarsPage() {
               <h2 id="stars-table-heading">All {rows.length} objects</h2>
               <p className="stars-help">
                 Sort with the column buttons. Choose a name to select it on the map. Companions
-                share their primary's row and position.
+                share their primary's row and position. Masses are in solar masses (M☉): 1 M☉ is the
+                mass of the Sun.
               </p>
               <div className="stars-scroll">
                 <table className="stars-table">
@@ -524,7 +525,7 @@ function Details({ row, catalog }: { row: Row | null; catalog: Catalog }) {
             <dd>{row.spectralType}</dd>
             <dt>Apparent magnitude</dt>
             <dd className="num">{magnitudeText(row) ?? "Not listed"}</dd>
-            <dt>Mass estimate</dt>
+            <dt>Mass estimate (M☉, solar masses: 1 is the Sun’s mass)</dt>
             <dd className="num">
               {massText(row) !== null ? `${massText(row)} M☉` : "No published estimate listed"}
             </dd>

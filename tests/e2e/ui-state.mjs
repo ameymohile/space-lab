@@ -350,11 +350,17 @@ export async function runUiStateTests({ browser, url, step }) {
         await page.locator("#body-Pluto").waitFor();
         const date = page.locator(".clock-date");
         assert(/2026-01-01 00:00 TDB/.test(await date.innerText()), await date.innerText());
+        // TASK-0109: plain label first; the DE441 label is behind its Help.
         assert(
-          await page.getByText(/JPL Horizons DE441 vectors at 2026-01-01 TDB/).isVisible(),
+          await page.getByText(/NASA JPL's data put every body on 2026-01-01/).isVisible(),
           "epoch label missing",
         );
         await page.waitForFunction(() => document.activeElement?.id === "body-heading");
+        await page.getByRole("button", { name: "Help about the starting positions" }).click();
+        assert(
+          await page.getByText(/JPL Horizons DE441 vectors at 2026-01-01 TDB/).isVisible(),
+          "epoch technical label missing from Help",
+        );
         await page.locator("#body-Jupiter").check();
         assert(await page.getByText("System mass", { exact: true }).isVisible(), "no system tag");
         await page.locator("#play-button").click();

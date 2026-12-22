@@ -24,6 +24,7 @@ import { runLayoutTests } from "./layout.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
+import { runPlainLabelTests } from "./plain-labels.mjs";
 import { runReflowTests } from "./reflow.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runReviewAppFixTests } from "./review-app-fixes.mjs";
@@ -307,6 +308,7 @@ try {
   if (ready) await runReviewAppFixTests({ browser, url, step }); // CODEX-APP-M1c #1, #2, #4
   if (ready) await runUndoTests({ browser, url, step, axeSource }); // TASK-0074 undo and redo
   if (ready) await runLayoutTests({ browser, url, step }); // TASK-0102 merge notice and layout
+  if (ready) await runPlainLabelTests({ browser, url, step, axeSource }); // TASK-0109 plain labels
   // TASK-0090: SECURITY-0087 fixes; last, so its CSP check covers the whole run.
   if (ready) await runSecurityTests({ browser, url, step, csp });
 } finally {

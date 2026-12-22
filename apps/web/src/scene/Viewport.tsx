@@ -11,6 +11,7 @@ import {
 } from "react";
 import type { Placement, Vec3, ViewportProps } from "../model";
 import { previewOrbitText, previewOrbitWord } from "../ui/builderFlow";
+import { FieldHelp } from "../ui/FieldHelp";
 import type { Aim } from "./aim";
 import { conicPoints } from "./conic";
 import { textScale } from "./labels";
@@ -51,11 +52,23 @@ import {
 import "./scene.css";
 
 // TASK-0102 (WALKTHROUGH-0100 M1): the legend can be collapsed, and the choice is remembered.
+// TASK-0109: without a choice it is open on the first visit and collapsed on later ones. The
+// first-visit flag is read once per page load, so a remount later in the same visit (a new
+// system, a restarted engine) keeps it open.
 const LEGEND_KEY = "space-lab.legend";
+const LEGEND_SEEN_KEY = "space-lab.legend-seen";
+let openByDefault: boolean | undefined;
 function readLegendOpen(): boolean {
   try {
-    return window.localStorage.getItem(LEGEND_KEY) !== "closed";
+    const choice = window.localStorage.getItem(LEGEND_KEY);
+    if (choice !== null) return choice !== "closed";
+    if (openByDefault === undefined) {
+      openByDefault = window.localStorage.getItem(LEGEND_SEEN_KEY) !== "1";
+      window.localStorage.setItem(LEGEND_SEEN_KEY, "1");
+    }
+    return openByDefault;
   } catch {
+    // Storage blocked: every visit counts as the first one.
     return true;
   }
 }
@@ -547,23 +560,34 @@ export function Viewport(props: ViewportProps) {
       >
         {legendOpen && (
           <>
+            {/* TASK-0109 (WALKTHROUGH-0100 M6): plain words first; each technical label is in
+                its Help. */}
             <li>
-              {trueScale
-                ? "True scale: sizes and distances share one scale; locator dots mark sub-pixel bodies"
-                : "Enhanced marker sizes, not to scale (positions are to scale)"}
+              <span>
+                {trueScale
+                  ? "Real sizes and distances on one scale; dots mark bodies too small to see"
+                  : "Bodies drawn much bigger than real; distances are to scale"}
+              </span>
+              {trueScale ? (
+                <FieldHelp field="trueScale" label="body sizes" />
+              ) : (
+                <FieldHelp field="enhancedMarkers" label="body sizes" />
+              )}
             </li>
             {guides && !empty && (
               <li>
                 <span className="legend-ring" aria-hidden="true" />
-                {multiStar
-                  ? " Initial reference circles around each host star (not measured orbits)"
-                  : " Initial reference circles (not measured orbits)"}
+                <span>
+                  {multiStar
+                    ? "Circles: each body's starting distance from its star, for comparison (not measured orbits)"
+                    : "Circles: each body's starting distance, for comparison (not measured orbits)"}
+                </span>
               </li>
             )}
             {trails && !empty && (
               <li>
-                <span className="legend-trail" aria-hidden="true" /> Sampled simulated history (this
-                run)
+                <span className="legend-trail" aria-hidden="true" />
+                <span>Trails: where bodies have been in this run (simulated)</span>
               </li>
             )}
             {follow && (
@@ -580,25 +604,39 @@ export function Viewport(props: ViewportProps) {
             )}
             {starColours && (
               <li>
-                <span className="legend-star" aria-hidden="true" /> Star colours: approximate
-                perceived colour from T_eff (blackbody, CIE 1931); glow is art
+                <span className="legend-star" aria-hidden="true" />
+                <span>Star colour from its temperature (approximate); the glow is art</span>
+                <FieldHelp field="starColour" label="star colours" />
               </li>
             )}
             {blackHoles && (
               <li>
                 <span className="legend-hole" aria-hidden="true" />
-                {trueScale
-                  ? ` Black hole: illustration; disc at the shadow radius, ${SHADOW_RS.toFixed(1)} R_s (Bardeen 1973); lensing not simulated`
-                  : " Black hole: illustration, lensing not simulated"}
+                <span>
+                  {trueScale
+                    ? "Black hole: a drawing, its disc the size of its shadow; the bending of light is not simulated"
+                    : "Black hole: a drawing; the bending of light is not simulated"}
+                </span>
+                <FieldHelp label="the black hole">
+                  {trueScale
+                    ? `Technical label: illustration; disc at the shadow radius, ${SHADOW_RS.toFixed(1)} R_s (Schwarzschild radii; Bardeen 1973); lensing not simulated.`
+                    : "Technical label: illustration, lensing not simulated. Switch to true scale to draw the disc at the shadow radius."}
+                </FieldHelp>
               </li>
             )}
             {everyGenerated ? (
-              <li>All bodies generated (builder)</li>
+              <li>
+                <span>All bodies made in the builder, not catalogue data</span>
+                <FieldHelp field="generatedBody" label="generated bodies" />
+              </li>
             ) : (
               hasGenerated && (
                 <li>
-                  <span className="legend-diamond" aria-hidden="true" /> Generated body, dashed
-                  circle (not catalog data)
+                  <span className="legend-diamond" aria-hidden="true" />
+                  <span>
+                    Diamond, dashed circle: a made-up (generated) body, not catalogue data
+                  </span>
+                  <FieldHelp field="generatedBody" label="generated bodies" />
                 </li>
               )
             )}
@@ -606,8 +644,7 @@ export function Viewport(props: ViewportProps) {
               <li className="legend-overlay">
                 <span className="legend-hz" aria-hidden="true" />
                 <span>
-                  {LABELS.hz}
-                  {trueScale ? "" : "; schematic: markers enlarged, band distances to scale"}
+                  Green band: where an Earth-like planet could have liquid water (estimate)
                   {shown.hz.length > 0
                     ? `: ${shown.hz
                         .map(
@@ -615,15 +652,21 @@ export function Viewport(props: ViewportProps) {
                             `${nameOf(z.star)} ${distanceText(z.innerM)} to ${distanceText(z.outerM)}`,
                         )
                         .join("; ")}`
-                    : ": no star here has an estimate (needs 2600 to 7200 K)"}
+                    : ": no star here has an estimate (needs a surface temperature of 2600 to 7200 K)"}
                 </span>
+                <FieldHelp field="habitableBand" label="the green band">
+                  {trueScale
+                    ? `Technical label: ${LABELS.hz}.`
+                    : `Technical label: ${LABELS.hz}; schematic: markers enlarged, band distances to scale.`}
+                </FieldHelp>
               </li>
             )}
             {overlayLayers.roche && !empty && (
               <li className="legend-overlay">
                 <span className="legend-roche" aria-hidden="true" />
                 <span>
-                  {LABELS.roche}, dashed; {LABELS.rigid}
+                  Dashed ring: closer in, the host's tides would pull a fluid body apart
+                  (approximation); dotted, fainter: the same for a solid body
                   {shown.roche.length > 0
                     ? `: ${shown.roche
                         .map(
@@ -636,6 +679,9 @@ export function Viewport(props: ViewportProps) {
                     ? `; ${LABELS.rocheHidden}`
                     : ""}
                 </span>
+                <FieldHelp field="rocheLimit" label="the dashed ring">
+                  {`Technical label: ${LABELS.roche}, dashed; ${LABELS.rigid}.`}
+                </FieldHelp>
               </li>
             )}
             {overlayLayers.lagrange && !empty && (
@@ -644,7 +690,8 @@ export function Viewport(props: ViewportProps) {
                   ×◇
                 </span>
                 <span>
-                  {LABELS.lagrange}
+                  Crosses and diamonds: Lagrange points, where a small object could keep pace with
+                  the pair (approximation)
                   {shown.lagrange.length > 0
                     ? `: ${shown.lagrange
                         .map(
@@ -654,6 +701,9 @@ export function Viewport(props: ViewportProps) {
                         .join("; ")}`
                     : `: none for ${selectedName} (select a body at most a tenth of its host's mass)`}
                 </span>
+                <FieldHelp field="lagrangePoints" label="Lagrange points">
+                  {`Technical label: ${LABELS.lagrange}.`}
+                </FieldHelp>
               </li>
             )}
           </>

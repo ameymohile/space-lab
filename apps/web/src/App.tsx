@@ -34,6 +34,7 @@ import {
   RemoveBody,
 } from "./ui/Editors";
 import { Experiments } from "./ui/Experiments";
+import { FieldHelp } from "./ui/FieldHelp";
 import { daysText, elapsedDays, isNova, tdbCalendar } from "./ui/format";
 import { GRAPHS_HEADING_ID, Graphs } from "./ui/Graphs";
 import { LabsNav } from "./ui/LabsNav";
@@ -166,13 +167,11 @@ const SizeAndGuides = memo(function SizeAndGuides({
   onTrueScale,
   guides,
   onGuides,
-  narrow,
 }: {
   trueScale: boolean;
   onTrueScale: (on: boolean) => void;
   guides: boolean;
   onGuides: (on: boolean) => void;
-  narrow: boolean;
 }) {
   return (
     <>
@@ -198,7 +197,9 @@ const SizeAndGuides = memo(function SizeAndGuides({
             <span>True scale</span>
           </label>
         </div>
-        {narrow && !trueScale && <Tag kind="Visual exaggeration" />}
+        {/* TASK-0109: at every width the exaggeration tag sits on the control it labels (the
+            mode bar no longer repeats the size mode; the legend explains it, with Help). */}
+        {!trueScale && <Tag kind="Visual exaggeration" />}
       </fieldset>
       <label className="check">
         <input type="checkbox" checked={guides} onChange={(e) => onGuides(e.target.checked)} />
@@ -684,33 +685,41 @@ export function App() {
     setFocusTarget(buildFieldId(next));
   };
 
+  // TASK-0109 (WALKTHROUGH-0100 M6): plain words first; the technical label, which the model
+  // labelling rules require, stays one click away in each label's Help.
   const modelLabels =
     built && bodies.length === 0 ? (
       <li>Empty system, no bodies yet</li>
     ) : built ? (
       <>
         <li>
-          Bodies you built, starting states from the builder <Tag kind="Generated" />
+          Bodies you built, starting the way you set them up <Tag kind="Generated" />
+          <FieldHelp field="builtStart" label="bodies you built" />
         </li>
         <li>No calendar date</li>
       </>
     ) : epoch ? (
       <>
         <li>
-          Initial state: JPL Horizons DE441 vectors at {epochDate} TDB{" "}
+          Starts where NASA JPL's data put every body on {epochDate}{" "}
           <Tag kind="Observed (JPL Horizons)" />
+          <FieldHelp label="the starting positions">
+            Technical label: initial state, JPL Horizons DE441 vectors at {epochDate} TDB. The
+            vectors are each body's position and velocity; TDB (Barycentric Dynamical Time) is the
+            time scale they are given in.
+          </FieldHelp>
         </li>
         <li>
-          After day 0: Newtonian point masses <Tag kind="Simulated" />
+          After that, Newton's gravity moves them <Tag kind="Simulated" />
+          <FieldHelp field="newtonian" label="how the bodies move" />
         </li>
       </>
     ) : (
-      <>
-        <li>
-          Idealized circular orbits <Tag kind="Idealized" />
-        </li>
-        <li>Synthetic starting phases, no calendar date</li>
-      </>
+      <li>
+        Planets start on perfect circles, at made-up places on them; no calendar date{" "}
+        <Tag kind="Idealized" />
+        <FieldHelp field="idealizedStart" label="how the planets start" />
+      </li>
     );
   const presetField = presets.length > 1 && (
     <PresetField
@@ -720,12 +729,6 @@ export function App() {
       reason={gate.reason}
       onAsk={setAskPreset}
     />
-  );
-  const sizeLabel = (
-    <li>
-      {trueScale ? "True scale" : "Enhanced markers"}
-      {!trueScale && <Tag kind="Visual exaggeration" />}
-    </li>
   );
 
   // The dialogs' day count is read only while one is open, so a closed dialog is not updated
@@ -769,7 +772,6 @@ export function App() {
               <ul className="mode-labels" aria-label="Model and view labels">
                 <li className="mode-name">Sandbox</li>
                 {modelLabels}
-                {sizeLabel}
               </ul>
             )}
             <div className="view-toggles">
@@ -779,7 +781,6 @@ export function App() {
                 onTrueScale={setTrueScale}
                 guides={guides}
                 onGuides={setGuides}
-                narrow={narrow}
               />
             </div>
           </div>
@@ -1086,7 +1087,7 @@ export function App() {
               ? `Starts from JPL Horizons state vectors at ${tdbCalendar(askPreset.epochJdTdb).slice(0, 10)} TDB, then simulates Newtonian point masses. Mars, the giant planets and Pluto carry system masses that include their moons.`
               : askPreset && isEmptyPreset(askPreset)
                 ? "Starts with no bodies. Add a star, then planets, moons or small bodies, with the Build section of the inspector."
-                : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
+                : "Planets start on perfect circles at made-up places on them (idealized circular orbits with synthetic phases), so there is no calendar date."}
           </p>
           <p>
             Your current run and its changes (edited masses and star ages, added, placed or removed

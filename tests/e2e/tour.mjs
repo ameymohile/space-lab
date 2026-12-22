@@ -87,7 +87,10 @@ export async function runTourTests({ browser, url, step, axeSource }) {
         await page.waitForFunction(() => document.activeElement?.textContent === "Take the tour");
         const stored = await page.evaluate(() => localStorage.getItem("space-lab.tour-seen"));
         assert(stored === "1", `seen flag ${stored}`);
-        const keys = await page.evaluate(() => Object.keys(localStorage));
+        // TASK-0109: the legend's own first-visit flag is not the tour's.
+        const keys = await page.evaluate(() =>
+          Object.keys(localStorage).filter((k) => k !== "space-lab.legend-seen"),
+        );
         assert(keys.length === 1, `storage keys: ${keys.join(", ")}`);
         await page.reload();
         await page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });

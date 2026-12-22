@@ -144,7 +144,9 @@ export default function GalaxyPage() {
           Two disk galaxies meet. Each galaxy is a point mass carrying a disk of stars that feel
           both galaxies but not each other, the model Alar and Juri Toomre used in 1972 to explain
           tidal tails and bridges. The motion is computed in Rust in a background worker; the
-          colours and shapes of the points are art that marks which disk each star came from.
+          colours and shapes of the points are art that marks which disk each star came from. Units:
+          Myr is a million years and Gyr a billion years; kpc is a kiloparsec, about 3,260
+          light-years; M☉ is a solar mass, the mass of the Sun.
         </p>
         <p className="gal-model" id="gal-model">
           <Tag>Model</Tag> {MODEL_LABEL}.

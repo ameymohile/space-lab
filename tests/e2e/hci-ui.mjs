@@ -266,7 +266,11 @@ export async function runHciUiTests({ browser, url, step }) {
         assert(top < 300, `orbit view starts at y=${top} at 320×640`);
         const labels = page.getByText("Model labels", { exact: true });
         await labels.click();
-        await page.getByText(/^Idealized circular orbits/).waitFor();
+        // TASK-0109: plain label first (the technical one is in its Help).
+        await page
+          .getByRole("list", { name: "Model labels" })
+          .getByText(/^Planets start on perfect circles/)
+          .waitFor();
         const dots = await page.evaluate(() =>
           [...document.querySelectorAll(".mode-labels li")].some((li) =>
             getComputedStyle(li, "::before").content.includes("·"),
@@ -374,7 +378,7 @@ export async function runHciUiTests({ browser, url, step }) {
         const modes = await page.getByRole("list", { name: "Model and view labels" }).innerText();
         assert(/Empty system, no bodies yet/.test(modes), `mode bar: ${modes}`);
         assert(
-          !/Idealized circular orbits|Synthetic starting phases/.test(modes),
+          !/Planets start on perfect circles|made-up places/.test(modes),
           `mode bar: ${modes}`,
         );
         assert(/Empty space/.test(await page.locator(".preset-current").innerText()), "current");

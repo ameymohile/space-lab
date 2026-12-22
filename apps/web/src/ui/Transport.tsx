@@ -78,7 +78,7 @@ export function Transport({
   selected,
   bodies = [],
   rateStatus,
-  undatedText = "No calendar date (synthetic starting phases)",
+  undatedText = "No calendar date (planets start at made-up places)",
 }: Props) {
   const running = phase === "running";
   const ready = phase === "paused" || phase === "running";

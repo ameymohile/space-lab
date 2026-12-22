@@ -44,6 +44,9 @@ export async function runTidyTests({ browser, url, step }) {
     // "Selected" follows the selected body; with the origin selected (or nothing drawable) it
     // falls back to the origin, and the legend names the origin the same way.
     await view().getByRole("button", { name: "Selected", exact: true }).click();
+    // TASK-0109: on a later visit the legend starts collapsed; open it to read the frame line.
+    const legendToggle = page.getByRole("button", { name: "Legend", exact: true });
+    if ((await legendToggle.getAttribute("aria-expanded")) === "false") await legendToggle.click();
     const item = page.getByRole("list", { name: "View legend" }).getByText(/^Centered on /);
     await item.waitFor();
     const said = /^Centered on (.+?)( \(select another body to follow it\))?$/.exec(

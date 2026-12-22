@@ -5,3 +5,57 @@ Base: 45af01d. Sole writer: Claude "plain". Branch task/0109-plain-labels, workt
 - TASK-0102 leftovers: legend collapses by default after the first visit (remember first visit in localStorage; first visit open); at 1440×900 reduce bar coverage of the view if possible without hiding controls.
 - Existing tests read some labels at 1280×720: update them deliberately, listing each changed string in this file.
 Files: apps/web/src/App.tsx, apps/web/src/styles.css, apps/web/src/scene/** (legend/labels only), apps/web/src/ui/{Transport.tsx,FieldHelp.tsx}, apps/web/src/education/{fieldHelp.ts,lab.ts} (help text), experience pages only for M☉/kpc/Myr first-use expansion (stellar/, galaxy/, stars/ text only), tests, this file. Not crates, sim/, Builder.tsx, Library/replay/persistence/useSim (TASK-0108, TASK-0110). Failing-before tests; axe clean. Full gate; one commit; no push.
+
+## Outcome (Claude "plain")
+- **Pattern:** `FieldHelp` (ui/FieldHelp.tsx) now takes an optional `field` and/or children. Children carry a label built from values that change, such as the date, the scale mode or the overlay contract labels. Mode-bar and legend rows show plain words, then a "Help" button (aria-expanded, aria-controls, "Help about …" accessible name). Help opens the technical label and a sentence explaining it. New `fieldHelp` keys: idealizedStart, newtonian, builtStart, enhancedMarkers, trueScale, starColour, habitableBand, rocheLimit, lagrangePoints, generatedBody, plus **frame** and **osculating**, which are ready for Readout (see Open). Legend Help buttons take pointer events; the rest of the legend still passes clicks to the canvas.
+- **Accuracy:** each plain label was checked against the source. Idealized preset: circular, coplanar orbits at the semi-major axis, with golden-angle phases (wasm-v1 §preset 0). The physics model is Newtonian point masses, with no relativity terms in simulation-core. HZ: Kopparapu 2014 conservative, Earth-mass, 2600 to 7200 K (thermal.ts, wasm-v1 `lab_hz_edges`). Estimates and approximations keep "(estimate)" and "(approximation)" in the visible text. The worker-v1 labelling-rule strings (`LABELS`) are unchanged and still render verbatim in each overlay row, inside its Help.
+- **Mode bar:** the size label is no longer repeated in the wide mode bar. The "Visual exaggeration" tag now sits on the Body size control at every width (it was there only when narrow). The legend's first row states the size mode, with Help. This takes the wide mode bar from 3 rows to 2 at 1280 px.
+- **Legend default:** if the learner has not chosen (`space-lab.legend` unset), the legend is open on the first visit and collapsed on later ones. The flag is `space-lab.legend-seen`, read once per page load, so loading another system in the same visit keeps it open. An explicit choice always wins. When storage is blocked, every visit counts as the first.
+- **1440×900:** the TASK-0102 "short window" layout (bars in a band under the view, legend as a column) now applies up to 960 px tall instead of 800. For 801 to 960 px heights the frame keeps `100dvh - 360px`, so Play, both rate rows and Reset all fit on the first screen. Before: canvas 1088×493 with 28 % covered, Reset at 838 px. After: 788×424 with the legend open (first visit) or 1088×424 collapsed (later visits), 0 % covered, Play at 816, Reset at 888. The view is 69 px shorter: the cost of nothing covering it.
+- **Units:** visible expansions before first use. Life of a star: "Masses are in solar masses (M☉): 1 M☉ is the mass of the Sun." in the Choose a star text. Galaxy collisions: the intro explains Myr, Gyr, kpc (about 3,260 light-years) and M☉. Nearby stars: the table help text explains M☉, and the details term reads "Mass estimate (M☉, solar masses: 1 is the Sun's mass)". Parsecs were already spelled out there, and the Life of a star age field already says "million years".
+
+### Changed labels (before → after; technical label now in Help unless noted)
+| Where | Before | After |
+|---|---|---|
+| Mode bar, idealized | "Idealized circular orbits [Idealized]" · "Synthetic starting phases, no calendar date" (two rows) | "Planets start on perfect circles, at made-up places on them; no calendar date [Idealized]" + Help |
+| Mode bar, JPL | "Initial state: JPL Horizons DE441 vectors at 2026-01-01 TDB [Observed (JPL Horizons)]" | "Starts where NASA JPL's data put every body on 2026-01-01 [Observed (JPL Horizons)]" + Help (DE441, TDB explained) |
+| Mode bar, JPL | "After day 0: Newtonian point masses [Simulated]" | "After that, Newton's gravity moves them [Simulated]" + Help |
+| Mode bar, built | "Bodies you built, starting states from the builder [Generated]" | "Bodies you built, starting the way you set them up [Generated]" + Help |
+| Mode bar, size (wide) | "Enhanced markers [Visual exaggeration]" / "True scale" | removed from the mode bar; tag moved to the Body size control; legend row below |
+| Load dialog, idealized | "Starts from idealized circular orbits with synthetic phases and no calendar date." | "Planets start on perfect circles at made-up places on them (idealized circular orbits with synthetic phases), so there is no calendar date." (technical term kept inline) |
+| Clock (idealized) | "No calendar date (synthetic starting phases)" | "No calendar date (planets start at made-up places)" |
+| Legend, size | "Enhanced marker sizes, not to scale (positions are to scale)" | "Bodies drawn much bigger than real; distances are to scale" + Help |
+| Legend, true scale | "True scale: sizes and distances share one scale; locator dots mark sub-pixel bodies" | "Real sizes and distances on one scale; dots mark bodies too small to see" + Help |
+| Legend, circles | "Initial reference circles (not measured orbits)" (multi-star: "…around each host star…") | "Circles: each body's starting distance, for comparison (not measured orbits)" (multi-star: "…from its star…") |
+| Legend, trails | "Sampled simulated history (this run)" | "Trails: where bodies have been in this run (simulated)" |
+| Legend, star colour | "Star colours: approximate perceived colour from T_eff (blackbody, CIE 1931); glow is art" | "Star colour from its temperature (approximate); the glow is art" + Help |
+| Legend, black hole | "Black hole: illustration, lensing not simulated" / true scale "…disc at the shadow radius, 2.6 R_s (Bardeen 1973)…" | "Black hole: a drawing; the bending of light is not simulated" / "…a drawing, its disc the size of its shadow…" + Help (R_s, Bardeen 1973) |
+| Legend, generated | "All bodies generated (builder)" · "Generated body, dashed circle (not catalog data)" | "All bodies made in the builder, not catalogue data" · "Diamond, dashed circle: a made-up (generated) body, not catalogue data", each + Help |
+| Legend, HZ | "Kopparapu et al. 2014 conservative habitable zone (estimate); schematic: markers enlarged, band distances to scale: Sun 0.951 au to 1.68 au" | "Green band: where an Earth-like planet could have liquid water (estimate): Sun 0.951 au to 1.68 au" + Help (contract label, schematic note, edges, "not a sign of life") |
+| Legend, HZ none | ": no star here has an estimate (needs 2600 to 7200 K)" | ": no star here has an estimate (needs a surface temperature of 2600 to 7200 K)" |
+| Legend, Roche | "Fluid Roche limit (approximation), dashed; rigid limit fainter, dotted: …" | "Dashed ring: closer in, the host's tides would pull a fluid body apart (approximation); dotted, fainter: the same for a solid body: …" + Help (contract label) |
+| Legend, Lagrange | "L1–L5, circular restricted three-body approximation at the current separation: …" | "Crosses and diamonds: Lagrange points, where a small object could keep pace with the pair (approximation): …" + Help (contract label, "linearly stable" explained) |
+| Unchanged | "Centered on …", "Merged labels …", Roche "inside the enlarged marker…", values "L4 and L5 filled, linearly stable", "Not drawn, invalid position…" | (kept: plain enough, or exact values) |
+
+### Tests changed deliberately (strings they read)
+- `overlays.mjs`: HZ, Roche and Lagrange checks read the plain text with `innerText` and the contract labels with `textContent` (now in Help).
+- `hci-ui.mjs`: the narrow Model labels check reads `^Planets start on perfect circles` (scoped to that list). The Empty-space check rejects "Planets start on perfect circles|made-up places".
+- `ui-state.mjs`: reads "NASA JPL's data put every body on 2026-01-01", then opens "Help about the starting positions" for "JPL Horizons DE441 vectors at 2026-01-01 TDB".
+- `derived.mjs`: waits for "Starts where NASA JPL's data put every body on" instead of "Initial state: JPL Horizons".
+- `tidy.mjs`: its second page load in the same context is a later visit, so it opens the collapsed legend before reading "Centered on …".
+- `tour.mjs`: the tour-only storage check ignores `space-lab.legend-seen`.
+- New `tests/e2e/plain-labels.mjs` (6 steps, run from smoke.mjs after layout).
+
+## Evidence
+- Failing before: the new suite against a build of base d0d2aa0 fails 6/6. Mode bar and JPL steps: no plain label (got "SANDBOX…"). Legend: "Enhanced marker sizes, not to scale…". Legend default: "open on the second visit". 1440×900: "controls cover 28 % of the view". Units: no expansion on #/stars-life. Against this change: 6/6 PASS, with axe clean while the mode-bar Help is open and again with every legend Help open, including the overlay rows.
+- Focused suites after the change: overlays, hci-ui, layout, hci-scene, tidy, reflow (6 pages at 320 px), compare, tour, derived, ui-state all PASS. 320 px with the mode-bar and legend Help open: scrollWidth 320.
+- Screens (temporary scratchpad, `/private/tmp/claude-501/s/519490341426/scratchpad/0109/shots/`): before-{1280x720,1440x900,390x844,320x640}, after-{same}, after-help-open-1440x900, after-second-visit-1440x900, after-help-open-320x640.
+
+## Open
+- **Readout (TASK-0110's file):** "Barycentric inertial frame, origin at the starting barycenter" and "Osculating, simulated" are still the visible labels. The `fieldHelp.frame` and `fieldHelp.osculating` sentences are ready. Suggested patch: visible "Measured from the system's centre of mass" + `<FieldHelp field="frame" …/>`, and "Two-body estimate, simulated" + `<FieldHelp field="osculating" …/>`. The same goes for the M☉ in Readout and Compare: Readout has only an sr-only "(solar masses)", so touch and sighted users get no expansion.
+- **Contract wording:** worker-v1's labelling rule says the legend shows the HZ, Roche and Lagrange strings. They are still rendered verbatim in each row, but inside Help (hidden until opened). The orchestrator may want worker-v1 to say "in the legend row or its Help".
+- The relativity pages (Tides, Lensing) use M☉ without a visible expansion; they were outside this file list.
+- 1440×900 trades 69 px of view height for 0 % coverage and a fully visible transport. TASK-0061's doc lists the tour key as the only storage; the legend has used storage since TASK-0102 and now adds `space-lab.legend-seen`.
+
+## WIP (stopped by the orchestrator at 10:52 on user request)
+The agent was stopped mid-task. This commit preserves its uncommitted work as-is: unverified, not gated, not reviewed, not merged. Next session: review the diff (treat it as unreviewed), finish, run focused tests and the full gate before merging.

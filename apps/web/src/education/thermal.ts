@@ -9,13 +9,19 @@ export const thermal: readonly Entry[] = [
     beginner:
       "A planet warms until it gives off as much heat as it absorbs from starlight. The temperature where these balance is the equilibrium temperature. Move a planet twice as far out and see how much it cools.",
     advanced:
-      "The estimate treats the planet as a blackbody with no internal heat and no greenhouse effect. The albedo A is the fraction of starlight reflected. The factor f is ¼ when the whole globe re-radiates the heat, as for a fast-spinning planet, and ½ if only the dayside does. The lab sums the light of every star at the current distances, with f = ¼ and the template’s albedo (0.3 by default).",
+      "The lab adds the flux from each star at the planet’s current distance. The Bond albedo A is the fraction reflected back to space (0.3 by default). The planet absorbs the rest and radiates heat over its whole surface, so the redistribution factor f is ¼. The estimate ignores internal heat and the greenhouse effect.",
     equations: [
       {
-        tex: "T_{\\mathrm{eq}} = T_\\star \\sqrt{\\frac{R_\\star}{a}}\\,\\bigl[f(1-A)\\bigr]^{1/4}",
-        plain: "T_eq = T_star sqrt(R_star / a) (f (1 - A))^(1/4)",
+        tex: "T_{\\mathrm{eq}}^4 = \\frac{f(1-A)}{\\sigma}\\sum_j \\frac{L_j}{4\\pi d_j^2}",
+        plain: "T_eq^4 = f (1 - A) / σ × Σ_j [L_j / (4 π d_j²)]",
         meaning:
-          "T_star is the star’s effective temperature in kelvins, R_star its radius and a the planet’s distance, both in meters. A is the albedo and f the redistribution factor. Doubling the distance lowers T_eq by a factor of the square root of two.",
+          "Each star’s luminosity L_j in watts spreads over a sphere of radius d_j, its distance from the planet in meters. The sum gives watts per square meter. σ is the Stefan–Boltzmann constant and T_eq is in kelvins.",
+      },
+      {
+        tex: "T_{\\mathrm{eq}} = T_\\star \\sqrt{\\frac{R_\\star}{d}}\\,\\bigl[f(1-A)\\bigr]^{1/4}",
+        plain: "T_eq = T_star sqrt(R_star / d) (f (1 - A))^(1/4)",
+        meaning:
+          "For one star at distance d, T_star is its effective temperature and R_star is its photospheric (radiating) radius. The displayed radius sets when bodies touch. It can differ from R_star after a merger or a change to the Sun’s mass.",
       },
     ],
     established: [
@@ -23,6 +29,7 @@ export const thermal: readonly Entry[] = [
     ],
     limitations: [
       "The equilibrium temperature is not a surface temperature. It ignores the atmosphere, clouds, oceans, internal heat and day–night or seasonal swings.",
+      "A black hole contributes no starlight in this model. The lab marks its luminosity as unavailable (NaN). If no luminous star remains, the lab shows no equilibrium temperature.",
       "The lab uses the current distance, not an average over an eccentric orbit, and a fixed albedo that does not respond to ice or clouds.",
     ],
     sources: [factSheetNotes, earthFactSheet],

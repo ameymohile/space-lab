@@ -11,9 +11,37 @@ const INSTRUMENT = () => {
   window.__sent = [];
   window.Worker = class extends Worker {
     postMessage(cmd) {
+      if (cmd.type === "init") window.failWorker = () => this.dispatchEvent(new Event("error"));
       window.__sent.push(cmd);
       super.postMessage(cmd);
     }
+  };
+};
+
+// Intercept just the first autosave transaction. Delay delivery to the UI, not the
+// commit itself, so the test can inspect the real slot while the UI is waiting.
+const interceptSlot = (mode) => {
+  const proto = IDBObjectStore.prototype;
+  const method = mode === "put" ? "put" : "get";
+  const original = proto[method];
+  proto[method] = function (arg) {
+    const request = original.call(this, arg);
+    if ((method === "put" ? arg.id : arg) !== "autosave") return request;
+    proto[method] = original;
+    const tx = this.transaction;
+    if (mode === "abort") {
+      tx.abort();
+    } else {
+      tx.addEventListener(
+        "complete",
+        (event) => {
+          event.stopImmediatePropagation();
+          window.releaseSlot = () => tx.oncomplete(event);
+        },
+        true,
+      );
+    }
+    return request;
   };
 };
 
@@ -33,7 +61,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
   };
   const button = (page, name) => page.getByRole("button", { name });
   /** Opens the app; `seed` rows are written to IndexedDB first, before App mounts. */
-  const open = async (seed = []) => {
+  const open = async (seed = [], intercept) => {
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       reducedMotion: "reduce",
@@ -62,6 +90,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
         });
         db.close();
       }, seed);
+      if (intercept) await page.addInitScript(interceptSlot, intercept);
       await page.goto(url);
       await page.reload();
     } else {
@@ -85,6 +114,18 @@ export async function runReviewAppFixTests({ browser, url, step }) {
       db.close();
       return row;
     });
+  const waitForSaved = async (page, count) => {
+    for (let i = 0; i < 50; i++) {
+      const row = await autosaveRow(page);
+      if (row?.scenario.edits.length === count) return row.scenario;
+      await page.waitForTimeout(100);
+    }
+    throw new Error(`Expected an autosave with ${count} edits`);
+  };
+  const afterPaint = (page) =>
+    page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
   const removeBody = async (page, name) => {
     const radio = page.locator(`#body-${name.replace(/\W+/g, "-")}`);
     await radio.check();
@@ -212,15 +253,83 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }
   });
 
-  await step("CODEX-APP-M1c #2: autosave past 64 changes says it is off", async () => {
+  await step("TASK-0069 H1: edits wait for the startup slot read", async () => {
+    const newer = recipe("Future", 3, []);
+    const { context, page, errors } = await open([{ id: "autosave", scenario: newer }], "get");
+    try {
+      await page.waitForFunction(() => !!window.releaseSlot);
+      await removeBody(page, "Mercury");
+      await afterPaint(page);
+      assert((await autosaveRow(page)).scenario.version === 3, "wrote before reading the slot");
+      await page.evaluate(() => window.releaseSlot());
+      await button(page, "Let autosave replace it").waitFor();
+      assert((await autosaveRow(page)).scenario.version === 3, "replaced a newer save");
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step("TASK-0069 H1: an aborted read keeps autosave off", async () => {
+    const saved = recipe("Kept", 2, [{ type: "removeBody", name: "Mars" }]);
+    const { context, page, errors } = await open([{ id: "autosave", scenario: saved }], "abort");
+    try {
+      await removeBody(page, "Mercury");
+      await afterPaint(page);
+      assert((await autosaveRow(page)).scenario.name === "Kept", "wrote after read failure");
+      await page
+        .locator(".lib-autosave-off")
+        .getByText(/Local storage failed/)
+        .waitFor();
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step("TASK-0069 H2: Retry preserves the pre-collision slot until an edit", async () => {
+    const stars = [0, 3e9].map((x) => ({
+      type: "addStar",
+      kind: 0,
+      positionM: [x, 0, 0],
+      velocityMS: [0, 0, 0],
+    }));
+    const { context, page, errors } = await open([
+      { id: 1, scenario: { ...recipe("Pair", 2, stars), preset: 2 } },
+    ]);
+    try {
+      await button(page, "Load Pair").click();
+      const saved = await waitForSaved(page, 2);
+      await page.locator("#play-button").click();
+      await page
+        .locator(".library")
+        .getByText(/This run includes a collision/)
+        .waitFor();
+      await page.evaluate(() => window.failWorker());
+      await button(page, /^Retry$/).click();
+      await page.locator("#play-button:enabled").waitFor();
+      await afterPaint(page);
+      const kept = await autosaveRow(page);
+      assert(JSON.stringify(kept.scenario) === JSON.stringify(saved), "Retry overwrote the slot");
+      await removeBody(page, "Mercury");
+      const next = await waitForSaved(page, 1);
+      assert(next.preset === 0 && next.edits[0].name === "Mercury", "wrong recipe after Retry");
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  const testLimit = async (delay) => {
     const edits = Array.from({ length: 64 }, (_, i) => ({
       type: "setMass",
       name: "Earth",
       massKg: 5.9e24 + i * 1e21,
     }));
-    const { context, page, errors } = await open([
-      { id: 1, scenario: recipe("Sixty-four", 2, edits) },
-    ]);
+    const { context, page, errors } = await open(
+      [{ id: 1, scenario: recipe("Sixty-four", 2, edits) }],
+      delay ? "put" : undefined,
+    );
     try {
       await button(page, "Load Sixty-four").click();
       await page.waitForFunction(
@@ -228,13 +337,17 @@ export async function runReviewAppFixTests({ browser, url, step }) {
         null,
         { timeout: 90_000 },
       );
-      await page.waitForTimeout(500);
-      const saved = await autosaveRow(page);
-      assert(saved?.scenario?.edits.length === 64, `autosave ${saved?.scenario?.edits.length}`);
+      if (delay) await page.waitForFunction(() => !!window.releaseSlot);
+      await waitForSaved(page, 64);
       await removeBody(page, "Mercury"); // change 65
       const notice = page.locator(".lib-autosave-off");
       await notice.getByText(/^Autosave is off: This run has more than 64 changes/).waitFor();
       assert(/Autosave is off: This run has more than 64 changes/.test(await live(page)), "unsaid");
+      if (delay) {
+        await page.evaluate(() => window.releaseSlot());
+        await afterPaint(page);
+        assert(await notice.isVisible(), "edit 64 cleared the warning for edit 65");
+      }
       const kept = await autosaveRow(page);
       assert(kept?.scenario?.edits.length === 64, "the last good autosave was touched");
       // The next successful autosave clears the notice.
@@ -246,5 +359,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     } finally {
       await context.close();
     }
-  });
+  };
+  await step("CODEX-APP-M1c #2: autosave past 64 changes says it is off", () => testLimit(false));
+  await step("TASK-0069 M3: a late save keeps the current warning", () => testLimit(true));
 }

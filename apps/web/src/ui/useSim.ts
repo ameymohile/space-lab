@@ -309,8 +309,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       phase: e.running ? "running" : "paused",
       halt: null,
       transport: null,
-      // A (re)loaded engine starts a fresh recipe; `rev` is kept so this is not autosaved.
-      recipe: { preset: e.snapshot.preset, history: [], rev: state.recipe.rev, merged: false },
+      // Retry clears the merge flag, but the fresh defaults are not a user edit.
+      recipe: { ...initialState.recipe, preset: e.snapshot.preset },
       announcement: announce(state, `Simulation ready. Paused at day ${days}.`),
     };
 

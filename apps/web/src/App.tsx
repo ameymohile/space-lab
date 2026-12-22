@@ -884,6 +884,7 @@ export function App() {
           {/* TASK-0074: one fixed place, so focus survives a rebuild that empties the system. */}
           {snapshot && (
             <UndoBar
+              error={undo.error}
               undoLabel={undo.undoLabel}
               redoLabel={undo.redoLabel}
               undoReason={undo.undoReason}

@@ -69,3 +69,5 @@ The failure messages (Undo.tsx:151–153, 185) go through `sim.announce` only, w
 ## Not changed
 
 No product or test code. The only file added is this review.
+
+Status (TASK-0079, 2026-12-22): M1, L1, L2, L3, L4 and the wording observation fixed by the TASK-0074 agent; each has an e2e step in tests/e2e/undo.mjs shown to fail with its fix reverted. Details in docs/tasks/TASK-0079-undo-followups.md.

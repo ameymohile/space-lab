@@ -506,6 +506,9 @@ export function useSim() {
   // The newest snapshot, readable synchronously when an awaited edit resolves (library replay
   // resolves each name against it). Set before waiters resolve.
   const latest = useRef<Snapshot | null>(null);
+  // CODEX-0074 L2: the last Play or Pause sent, readable in the same task (state lags a render),
+  // so Undo can pause a run whose Play is still on its way. Cleared when the worker stops itself.
+  const lastTransport = useRef<"play" | "pause" | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -522,6 +525,7 @@ export function useSim() {
         // The reducer runs first so state is committed before any awaiting caller continues.
         dispatch({ type: "event", event });
         if (event.type === "snapshot") latest.current = event.snapshot;
+        if (event.type === "ready" || event.type === "halted") lastTransport.current = null;
         if (event.type === "ready") failed.current = false;
         else if (event.type === "edit") {
           const w = waiters.get(event.id);
@@ -601,10 +605,12 @@ export function useSim() {
       send({ type: "init" });
     }, [send]),
     play: useCallback(() => {
+      lastTransport.current = "play";
       dispatch({ type: "transport", action: "play" });
       send({ type: "play" });
     }, [send]),
     pause: useCallback(() => {
+      lastTransport.current = "pause";
       dispatch({ type: "transport", action: "pause" });
       send({ type: "pause" });
     }, [send]),
@@ -736,6 +742,8 @@ export function useSim() {
         }),
       [edit],
     ),
+    /** Whether the last transport command sent was Play (read synchronously, TASK-0079). */
+    playSent: useCallback(() => lastTransport.current === "play", []),
     /** The newest snapshot received, read synchronously (not a render value). */
     latestSnapshot: useCallback(() => latest.current, []),
   };

@@ -2078,4 +2078,8 @@ details[open] > summary::before {
 .undo-note {
   margin: 0.25rem 0 0;
 }
+.undo-error {
+  margin: 0.25rem 0 0;
+  color: var(--error);
+}
 /* ---------- end TASK-0074 ---------- */

@@ -197,6 +197,11 @@ export function catalogProblems(data: unknown): string[] {
   if (data.schema !== 1) problems.push(`unsupported schema ${String(data.schema)}`);
   if (!finite(data.cutoffPc) || data.cutoffPc <= 0)
     problems.push("cutoffPc is not a positive number");
+  // Every string the page displays must be a string (SECURITY-0087 L2: an alias object with
+  // toString: null passed validation and threw during render).
+  if (!text(data.epoch)) problems.push("epoch missing");
+  if (!isObj(data.verification) || !text(data.verification.date) || !text(data.verification.method))
+    problems.push("verification date or method missing");
   const sources = isObj(data.sources) ? data.sources : {};
   if (!isObj(data.sources)) problems.push("sources is missing");
   for (const [key, s] of Object.entries(sources)) {
@@ -245,6 +250,9 @@ export function catalogProblems(data: unknown): string[] {
       ids.add(r.id);
     }
     if (!Array.isArray(r.aliases)) problems.push(`${at}: aliases missing`);
+    else if (!r.aliases.every(text)) problems.push(`${at}: every alias must be a string`);
+    if (!(r.system === null || text(r.system)))
+      problems.push(`${at}: system must be a string or null`);
     if (!Array.isArray(r.companions)) problems.push(`${at}: companions missing`);
     else
       for (const c of r.companions as unknown[]) {
@@ -276,12 +284,15 @@ export function catalogProblems(data: unknown): string[] {
   return problems;
 }
 
-/** Returns the catalogue typed, or throws with every problem listed (fail visibly). */
+/**
+ * Returns a detached, typed copy of the catalogue, or throws with every problem listed (fail
+ * visibly). The copy means later changes to the input object cannot reach the page.
+ */
 export function parseCatalog(data: unknown): Catalog {
   const problems = catalogProblems(data);
   if (problems.length > 0)
     throw new Error(`Nearby-star catalogue is invalid: ${problems.slice(0, 5).join("; ")}`);
-  return data as Catalog;
+  return structuredClone(data) as Catalog;
 }
 
 // ---------- Display helpers ----------

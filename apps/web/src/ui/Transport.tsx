@@ -1,5 +1,7 @@
+import type { Body } from "../model";
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
-import { daysText, elapsedDays, runDateJd, tdbCalendar } from "./format";
+import { bodyRow, sunOf } from "./Compare";
+import { daysText, elapsedDays, fixed, runDateJd, tdbCalendar } from "./format";
 import type { Transport as Pending, Phase } from "./useSim";
 
 export const PLAY_BUTTON_ID = "play-button";
@@ -18,6 +20,9 @@ type Props = {
   onRate: (rate: Rate) => void;
   onReset: () => void;
   resetNeedsConfirm: boolean;
+  /** The selected body and its system, for the narrow-width summary beside the clock. */
+  selected?: Body | undefined;
+  bodies?: readonly Body[];
 };
 
 const STATE_TEXT: Record<Phase, string> = {
@@ -42,6 +47,8 @@ export function Transport({
   onRate,
   onReset,
   resetNeedsConfirm,
+  selected,
+  bodies = [],
 }: Props) {
   const running = phase === "running";
   const ready = phase === "paused" || phase === "running";
@@ -105,6 +112,7 @@ export function Transport({
           </span>
         </p>
       </div>
+      {selected && <SelectionSummary body={selected} bodies={bodies} />}
 
       <fieldset
         className="rates"
@@ -119,7 +127,7 @@ export function Transport({
                 type="radio"
                 name="rate"
                 value={r}
-                checked={rate === r}
+                checked={elapsedS !== null && rate === r}
                 onChange={() => onRate(r)}
               />
               <span className="num">{`${r} d/s`}</span>
@@ -143,7 +151,7 @@ export function Transport({
           aria-describedby="reset-hint"
           onClick={onReset}
         >
-          {resetNeedsConfirm ? "Reset to catalog system…" : "Reset to catalog system"}
+          {resetNeedsConfirm ? "Reset to the starting system…" : "Reset to the starting system"}
         </button>
         <p id="reset-hint" className="hint">
           {resetReason}
@@ -156,5 +164,27 @@ export function Transport({
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * HCI-M1a F5: at narrow widths the inspector is a screen away, so the selected body's speed and
+ * distance sit beside the clock. Not a live region and not sticky; hidden on wide layouts, where
+ * the inspector is visible next to the transport.
+ */
+function SelectionSummary({ body, bodies }: { body: Body; bodies: readonly Body[] }) {
+  const row = bodyRow(body, 0, sunOf(bodies), null);
+  return (
+    <p className="transport-selection">
+      <span className="transport-selection-name">{row.name}:</span>
+      <span>
+        <span className="num">{fixed(row.speedKmS, 3)}</span> km/s{row.distanceAu !== null && ","}
+      </span>
+      {row.distanceAu !== null && (
+        <span>
+          <span className="num">{fixed(row.distanceAu, 3)}</span> AU from the Sun
+        </span>
+      )}
+    </p>
   );
 }

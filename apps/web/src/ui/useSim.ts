@@ -99,7 +99,7 @@ function announce(state: SimState, text: string): SimState["announcement"] {
 function editSuccessText(edit: PendingEdit): string {
   switch (edit.kind) {
     case "reset":
-      return "Catalog system restored. Run restarted at day 0, paused.";
+      return "Starting system restored. Run restarted at day 0, paused.";
     case "setMass":
       return `${edit.subject} mass applied. Run restarted at day 0, paused.`;
     case "addPlanet":

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { Viewport } from "./scene/Viewport";
 import type { Preset } from "./sim/protocol";
 import { ConfirmDialog, Tag } from "./ui/bits";
+import { Compare } from "./ui/Compare";
 import {
   ADD_PLANET_ID,
   closedDraft,
@@ -323,7 +324,7 @@ export function App() {
               disabled={busy || replaying}
               onClick={askReset}
             >
-              {customized ? "Reset to catalog system…" : "Reset to catalog system"}
+              {customized ? "Reset to the starting system…" : "Reset to the starting system"}
             </button>
           </div>
         )}
@@ -341,6 +342,8 @@ export function App() {
           onRate={sim.setRate}
           onReset={askReset}
           resetNeedsConfirm={customized}
+          selected={body}
+          bodies={bodies}
         />
       </main>
 
@@ -366,6 +369,13 @@ export function App() {
             ))}
           </ul>
         </fieldset>
+        <Compare
+          bodies={bodies}
+          selected={body?.name ?? null}
+          onSelect={setSelectedName}
+          running={phase === "running"}
+          earthKg={earthKg}
+        />
 
         {body && draft ? (
           <>
@@ -448,14 +458,14 @@ export function App() {
 
       <ConfirmDialog
         open={confirmReset}
-        title="Reset to the catalog system?"
+        title="Reset to the starting system?"
         confirmLabel="Reset and restart"
         onClose={() => setConfirmReset(false)}
         onConfirm={doReset}
       >
         <p>
           Your changed masses, added planet and removed bodies are discarded. Every body returns to
-          its catalog mass.
+          this system's starting mass and position.
         </p>
         <p>
           {days !== null && days > 0

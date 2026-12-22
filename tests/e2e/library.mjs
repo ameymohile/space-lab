@@ -1,8 +1,14 @@
 // Library and Sound panels (TASK-0023). Called from smoke.mjs with its browser, URL and step().
 // Each step uses a fresh browser context, so IndexedDB starts empty and survives page reloads.
 import { readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const axeSource = readFileSync(
+  createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
+  "utf8",
+);
 
 const RECORD = () => {
   window.__sent = [];
@@ -297,6 +303,63 @@ export async function runLibraryTests({ browser, url, step }) {
         await page.locator("#play-button", { hasText: /play/i }).waitFor();
         await toggle.click();
         assert(!(await toggle.isChecked()), "toggle did not turn off");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "sound: cockpit ambience is labelled art, off by default, toggles by keyboard, axe clean",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await page.goto(url);
+        await ready(page);
+        const cockpit = page.getByRole("checkbox", { name: "Cockpit ambience" });
+        const orbital = page.getByRole("checkbox", { name: "Orbital sonification" });
+        assert(!(await cockpit.isChecked()), "cockpit on by default");
+        const described = await cockpit.evaluate((el) =>
+          (el.getAttribute("aria-describedby") ?? "")
+            .split(" ")
+            .map((id) => document.getElementById(id)?.textContent ?? "")
+            .join(" "),
+        );
+        assert(/Art: ambient sound, not a measurement\./.test(described), `note: ${described}`);
+        assert(/Space is silent/.test(described), "cockpit note does not say space is silent");
+        // Reduced motion (this context) still allows it but nothing autoplays.
+        await page.waitForTimeout(300);
+        assert(!(await cockpit.isChecked()), "cockpit started by itself");
+        await cockpit.focus();
+        await page.keyboard.press("Space");
+        assert(await cockpit.isChecked(), "Space did not turn the cockpit on");
+        assert(!(await orbital.isChecked()), "cockpit turned sonification on");
+        await page.waitForFunction(() =>
+          [...document.querySelectorAll("[aria-live]")].some((el) =>
+            /Cockpit ambience on/.test(el.textContent ?? ""),
+          ),
+        );
+        const vol = page.getByLabel("Cockpit volume");
+        await vol.focus();
+        await page.keyboard.press("ArrowLeft");
+        assert((await vol.inputValue()) === "45", `volume ${await vol.inputValue()}`);
+        await page.locator("#play-button").click();
+        await page.waitForTimeout(400);
+        const ctxState = await page.evaluate(() => typeof AudioContext);
+        assert(ctxState === "function", "no Web Audio in the test browser");
+        await page.locator("#play-button").click();
+        await page.locator("#play-button", { hasText: /play/i }).waitFor();
+        await page.evaluate(axeSource);
+        const result = await page.evaluate(async () => {
+          const r = await window.axe.run(document.querySelector(".sound") ?? document);
+          return r.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+        });
+        for (const v of result) console.log(`  axe ${v.impact}: ${v.id} (${v.nodes} nodes)`);
+        assert(result.length === 0, `${result.length} axe violation(s) in the Sound panel`);
+        await cockpit.focus();
+        await page.keyboard.press("Space");
+        assert(!(await cockpit.isChecked()), "Space did not turn the cockpit off");
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();

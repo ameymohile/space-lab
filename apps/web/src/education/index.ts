@@ -1,6 +1,7 @@
 import { bodies } from "./bodies";
 import { experiments } from "./experiments";
 import { model } from "./model";
+import { nearby } from "./nearby";
 import { orbits } from "./orbits";
 import { planets } from "./planets";
 import { relativity } from "./relativity";
@@ -23,6 +24,7 @@ export const entries: readonly Entry[] = [
   ...simulation,
   ...relativity,
   ...experiments,
+  ...nearby,
   ...stellar,
 ];
 

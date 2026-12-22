@@ -412,6 +412,9 @@ export default function StellarPage() {
               <a href="#/relativity">Relativity lab</a>
             </li>
             <li>
+              <a href="#/stars">Nearby stars</a>
+            </li>
+            <li>
               <a href="#/stars-life" aria-current="page">
                 Life of a star
               </a>

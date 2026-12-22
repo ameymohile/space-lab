@@ -247,3 +247,89 @@
   border: 1.5px solid #f5f1e8;
   border-top: 0;
 }
+/* Builder placement: crosshair pointer, and no browser panning so a touch drag sets velocity. */
+/* A press-and-drag on the plate must not start a text selection. */
+.orbit-plate.placing {
+  user-select: none;
+}
+.orbit-plate.placing canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+.plate-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.plate-place {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  box-sizing: border-box;
+  width: min(320px, calc(100% - 24px));
+  max-height: calc(100% - 96px);
+  overflow: auto;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  background: #111824;
+  border: 1px solid #697b91;
+  border-radius: 9px;
+  font: 500 0.8125rem / 1.35 system-ui;
+}
+.plate-place h2 {
+  margin: 0;
+  font: 600 0.9375rem / 1.3 system-ui;
+}
+.place-help {
+  margin: 0;
+  color: #aab7c9;
+}
+.place-readout {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 8px;
+  font-variant-numeric: tabular-nums;
+}
+.place-readout dt {
+  color: #aab7c9;
+}
+.place-readout dd {
+  margin: 0;
+}
+.place-circular {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: #97deff;
+  color: #080b12;
+}
+.place-scale {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.place-actions {
+  display: flex;
+  gap: 8px;
+}
+.place-actions .plate-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.place-cursor {
+  padding: 6px 8px;
+  border: 1px solid #697b91;
+  border-radius: 7px;
+}
+.place-cursor:focus-visible {
+  outline: 3px solid #97deff;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px #080b12;
+}

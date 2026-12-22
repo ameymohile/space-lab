@@ -15,6 +15,7 @@ import {
   WebGLRenderer,
 } from "three";
 import type { Body, BodyKind, ViewportProps } from "../model";
+import { type Aim, drawAim } from "./aim";
 import {
   blackHoleRing,
   corona,
@@ -27,6 +28,7 @@ import {
 } from "./art";
 import { blackbodyRgb } from "./blackbody";
 import { annotate, group, type Marker } from "./labels";
+import type { Frame } from "./placement";
 import { AU, baseOf, extentOf, hostsOf, kindOf, originOf, primariesOf } from "./scale";
 import { History, Ribbon } from "./trails";
 
@@ -240,6 +242,8 @@ export function createPlate(
   const warned = new Set<string>();
   let frame = 0;
   let pick: (x: number, y: number) => number | undefined = () => undefined;
+  // The last drawn frame, for placement (screen px <-> snapshot metres); null before a draw.
+  let last: Frame | null = null;
   let width = 0;
   let height = 0;
   let ratio = 0;
@@ -272,6 +276,7 @@ export function createPlate(
     { snapshot, selected, trueScale, guides }: ViewportProps,
     { tilt, span, follow }: Camera,
     { trails }: Layers,
+    aim?: Aim | null,
   ) {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
@@ -523,6 +528,10 @@ export function createPlate(
 
     renderer.render(world, camera);
     const notes = annotate(ctx, w, h, markers, groups, selected);
+    last = sunOk
+      ? { width: w, height: h, px, extent, angle, centre: [sx + cx, sy + cy, sz + cz] }
+      : null;
+    if (aim && last) drawAim(ctx, last, aim);
     pick = notes.pick;
     onMerged(notes.merged);
   }
@@ -530,6 +539,7 @@ export function createPlate(
   return {
     draw,
     pick: (x: number, y: number) => pick(x, y),
+    frame: () => last,
     dispose() {
       for (const model of models.values()) disposeModel(model);
       models.clear();

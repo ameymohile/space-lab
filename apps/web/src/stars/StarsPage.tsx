@@ -59,6 +59,23 @@ function magnitudeText(m: { vMag: number | null; jMag: number | null }) {
   return null;
 }
 
+// Start the catalogue request when this module loads (TASK-0051 found the effect-time fetch began
+// ~300 ms after the chunk arrived). A failed request is forgotten so a later visit retries.
+let catalogRequest: Promise<unknown> | null = null;
+function requestCatalog(): Promise<unknown> {
+  catalogRequest ??= fetch(DATA_URL)
+    .then((r) => {
+      if (!r.ok) throw new Error(`could not load ${DATA_URL} (HTTP ${r.status})`);
+      return r.json() as Promise<unknown>;
+    })
+    .catch((err: unknown) => {
+      catalogRequest = null;
+      throw err;
+    });
+  return catalogRequest;
+}
+requestCatalog().catch(() => {});
+
 /** Nearby stars: every system within 5 pc as a 3D map and an equivalent sortable table. */
 export function StarsPage() {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -70,11 +87,7 @@ export function StarsPage() {
     const previous = document.title;
     document.title = "Space Lab · Nearby stars";
     let live = true;
-    fetch(DATA_URL)
-      .then((r) => {
-        if (!r.ok) throw new Error(`could not load ${DATA_URL} (HTTP ${r.status})`);
-        return r.json();
-      })
+    requestCatalog()
       .then((json: unknown) => live && setCatalog(parseCatalog(json)))
       .catch((err: unknown) => live && setError(String((err as Error)?.message ?? err)));
     return () => {

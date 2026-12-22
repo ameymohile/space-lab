@@ -96,6 +96,10 @@ export function KerrImageView({ engine, v }: { engine: RelEngine; v: KerrView | 
       image.fovM / sv.unitM,
       sv.iscoProM / sv.unitM,
       sv.unitM,
+      {
+        alpha: Array.from(sv.shadowAlphaM, (x) => x / sv.unitM),
+        beta: Array.from(sv.shadowBetaM, (x) => x / sv.unitM),
+      },
     );
   }, [shown]);
 
@@ -169,7 +173,7 @@ export function KerrImageView({ engine, v }: { engine: RelEngine; v: KerrView | 
           </div>
           <figcaption>
             <ul className="rel-legend">
-              <li>Black: the shadow, rays that fall into the hole</li>
+              <li>Black: rays that fall into the hole</li>
               {shown.disk ? <li>Glowing ring: the disk, brighter where g is larger</li> : null}
               <li>Grid and dots: an art sky, bent by the hole's gravity</li>
               {outline ? <li>Dashed line: the kerr_shadow outline</li> : null}

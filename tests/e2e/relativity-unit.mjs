@@ -551,7 +551,7 @@ test("at a* = 0 the captured pixels fill the √27 circle", async () => {
 });
 
 /** A synthetic grid: captured disc of radius 3 centred at α = c, disk ring 6–9 with g = 1 ∓ k α/9. */
-function synthetic({ size = 64, fov = 10, c = 0, k = 0.3, failAt = -1 } = {}) {
+function synthetic({ size = 64, fov = 10, c = 0, k = 0.3, failAt = -1, disk = true } = {}) {
   const fields = new Float32Array(size * size * 4).fill(Number.NaN);
   for (let row = 0; row < size; row++) {
     for (let col = 0; col < size; col++) {
@@ -561,7 +561,7 @@ function synthetic({ size = 64, fov = 10, c = 0, k = 0.3, failAt = -1 } = {}) {
       if (row * size + col === failAt) continue;
       const r = Math.hypot(a, b);
       if (Math.hypot(a - c, b) < 3) fields.set([1, Number.NaN, Number.NaN, 0], at);
-      else if (r > 6 && r < 9) fields.set([2, r, 1 - (k * a) / 9, r > 8.5 ? 1 : 0], at);
+      else if (disk && r > 6 && r < 9) fields.set([2, r, 1 - (k * a) / 9, r > 8.5 ? 1 : 0], at);
       else fields.set([0, Math.PI / 2 + b / 20, Math.PI + a / 20, 0], at);
     }
   }
@@ -631,14 +631,45 @@ test("kerrRenderer: the text alternative names the brighter side, the shift and 
   const words = renderer.describeKerrImage(shifted.stats);
   assert.match(words, /brighter on the left/);
   assert.match(words, /comes towards you/);
-  assert.match(words, /centre [\d.]+ GM\/c² to the right/);
+  assert.match(words, /blueshifted where g > 1 \(\d+ pixels, g up to 1\.3/);
+  assert.match(words, /The dark centre, where rays fall into the hole, spans/);
+  assert.doesNotMatch(words, /orbits with the spin/, "no flattening read off the dark centre");
   assert.match(words, /1 pixels could not be traced/);
-  assert.match(words, /disk pixels are secondary images/);
+  // The synthetic ring 8.5–9 around the disc of radius 3 crossed the plane once: a thin ring.
+  assert.match(words, /disk pixels form a thin ring around the dark centre\. They carry light/);
+  assert.match(words, /the disk's underside, lensed into view/);
   const even = renderer.paintKerrImage(...Object.values(synthetic({ k: 0 })).slice(0, 3), 6, 1);
   const evenWords = renderer.describeKerrImage(even.stats);
   assert.match(evenWords, /about equally bright/);
-  assert.match(evenWords, /centred on the hole/);
   assert.doesNotMatch(evenWords, /could not be traced/);
+  // No disk: the captured disc is the shadow, so its shift and short side are described.
+  const bareGrid = synthetic({ c: 1, disk: false });
+  const bare = renderer.paintKerrImage(bareGrid.fields, bareGrid.size, bareGrid.fov, 6, 1);
+  const bareWords = renderer.describeKerrImage(bare.stats);
+  assert.match(bareWords, /The black shadow spans/);
+  assert.match(bareWords, /centre [\d.]+ GM\/c² to the right/);
+  assert.match(
+    bareWords,
+    /reaches only [\d.]+ GM\/c² on the left, where light orbits with the spin/,
+  );
+  assert.match(bareWords, /No disk is in view/);
+  const centred = synthetic({ disk: false });
+  const centredWords = renderer.describeKerrImage(
+    renderer.paintKerrImage(centred.fields, centred.size, centred.fov, 6, 1).stats,
+  );
+  assert.match(centredWords, /centred on the hole/);
+  // With an outline: a disc of radius 3 matches a 64-gon of radius 3.
+  const ring = Array.from({ length: 64 }, (_, j) => (2 * Math.PI * j) / 64);
+  const outline = {
+    alpha: ring.map((t) => 3 * Math.cos(t)),
+    beta: ring.map((t) => 3 * Math.sin(t)),
+  };
+  const matched = renderer.paintKerrImage(centred.fields, centred.size, centred.fov, 6, 1, outline);
+  assert.match(
+    renderer.describeKerrImage(matched.stats),
+    /matches the shadow outline that kerr_shadow computes \(6 × 6 GM\/c²\) to within two pixels/,
+  );
+  assert.ok(Math.abs(matched.stats.outline.insideCaptured - matched.stats.outline.inside) <= 4);
 });
 
 test("kerrRenderer on a mock trace: at i = 60° the left (approaching) side is brighter", async () => {
@@ -655,6 +686,192 @@ test("kerrRenderer on a mock trace: at i = 60° the left (approaching) side is b
   await handle({ id: 3, ...imageReq({ size: 64, inclinationRad: 0 }) });
   const pole = renderer.paintKerrImage(replies.at(-1).reply.value.fields, 64, 12, isco, imgM);
   assert.match(renderer.describeKerrImage(pole.stats), /about equally bright/);
+});
+
+// ---------- CLAUDE-0093 M1 / L5 (TASK-0096): the text alternative against the real kerr_ray ----------
+/** Traces one view with lab.wasm's kerr_ray and paints it with the kerr_shadow outline. */
+async function realImage(spin, incDeg, disk, size = 128) {
+  const ex = await loadExports();
+  const inc = (incDeg * Math.PI) / 180;
+  const v = kerrView(rel, kerr, imgGm, spin, inc, 6 * imgM, 64);
+  const req = {
+    gm: imgGm,
+    spin,
+    inclinationRad: inc,
+    diskInM: disk ? v.iscoProM : 0,
+    diskOutM: disk ? 20 * imgM : 0,
+    size,
+    fovM: 12 * imgM,
+  };
+  worker.checkKerrImage(req, kerr);
+  const img = await worker.traceKerrImage(ex.kerr_ray, req, {
+    pause: async () => {},
+    cancelled: () => false,
+    sliceMs: 1e9,
+  });
+  const outline = {
+    alpha: Array.from(v.shadowAlphaM, (a) => a / imgM),
+    beta: Array.from(v.shadowBetaM, (b) => b / imgM),
+  };
+  const painted = renderer.paintKerrImage(img.fields, size, 12, v.iscoProM / imgM, imgM, outline);
+  return { fields: img.fields, size, outline, words: renderer.describeKerrImage(painted.stats) };
+}
+
+/** What the pixels say, computed here independently of kerrRenderer. */
+function pixelFacts({ fields, size, outline }) {
+  const pix = 24 / size;
+  let gMax = -1;
+  let captured = 0;
+  const box = { l: 99, r: -99, b: 99, t: -99 };
+  const second = [];
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const at = (row * size + col) * 4;
+      const a = -12 + (col + 0.5) * pix;
+      const b = 12 - (row + 0.5) * pix;
+      if (fields[at] === 1) {
+        captured++;
+        box.l = Math.min(box.l, a - pix / 2);
+        box.r = Math.max(box.r, a + pix / 2);
+        box.b = Math.min(box.b, b - pix / 2);
+        box.t = Math.max(box.t, b + pix / 2);
+      }
+      if (fields[at] === 2 && Number.isFinite(fields[at + 2]))
+        gMax = Math.max(gMax, fields[at + 2]);
+      if (fields[at] === 2 && fields[at + 3] >= 1) second.push([a, b]);
+    }
+  }
+  let area = 0;
+  const { alpha: x, beta: y } = outline;
+  for (let j = 0; j < x.length; j++) {
+    const k = (j + 1) % x.length;
+    area += x[j] * y[k] - x[k] * y[j];
+  }
+  // Pixels whose centre is inside the outline (even-odd), and their outcomes.
+  let inside = 0;
+  let insideDark = 0;
+  let insideDisk = 0;
+  for (let row = 0; row < size; row++) {
+    for (let col = 0; col < size; col++) {
+      const a = -12 + (col + 0.5) * pix;
+      const b = 12 - (row + 0.5) * pix;
+      let odd = false;
+      for (let j = 0, k = x.length - 1; j < x.length; k = j++) {
+        if (y[j] > b !== y[k] > b && a < ((x[k] - x[j]) * (b - y[j])) / (y[k] - y[j]) + x[j]) {
+          odd = !odd;
+        }
+      }
+      if (!odd) continue;
+      inside++;
+      const o = fields[(row * size + col) * 4];
+      if (o === 1) insideDark++;
+      if (o === 2) insideDisk++;
+    }
+  }
+  const cx = (box.l + box.r) / 2;
+  const cy = (box.b + box.t) / 2;
+  const quadrants = new Set(second.map(([a, b]) => `${a > cx}${b > cy}`)).size;
+  return {
+    gMax,
+    darkShare: insideDark / inside,
+    diskShare: insideDisk / inside,
+    darkArea: captured * pix * pix,
+    outlineArea: Math.abs(area) / 2,
+    width: box.r - box.l,
+    height: box.t - box.b,
+    secondArea: second.length * pix * pix,
+    secondBelow: second.filter(([, b]) => b < cy).length / Math.max(1, second.length),
+    quadrants,
+  };
+}
+const n3 = (x) => String(Number(x.toPrecision(3)));
+
+test("CLAUDE-0093 M1: with the disk on, no blueshift unless g > 1 (a* 0.5 i 20°, a* 0.998 i 10°)", async () => {
+  if (!REAL_RAY) return console.log("  skipped: needs lab.wasm's kerr_ray");
+  for (const [spin, inc] of [
+    [0.5, 20],
+    [0.998, 10],
+  ]) {
+    const img = await realImage(spin, inc, true);
+    const f = pixelFacts(img);
+    assert.ok(f.gMax < 1, `g max ${f.gMax}`);
+    assert.doesNotMatch(img.words, /blueshift/, img.words);
+    assert.match(img.words, new RegExp(`less redshifted \\(g up to ${n3(f.gMax)}`), img.words);
+  }
+});
+
+test("CLAUDE-0093 M1: with the disk on the black region is the dark centre, smaller than kerr_shadow", async () => {
+  if (!REAL_RAY) return console.log("  skipped: needs lab.wasm's kerr_ray");
+  for (const [spin, inc] of [
+    [0.9, 75],
+    [0.998, 10],
+    [0.9, 30],
+  ]) {
+    const img = await realImage(spin, inc, true);
+    const f = pixelFacts(img);
+    const w = img.words;
+    assert.ok(
+      f.darkArea < 0.9 * f.outlineArea,
+      `${spin}/${inc}: ${f.darkArea} vs ${f.outlineArea}`,
+    );
+    assert.doesNotMatch(w, /black shadow|The shadow spans/, w);
+    assert.match(
+      w,
+      new RegExp(`dark centre[^.]*spans ${n3(f.width)} GM/c² across and ${n3(f.height)} GM/c² up`),
+      w,
+    );
+    assert.match(w, /smaller than the shadow outline that kerr_shadow computes/, w);
+    assert.ok(f.darkShare < 0.9, `${spin}/${inc}: dark share ${f.darkShare}`);
+    const pc = (x) => Math.round(100 * x);
+    assert.match(
+      w,
+      new RegExp(
+        `only ${pc(f.darkShare)}% fall into the hole and ${pc(f.diskShare)}% show the disk`,
+      ),
+      w,
+    );
+    assert.doesNotMatch(
+      w,
+      /orbits with the spin/,
+      `${spin}/${inc}: flattening read off the dark centre: ${w}`,
+    );
+  }
+  // Disk off: the captured pixels are the shadow and match the outline; the flattening is measured.
+  const bare = await realImage(0.9, 75, false);
+  const fb = pixelFacts(bare);
+  assert.ok(Math.abs(fb.width - 9.68) < 0.3, `bare width ${fb.width}`);
+  assert.match(bare.words, /The black shadow spans/, bare.words);
+  assert.match(bare.words, /matches the shadow outline that kerr_shadow computes/, bare.words);
+  assert.match(bare.words, /on the left, where light orbits with the spin/, bare.words);
+});
+
+test("CLAUDE-0093 M1: secondary-image pixels are named for what they are (a* 0.9 i 75°)", async () => {
+  if (!REAL_RAY) return console.log("  skipped: needs lab.wasm's kerr_ray");
+  const img = await realImage(0.9, 75, true);
+  const f = pixelFacts(img);
+  // The review's measurement: a broad band, mostly below the dark centre, not a thin ring.
+  assert.ok(f.secondArea > 0.2 * f.outlineArea, `secondary area ${f.secondArea}`);
+  assert.ok(f.secondBelow > 0.5, `share below ${f.secondBelow}`);
+  assert.doesNotMatch(img.words, /ring/, img.words);
+  assert.match(img.words, /underside/, img.words);
+  assert.match(img.words, new RegExp(`${n3(f.secondArea)} \\(GM/c²\\)²`), img.words);
+  assert.match(img.words, /mostly below the dark centre/, img.words);
+});
+
+test("CLAUDE-0093 L5: an invalid newer kerrImage request does not cancel a valid older one", async () => {
+  const { handle, replies } = await runtime(loadWithRay, {
+    pause: () => new Promise((done) => setTimeout(done, 0)),
+  });
+  const first = handle({ id: 2, ...imageReq({ size: 64 }) });
+  await new Promise((done) => setTimeout(done, 5));
+  const second = handle({ id: 3, ...imageReq({ size: 7 }) });
+  await Promise.all([first, second]);
+  const r2 = replies.find((r) => r.reply.id === 2).reply;
+  const r3 = replies.find((r) => r.reply.id === 3).reply;
+  assert.equal(r3.ok, false);
+  assert.match(r3.message, /whole number of pixels/);
+  assert.equal(r2.ok, true, r2.message);
+  assert.equal(r2.value.size, 64);
 });
 
 test("the shipped sources contain no kerr_ray mock", () => {

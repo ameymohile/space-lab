@@ -689,7 +689,15 @@ export async function runKerrTests({ browser, url, step, shotPath, imageShotPath
         const descId = await canvas.getAttribute("aria-describedby");
         const words = await p.locator(`[id="${descId}"]`).innerText();
         assert(/brighter on the left/.test(words) && /comes towards you/.test(words), words);
-        assert(/black shadow spans/.test(words), words);
+        // CLAUDE-0093 M1: with the disk on, the black region is the dark centre, compared with
+        // the kerr_shadow outline; no blueshift without g > 1; no "thin ring" for the broad band.
+        assert(/^The dark centre, where rays fall into the hole/.test(words), words);
+        assert(/smaller than the shadow outline that kerr_shadow computes/.test(words), words);
+        assert(/blueshifted where g > 1 \(\d+ pixels/.test(words), words);
+        assert(!/ring|orbits with the spin/.test(words), words);
+        assert(/underside, lensed into view/.test(words), words);
+        assert(text.includes("Black: rays that fall into the hole"), "legend");
+        assert(!text.includes("Black: the shadow"), "old legend");
         const px = await canvas.evaluate((c) => {
           const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
           const at = (x, y) =>
@@ -721,6 +729,9 @@ export async function runKerrTests({ browser, url, step, shotPath, imageShotPath
         await done();
         const noDisk = await p.locator(`[id="${descId}"]`).innerText();
         assert(/No disk is in view/.test(noDisk), noDisk);
+        assert(/^The black shadow spans/.test(noDisk), noDisk);
+        assert(/matches the shadow outline that kerr_shadow computes/.test(noDisk), noDisk);
+        assert(/on the left, where light orbits with the spin/.test(noDisk), noDisk);
         assert(!(await image.innerText()).includes("Illustrative colour"), "disk tag without disk");
         await p.evaluate(axeSource);
         const n = await p.evaluate(async () =>

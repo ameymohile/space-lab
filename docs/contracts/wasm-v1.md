@@ -88,3 +88,9 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
 - A body count dropping to 1 is reported: `lab_runnable` becomes 0 and further steps return NOT_READY.
 - Snapshot identity: body indices can shift after a merge. The worker must re-read names every snapshot (it already does).
 - **Clarification (v1.3, from TASK-0022):** field 8 (reference orbit) is always the *starting distance from the body's host star*, for builder bodies too. For a moon placed around a planet, it's the moon's initial distance from that planet's star, not from the planet. The frame-origin star gets 0, and a companion star gets its initial distance from the origin star.
+
+## v1.5 follow-ups (accepted 2026-12-22)
+- `lab_derived` field 0 (host) uses a **Hill-sphere rule**: the host is the least massive body whose Hill sphere, computed about *its own* host, contains this body, and which is more massive than it. Otherwise the host is the dominant body. The Moon's host is Earth. Fields 1–3 are computed about that host.
+- `lab_star_kind_limit(kind, 0|1) -> f64`: builder star mass limits (kg).
+- When a star survives a merge, L and T_eff are recomputed from astro-models at the new mass for zero-age kinds. The present-day Sun kind keeps its observed values only if its mass is unchanged; otherwise it switches to the zero-age relation and its derived classification says so.
+- A step call that hits the work budget returns OK with `lab_steps_taken < count`. Callers must loop or carry the remainder.

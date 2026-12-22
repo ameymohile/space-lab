@@ -19,3 +19,10 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 - `Snapshot` gains `preset: number` and `epochJdTdb: number | null`. The UI shows the calendar date as epoch + elapsed (TDB, labelled as such) for epoch presets, and "Synthetic starting phases, no calendar date" for idealized ones.
 - Labelling under preset 1: "Initial state: JPL Horizons DE441 vectors at 2026-01-01 TDB (observed)"; positions after t > 0 are "Simulated (Newtonian point masses)"; giant planets, Mars and Pluto carry **system** masses. A mass edit keeps the observed initial positions and velocities and does not recompute velocities. Say so before applying.
 - Nova's radius follows the Earth-density rule and changes with its mass (M1a #4). Replace any "fixed radius" copy accordingly.
+
+## v1.3 builder, derived values, encounters (accepted 2026-12-22; TASK-0027)
+- `ready` gains `templates: {id, name, minKg, maxKg, defaultKg}[]` and `starKinds: {id, name, minKg, maxKg, defaultKg}[]` from the v1.3/v1.5 exports. The preset list now includes "Empty space".
+- New edit commands, with the same rules as other edits: `addStar {id, kind, positionM: Vec3, velocityMS: Vec3}` (z ignored, i.e. 0), `addCompanion {id, kind, host, separationM}`, `addBody {id, template, host, orbitM, massKg: number | null}`, `setState {id, index, positionM, velocityMS}`.
+- `Snapshot` gains `runnable: boolean`. Each Body fills `kind`, `teffK`, `luminosityW` and a new `derived: { host: number | null; semiMajorAxisM: number | null; eccentricity: number | null; periodS: number | null; equilibriumK: number | null; habitable: -1 | 0 | 1 | null }` (NaN becomes null). It is computed only for snapshots actually sent (at most 30 Hz).
+- New event `{ type: "merged"; merges: { survivor: string; absorbed: string; timeS: number }[] }`, sent before the snapshot in which the merge first appears. Play while not runnable is refused with "Add at least two bodies to run."
+- The worker loops `lab_step` within its per-tick budget, honouring `lab_steps_taken < count` without treating it as an error. Only a non-OK status halts.

@@ -34,3 +34,4 @@ Ray-traced image of a spinning black hole for a distant observer. Physics in Rus
 - Measured (TASK-0081): spin-0 deflection error 1.7e-11 rad; capture boundary 4.8e-8 of the shadow radius; median 21–29 µs per pixel in release Wasm on an M4 under load.
 - Pixel (col, row) samples the cell centre: α = −fovM + (col + 0.5)·2fovM/size, β = fovM − (row + 0.5)·2fovM/size (TASK-0082).
 - When `kerr_ray` returns NaN for the outcome, all four per-pixel floats are NaN; the view shows such pixels in a distinct colour and counts them (TASK-0082).
+- (CLAUDE-0093 L6) The relativity page's worker additionally limits spin to [0, 0.998] and inclination to [0, π/2] for `kerrImage`; a request outside them rejects with a readable reason. Validation happens before the request supersedes an older one.

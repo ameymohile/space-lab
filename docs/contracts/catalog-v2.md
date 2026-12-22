@@ -17,3 +17,10 @@ Extends the 53-row nearby-stars set (schema 1, apps/web/public/data/nearby-stars
 - 3D view: thousands of points with LOD (point size/brightness from absolute G; screen-space culling; picking still works), keyboard camera as on the existing page.
 - Table: virtualised, sortable, filterable by distance shell and by "verified index system" vs "Gaia only"; keeps its accessible name, caption and keyboard sorting; fits 320 px (tests/e2e/reflow.mjs).
 - Develops against a generated fixture in tests (tests/e2e/fixtures/stars-v2/, schema-valid, clearly fake source_ids) until TASK-0083 merges; the fixture is never served by the app.
+
+## Amendments (accepted 2026-12-22 after TASK-0083; recorded here per CLAUDE-0092 L7)
+1. Licence: CC BY-NC 3.0 IGO, credit "ESA, Gaia DPAC" (applied above).
+2. `phot_g_mean_mag` is non-null in every row: the ADQL adds `AND phot_g_mean_mag IS NOT NULL` (11 sources excluded, listed in DATA_SOURCES.md).
+3. Tile file: `{ "schema": 2, "minPc", "maxPc", "rows": [[...]] }`, rows in `index.columns` order, nearest first.
+4. Shell membership: minPc < 1000/parallax_mas ≤ maxPc.
+5. (CLAUDE-0092 M1) A row is named from the 53-row index only if its source_id equals that index row's verified Gaia source_id AND its photometry is consistent with the index V magnitude (|V − G − f(BP−RP)| within the tolerance documented in DATA_SOURCES.md); otherwise the build fails. Name-only matching is allowed for test fixtures only and never marks a row verified.

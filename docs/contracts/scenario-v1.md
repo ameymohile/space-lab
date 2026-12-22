@@ -111,3 +111,6 @@ This supersedes "preserve the previous experiment on failure" for replay. A repl
 
 ## Amendment: displayed-name safety (accepted 2026-12-22, SECURITY-0087 L1)
 In addition to the `name` rules above, a name (scenario `name` and any body/host name inside edits) is rejected if it contains a bidirectional control (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069), a line or paragraph separator (Zl, Zp), or consists only of whitespace and format (Cf) characters. Files that were valid before this amendment and break only this rule are refused on import with a readable reason; nothing already stored is rewritten. The UI wraps every displayed learner-supplied name in `<bdi>`.
+
+### Revision (accepted 2026-12-22, CLAUDE-0092 M2: preserve user work)
+The displayed-name safety rule applies when importing a file and when writing a scenario (save, autosave, export). Rows already stored in IndexedDB are read under the rule in force before the amendment, so an older save with, e.g., U+200F in a Hebrew name still loads, exports and can be renamed; its names are displayed isolated in `<bdi>`. Saving it again requires a name that satisfies the current rule, and the UI says so.

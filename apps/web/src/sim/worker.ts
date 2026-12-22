@@ -130,7 +130,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       if (!reset.ok) throw new Error(reset.message);
       const freshLimits = fresh.limits();
       const freshPresets = fresh.listPresets(); // ends with preset 0 loaded at t = 0
-      const builder = fresh.listBuilder(); // also ends with preset 0 loaded at t = 0
+      const builder = fresh.listBuilder(); // reads only (wasm-v1.6 defaults)
       const snapshot = fresh.snapshot();
       if (!snapshot) throw new Error("The default system contains an invalid value.");
       lab = fresh;

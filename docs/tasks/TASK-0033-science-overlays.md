@@ -1,9 +1,19 @@
 # TASK-0033 Worker v1.4 + renderer science overlays
-Assigned. Owner: Claude "overlays". Branch task/0033-science-overlays, worktree .tools/0033-science-overlays, base 70e5170.
+In review. Owner: Claude "overlays". Branch task/0033-science-overlays, worktree .tools/0033-science-overlays, base 70e5170.
 **Allowed:** apps/web/src/sim/**, apps/web/src/model.ts (only the Overlays type, Snapshot.overlays, and optional ViewportProps overlay fields), apps/web/src/scene/**, tests/e2e/overlays.mjs (new) plus one import/call line in tests/e2e/smoke.mjs, test fixtures that construct Snapshot objects (add `overlays`), this file.
 **Not allowed:** apps/web/src/ui/**, App.tsx, styles.css (TASK-0030/0031 are editing them; put overlay controls and legend inside the Viewport with scene/scene.css).
 ## Acceptance
-- [ ] worker-v1.4 implemented: defaults and the generated flag from the new exports; Snapshot.overlays per the contract; worker unit tests cover overlay pairing, NaN dropping and the 8-pair cap.
-- [ ] Renderer: HZ annulus (translucent green band in the orbital plane, at the active distance scale — use the same scale mapping as orbits, so it is honest in true-scale mode and labelled "schematic" otherwise), Roche ring(s), Lagrange markers; in-viewport toggles (a fieldset of three checkboxes, keyboard reachable, default HZ on, others off) and a legend with the labelling rule text; respects prefers-reduced-motion; no physics writes.
-- [ ] e2e: toggles work, legend text present, axe has no new violations.
-- [ ] `node scripts/check.mjs --require-browser` passes in the worktree.
+- [x] worker-v1.4 implemented: defaults and the generated flag from the new exports; Snapshot.overlays per the contract; worker unit tests cover overlay pairing, NaN dropping and the 8-pair cap.
+- [x] Renderer: HZ annulus (translucent green band in the orbital plane, at the active distance scale — use the same scale mapping as orbits, so it is honest in true-scale mode and labelled "schematic" otherwise), Roche ring(s), Lagrange markers; in-viewport toggles (a fieldset of three checkboxes, keyboard reachable, default HZ on, others off) and a legend with the labelling rule text; respects prefers-reduced-motion; no physics writes.
+- [x] e2e: toggles work, legend text present, axe has no new violations.
+- [x] `node scripts/check.mjs --require-browser` passes in the worktree.
+
+**Scope addition (orchestrator, from the TASK-0031 review):** `Body.originId` from `lab_body` field 11 (template id for builder bodies, star-kind id for stars; NaN becomes null) and `Body.derived.albedo` from `lab_derived` field 9 (TASK-0034 adds it; NaN or outside [0, 1] reads as null, no new export). TASK-0031 (ef09092) merged in before the gates.
+
+## Result (2026-12-22)
+- abi.ts: v1.6 exports required; defaults from `lab_template_default` / `lab_star_kind_default`; `generated` from field 12. Probe helpers, `BUILDER_NAME` and the empty-preset tracking are gone (init no longer reloads presets for defaults). `snapshot()` computes `overlays` only after the state validates: HZ for every star with finite edges; Roche for every (derived.host, non-stellar body) pair; Lagrange for pairs with m2/m1 <= 0.1, sorted by secondary mass, capped at 8 *before* querying (so the cap bounds the work); any entry with a NaN is dropped.
+- Renderer (scene/overlays.ts, plate.ts, Viewport.tsx, scene.css): HZ and Roche are annuli drawn by a per-fragment shader (exact circles at any zoom) in their own pass between the star field and the bodies, in the star's/primary's plane with the same plate mapping as the reference circles. HZ: translucent green band with solid edges. Roche: fluid dashed, rigid fainter and dotted. Lagrange: L1-L3 crosses, L4/L5 diamonds, filled when Routh-stable and hollow when not, each labelled on the 2D overlay. Roche and Lagrange show only the selected body's own pair (readability); HZ shows every star.
+- Controls: a fieldset "Overlays" in the plate dock with three native checkboxes (keyboard reachable; HZ on, others off). The view legend carries the contract wording plus a textual alternative (HZ edges per star, Roche distances, which pair and whether L4/L5 are stable). Enhanced mode adds "schematic: markers enlarged, band distances to scale". Nothing animates; no physics writes.
+- Tests: worker-unit +7 (field 12, pairing, star/black-hole exclusions, NaN dropping, 8-pair cap and query count, no overlays for an invalid state, originId/albedo); tests/e2e/overlays.mjs (default states, keyboard toggles change the plate pixels and the legend, axe with all overlays on).
+- Gates: `node scripts/check.mjs --require-browser` 14 passed, 0 failed, 0 skipped.
+- Open: overlays are drawn in the snapshot's z = 0-parallel plane through the host, not the pair's own orbital plane (fine for the presets; inclined builder orbits would be shown flattened). The Lagrange contract has no "orbital plane" export to use instead.

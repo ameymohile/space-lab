@@ -28,6 +28,13 @@ import {
 } from "./art";
 import { blackbodyRgb } from "./blackbody";
 import { annotate, group, type Marker } from "./labels";
+import {
+  createRings,
+  drawLagrange,
+  type OverlayLayers,
+  overlaysOf,
+  visibleOverlays,
+} from "./overlays";
 import type { Frame } from "./placement";
 import {
   AU,
@@ -46,7 +53,7 @@ import { History, Ribbon } from "./trails";
  * `follow` centres the view on the selected body; neither changes the model.
  */
 export type Camera = { tilt: number; span: number | null; follow: boolean };
-export type Layers = { trails: boolean };
+export type Layers = { trails: boolean; overlays?: OverlayLayers };
 
 // Enhanced marker radii in CSS px. Illustrative sizes only; positions are never exaggerated.
 // A marker is never drawn smaller than the body's true-scale disc.
@@ -250,7 +257,11 @@ export function createPlate(
   const renderer = new WebGLRenderer({ canvas, context });
   const world = new Scene();
   const field = starField();
-  world.background = field;
+  // Science overlays (habitable zones, Roche rings) render in their own pass between the star
+  // field and the bodies, so bands never paint over planets, guides or trails.
+  const under = new Scene();
+  under.background = field;
+  const rings = createRings((m) => under.add(m));
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 50);
   const models = new Map<string, Model>();
   const markers: Marker[] = [];
@@ -295,7 +306,7 @@ export function createPlate(
   function draw(
     { snapshot, selected, trueScale, guides }: ViewportProps,
     { tilt, span, follow }: Camera,
-    { trails }: Layers,
+    { trails, overlays: overlayLayers }: Layers,
     aim?: Aim | null,
   ) {
     const w = canvas.clientWidth;
@@ -552,11 +563,22 @@ export function createPlate(
           }
         }
 
+    const shown = visibleOverlays(
+      overlaysOf(snapshot),
+      selected,
+      overlayLayers ?? { hz: false, roche: false, lagrange: false },
+    );
+    rings.update(sunOk ? { sx, sy, sz, cx, cy, cz, extent, px, ratio } : null, bodies, shown);
+    renderer.autoClear = false;
+    renderer.clear();
+    renderer.render(under, camera);
+    renderer.clearDepth();
     renderer.render(world, camera);
     const notes = annotate(ctx, w, h, markers, groups, selected);
     last = sunOk
       ? { width: w, height: h, px, extent, angle, centre: [sx + cx, sy + cy, sz + cz] }
       : null;
+    if (last) drawLagrange(ctx, last, shown.lagrange);
     if (aim && last) drawAim(ctx, last, aim);
     pick = notes.pick;
     onMerged(notes.merged);
@@ -574,6 +596,7 @@ export function createPlate(
     dispose() {
       for (const model of models.values()) disposeModel(model);
       models.clear();
+      rings.dispose();
       field.dispose();
       // dispose() keeps the context alive so a StrictMode remount can reuse the canvas.
       renderer.dispose();

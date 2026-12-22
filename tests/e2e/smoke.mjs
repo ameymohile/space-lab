@@ -13,6 +13,7 @@ import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runLibraryTests } from "./library.mjs";
+import { runOverlayTests } from "./overlays.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -205,6 +206,7 @@ try {
   if (ready) await runDerivedTests({ browser, url, step });
   // TASK-0030: builder flow from Empty space (fresh page).
   if (ready) await runBuilderTests({ browser, url, step });
+  if (ready) await runOverlayTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

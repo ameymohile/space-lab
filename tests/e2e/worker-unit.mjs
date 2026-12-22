@@ -99,7 +99,7 @@ function mockLab({
     for (let n = 1; ; n++)
       if (!bodies.some((b) => b.name === `${base} ${n}`)) return `${base} ${n}`;
   };
-  const calls = { step: [], body: 0, loadPreset: [] };
+  const calls = { step: [], body: 0, loadPreset: [], lagrange: new Set() };
   let current = 0;
   /** Fault injection: override count, drifts, one catalog mass, kind or host after the fact. */
   const knobs = {
@@ -110,7 +110,14 @@ function mockLab({
     kind: null,
     host: null,
     corruptAfterRebuild: false,
+    // Overlay faults: a NaN HZ edge for every star, a NaN Roche limit or Lagrange axis for one
+    // satellite / secondary index.
+    albedo: null,
+    hzNaN: false,
+    rocheNaN: null,
+    lagrangeNaN: null,
   };
+  const pair = (p, s) => (p !== s ? [bodies?.[p], bodies?.[s]] : []);
   const runnable = () => bodies !== null && bodies.length >= 2;
   const drift = (knob) => (runnable() ? (knob ?? 0) : Number.NaN);
   const exports = {
@@ -179,8 +186,11 @@ function mockLab({
       const b = bodies?.[i];
       if (!b) return Number.NaN;
       return (
-        [b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog, b.kind, Number.NaN][f] ??
-        Number.NaN
+        [
+          ...[b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog, b.kind],
+          b.origin ?? Number.NaN,
+          b.builder || b.name === "Nova" ? 1 : 0,
+        ][f] ?? Number.NaN
       );
     },
     lab_name_ptr: (i) => (bodies?.[i] ? intern(bodies[i].name)[0] : 0),
@@ -208,6 +218,7 @@ function mockLab({
           orbit: Math.hypot(x, y),
           catalog: mass,
           kind: kind === 1 ? KIND.blackHole : KIND.star,
+          origin: kind,
           builder: true,
           pos: [x, y, 0],
           vel: [vx, vy, 0],
@@ -237,6 +248,7 @@ function mockLab({
           orbit,
           catalog: def,
           kind: KIND.planet,
+          origin: t,
           builder: true,
           pos: [h.pos[0] + orbit, h.pos[1], 0],
           vel: [h.vel[0], h.vel[1] + 30_000, 0],
@@ -284,6 +296,8 @@ function mockLab({
           return lit ? 5772 : Number.NaN;
         case 8:
           return lit ? (b.builder ? 1 : 0) : Number.NaN;
+        case 9:
+          return star ? Number.NaN : (knobs.albedo ?? 0.3);
         default:
           return Number.NaN;
       }
@@ -298,6 +312,30 @@ function mockLab({
     lab_merge_name_len: (i) => (merges[i] ? intern(merges[i].name)[1] : 0),
     lab_last_substeps: () => (taken > 0 ? 1 : 0),
     lab_last_min_substep_s: () => (taken > 0 ? STEP_S : Number.NaN),
+    // wasm-v1.6 (placeholder values; only pairing, dropping and the cap matter here)
+    lab_template_default: (t) => TEMPLATES[t]?.[1] ?? Number.NaN,
+    lab_star_kind_default: (k) => STARS[k]?.[1] ?? Number.NaN,
+    lab_hz_edges: (i, edge) => {
+      const b = bodies?.[i];
+      if (!b || b.kind !== KIND.star || knobs.hzNaN) return Number.NaN;
+      return [0.95 * AU, 1.68 * AU][edge] ?? Number.NaN;
+    },
+    lab_roche_limit: (p, s, rigid) => {
+      const [h, b] = pair(p, s);
+      if (!h || !b || s === knobs.rocheNaN) return Number.NaN;
+      return [2.44, 1.26][rigid] * h.radius;
+    },
+    lab_lagrange: (p, s, point, axis) => {
+      calls.lagrange.add(`${p}:${s}`);
+      const [h, b] = pair(p, s);
+      if (!h || !b || point < 1 || point > 5) return Number.NaN;
+      if (s === knobs.lagrangeNaN && point === 4 && axis === 1) return Number.NaN;
+      return b.pos[axis] + point * 1e6;
+    },
+    lab_lagrange_stable: (p, s) => {
+      const [h, b] = pair(p, s);
+      return h && b && b.mass / (h.mass + b.mass) < 0.03852 ? 1 : 0;
+    },
   };
   return { exports, calls, knobs };
 }
@@ -626,7 +664,8 @@ test("M1a-9: non-finite drifts and catalog masses invalidate the snapshot; null 
   m.knobs.catalog = Number.NaN; // NaN means "no catalog value": allowed, maps to null
   const s = lab.snapshot();
   assert.equal(s.bodies[1].catalogMassKg, null);
-  assert.equal(s.bodies[1].generated, true);
+  // generated is body field 12 (worker-v1.4), not inferred from a missing catalog mass.
+  assert.equal(s.bodies[1].generated, false);
 });
 
 test("M1a-9: an invalid state while running halts and re-sends the last good snapshot", async () => {
@@ -869,8 +908,8 @@ test("v1.2: ready lists presets with epochs, and the run starts on preset 0", as
     { id: 2, name: "Empty space", epochJdTdb: null },
   ]);
   const loads = [...h.lab.calls.loadPreset];
-  // Presets 0..2, back to 0; then one empty-preset build per star kind and template; then 0.
-  assert.deepEqual(loads, [0, 1, 2, 0, ...Array(STARS.length + TEMPLATES.length).fill(EMPTY), 0]);
+  // Presets 0..2, back to 0. Builder defaults have their own exports (worker-v1.4): no probing.
+  assert.deepEqual(loads, [0, 1, 2, 0]);
   const s = h.events[1].snapshot;
   assert.equal(s.preset, 0);
   assert.equal(s.epochJdTdb, null);
@@ -1011,7 +1050,9 @@ test("v1.3: ready lists templates and star kinds with limits and defaults from t
     { id: 0, name: "Sun-like star", minKg: 0.5 * SUN, maxKg: 2 * SUN, defaultKg: SUN },
     { id: 1, name: "Black hole", minKg: 5 * SUN, maxKg: 20 * SUN, defaultKg: 10 * SUN },
   ]);
-  // Probing leaves the startup preset at t = 0.
+  // Defaults come from lab_template_default / lab_star_kind_default (worker-v1.4): no probing,
+  // so the only preset loads are listPresets' walk, ending on the startup preset at t = 0.
+  assert.deepEqual(h.lab.calls.loadPreset, [0, 1, 2, 0]);
   const s = h.events[1].snapshot;
   assert.equal(s.preset, 0);
   assert.equal(s.runnable, true);
@@ -1047,6 +1088,7 @@ test("v1.3: every body carries kind, stellar values and derived values (NaN beco
     periodS: null,
     equilibriumK: null,
     habitable: null,
+    albedo: null,
   });
   assert.equal(earth.kind, "planet");
   assert.equal(earth.teffK, null);
@@ -1059,6 +1101,7 @@ test("v1.3: every body carries kind, stellar values and derived values (NaN beco
     periodS: 3.15e7,
     equilibriumK: 255,
     habitable: 0,
+    albedo: 0.3,
   });
   const moon = bodies.at(-1);
   assert.equal(moon.kind, "moon");
@@ -1372,4 +1415,182 @@ test("v1.3: a failure inside the loop keeps earlier merges and halts at the last
   assert.equal(sent[1].snapshot.elapsedS, 2 * STEP_S);
   assert.equal(sent[1].snapshot.bodies.length, 2);
   assert.equal(sent[2].code, "encounter");
+});
+
+// ---- worker-v1.4 science overlays and builder metadata (TASK-0033) ---------------------------
+
+test("v1.4: generated comes from body field 12, not from names", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.loadPreset(EMPTY);
+  lab.addStar(0, ZERO, ZERO);
+  lab.addBody(0, 0, AU, null);
+  assert.deepEqual(
+    lab.snapshot().bodies.map((b) => [b.name, b.generated]),
+    [
+      ["Star 1", true],
+      ["Earth 1", true],
+    ],
+  );
+  // A catalog body whose name ends in a digit is still catalog data when field 12 says so.
+  const renamed = { ...m.exports, lab_body: (i, f) => (f === 12 ? 0 : m.exports.lab_body(i, f)) };
+  assert.ok(
+    createLab(asLabExports(renamed))
+      .snapshot()
+      .bodies.every((b) => !b.generated),
+  );
+});
+
+test("v1.4: overlays pair every body with its derived host", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  // The first snapshot already carries overlays.
+  assert.deepEqual(h.events[1].snapshot.overlays.hz, [
+    { star: 0, innerM: 0.95 * AU, outerM: 1.68 * AU },
+  ]);
+  await h.runtime.handle({ type: "loadPreset", id: 1, preset: 1 });
+  const { bodies, overlays } = h.last("snapshot").snapshot;
+  assert.deepEqual(overlays.hz, [{ star: 0, innerM: 0.95 * AU, outerM: 1.68 * AU }]);
+  // Roche: one entry per (host, non-stellar body) pair, in body order; the Moon's host is Earth.
+  assert.deepEqual(
+    overlays.roche.map((r) => [r.primary, r.satellite]),
+    [
+      [0, 1],
+      [0, 2],
+      [0, 3],
+      [0, 4],
+      [0, 5],
+      [3, 6],
+    ],
+  );
+  const moon = overlays.roche.at(-1);
+  assert.equal(moon.fluidM, 2.44 * bodies[3].radiusM);
+  assert.equal(moon.rigidM, 1.26 * bodies[3].radiusM);
+  // Lagrange: largest secondaries first (Jupiter, Earth, Venus, Mars, Mercury, Moon).
+  assert.deepEqual(
+    overlays.lagrange.map((l) => [l.primary, l.secondary]),
+    [
+      [0, 5],
+      [0, 3],
+      [0, 2],
+      [0, 4],
+      [0, 1],
+      [3, 6],
+    ],
+  );
+  for (const l of overlays.lagrange) {
+    assert.equal(l.points.length, 5);
+    assert.ok(l.points.every((p) => p.length === 3 && p.every(Number.isFinite)));
+    assert.equal(l.stable, true);
+  }
+  assert.deepEqual(overlays.lagrange[0].points[0], [
+    bodies[5].positionM[0] + 1e6,
+    bodies[5].positionM[1] + 1e6,
+    bodies[5].positionM[2] + 1e6,
+  ]);
+});
+
+test("v1.4: stars and black holes get no Roche limit; comparable masses get no Lagrange points", async () => {
+  const BLACK_HOLE = { ...STAR, kind: 1, positionM: [10 * AU, 0, 0], velocityMS: [0, 1e4, 0] };
+  const h = await builder({}, [STAR, BLACK_HOLE, PLANET]);
+  const { bodies, overlays } = h.last("snapshot").snapshot;
+  assert.deepEqual(
+    bodies.map((b) => b.kind),
+    ["star", "blackHole", "planet"],
+  );
+  assert.deepEqual(
+    overlays.hz.map((z) => z.star),
+    [0],
+  );
+  assert.deepEqual(
+    overlays.roche.map((r) => [r.primary, r.satellite]),
+    [[0, 2]],
+  );
+  // The black hole (10 solar masses about a 1 solar mass host) is far above the 0.1 ratio.
+  assert.deepEqual(
+    overlays.lagrange.map((l) => [l.primary, l.secondary]),
+    [[0, 2]],
+  );
+});
+
+test("v1.4: overlay entries with any NaN are dropped, never sent", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  Object.assign(h.lab.knobs, { hzNaN: true, rocheNaN: 2, lagrangeNaN: 3 });
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  const { overlays } = h.last("snapshot").snapshot;
+  assert.deepEqual(overlays.hz, []);
+  assert.deepEqual(
+    overlays.roche.map((r) => r.satellite),
+    [1, 3, 4],
+  );
+  assert.deepEqual(
+    overlays.lagrange.map((l) => l.secondary),
+    [2, 4, 1],
+  );
+  const all = [
+    ...overlays.hz.flatMap((z) => [z.innerM, z.outerM]),
+    ...overlays.roche.flatMap((r) => [r.fluidM, r.rigidM]),
+    ...overlays.lagrange.flatMap((l) => l.points.flat()),
+  ];
+  assert.ok(all.every(Number.isFinite));
+  // The empty system has empty arrays, not a missing field.
+  await h.runtime.handle({ type: "loadPreset", id: 9, preset: EMPTY });
+  assert.deepEqual(h.last("snapshot").snapshot.overlays, { hz: [], roche: [], lagrange: [] });
+});
+
+test("v1.4: at most 8 Lagrange pairs are computed, largest secondaries first", async () => {
+  const planets = Array.from({ length: 10 }, (_, k) => ({
+    ...PLANET,
+    orbitM: (1 + k) * AU,
+    massKg: (0.6 + 0.1 * k) * EARTH,
+  }));
+  const h = await builder({}, [STAR, ...planets]);
+  h.lab.calls.lagrange.clear();
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  const { overlays } = h.last("snapshot").snapshot;
+  assert.equal(overlays.roche.length, 10);
+  // Bodies 1..10 have increasing masses: the 8 heaviest are 10 down to 3.
+  assert.deepEqual(
+    overlays.lagrange.map((l) => l.secondary),
+    [10, 9, 8, 7, 6, 5, 4, 3],
+  );
+  // The cap bounds the work too: the two lightest pairs are never queried.
+  assert.equal(h.lab.calls.lagrange.size, 8);
+  assert.ok(!h.lab.calls.lagrange.has("0:1") && !h.lab.calls.lagrange.has("0:2"));
+});
+
+test("v1.4: an invalid state computes no overlays", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  m.knobs.host = 99;
+  m.exports.lab_reset();
+  m.calls.lagrange.clear();
+  assert.equal(lab.snapshot(), null);
+  assert.equal(m.calls.lagrange.size, 0);
+});
+
+test("originId reads field 11 (template or star-kind id, NaN is null); albedo is optional", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.loadPreset(EMPTY);
+  lab.addStar(1, ZERO, ZERO);
+  lab.addBody(1, 0, AU, null);
+  let s = lab.snapshot();
+  assert.deepEqual(
+    s.bodies.map((b) => [b.kind, b.originId, b.derived.albedo]),
+    [
+      ["blackHole", 1, null],
+      ["planet", 1, 0.3],
+    ],
+  );
+  lab.loadPreset(0);
+  assert.ok(lab.snapshot().bodies.every((b) => b.originId === null));
+  // An engine without field 9 (NaN) or with an out-of-range albedo gives null, not a failure.
+  for (const bad of [Number.NaN, 1.5, -0.1, Number.POSITIVE_INFINITY]) {
+    m.knobs.albedo = bad;
+    s = lab.snapshot();
+    assert.ok(s !== null);
+    assert.ok(s.bodies.every((b) => b.derived.albedo === null));
+  }
 });

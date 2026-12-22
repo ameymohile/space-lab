@@ -13,7 +13,7 @@ const { parseScenario, parseScenarioJson, importScenario, exportScenario, migrat
 
 const base = {
   schema: "space-lab/scenario",
-  version: 1,
+  version: 2,
   name: "Earth experiment",
   createdAt: "2026-01-01T00:00:00.000Z",
   appVersion: "0.1.0",
@@ -34,15 +34,17 @@ function invalid(value, pattern = /\.$/) {
 
 // ---------- scenario codec ----------
 
-test("v1 round trip: migrate is the identity, parse/serialize/import reproduce the recipe", async () => {
+test("round trip: migrate is the identity, parse/serialize/import reproduce the recipe", async () => {
   const recipe = {
     ...base,
     preset: 1,
     edits: [remove("Moon"), mass, add, remove("Nova"), add, { ...mass, name: "Nova" }],
     view: { selected: "Nova", guides: false, trueScale: true },
   };
+  assert.equal(migrate(recipe, 2), recipe);
   assert.equal(migrate(recipe, 1), recipe);
   assert.throws(() => migrate(recipe, 0), /version/);
+  assert.throws(() => migrate(recipe, 3), /version/);
   const parsed = parseScenario(recipe);
   assert.deepEqual(parsed, { ok: true, value: recipe });
   assert.notEqual(parsed.value.edits[1], mass);
@@ -73,7 +75,9 @@ test("rejects malformed headers; a future version gets a specific error", () => 
     { version: -1 },
     { version: Number.MAX_VALUE },
     { preset: "0" },
-    { preset: 2 },
+    { preset: 3 },
+    { preset: -1 },
+    { preset: 1.5 },
     { preset: Number.NaN },
     { name: 10 },
     { name: "  " },
@@ -100,7 +104,7 @@ test("rejects malformed headers; a future version gets a specific error", () => 
   ]) {
     invalid({ ...base, ...patch });
   }
-  invalid({ ...base, version: 2, extra: true }, /newer version of Space Lab/);
+  invalid({ ...base, version: 3, extra: true }, /newer version of Space Lab/);
   invalid({ ...base, version: 99, edits: "anything" }, /Update Space Lab/);
 });
 
@@ -412,6 +416,246 @@ class FakeTransaction {
   }
 }
 
+// ---------- scenario v2: builder edits, overlays, v1 upgrade ----------
+
+const empty = { ...base, preset: 2 };
+const star = (kind = 1, positionM = [0, 0, 0], velocityMS = [0, 0, 0]) => ({
+  type: "addStar",
+  kind,
+  positionM,
+  velocityMS,
+});
+const companion = (host = "Star 1", kind = 0, separationM = 1.5e11) => ({
+  type: "addCompanion",
+  kind,
+  host,
+  separationM,
+});
+const body = (template, host = "Star 1", orbitM = 1.5e11, massKg = null) => ({
+  type: "addBody",
+  template,
+  host,
+  orbitM,
+  massKg,
+});
+const place = (name, positionM = [1e11, 0, 0], velocityMS = [0, 3e4, 0]) => ({
+  type: "setState",
+  name,
+  positionM,
+  velocityMS,
+});
+const overlays = { hz: true, roche: false, lagrange: true };
+
+test("v2 builder system from Empty space: engine names, round trip, view overlays", async () => {
+  const recipe = {
+    ...empty,
+    edits: [
+      star(1),
+      companion("Star 1", 0, 3e12),
+      body(10), // Super-Earth 1
+      body(2, "Star 2", 2e11, 6e24), // Earth 1 (template bases are not catalog names)
+      body(8, "Earth 1", 4e8), // Moon 1
+      body(10, "Star 2"), // Super-Earth 2
+      place("Earth 1"),
+      place("Star 1", [-1e10, 5e9, 0], [0, -1.2e3, 0]),
+      remove("Super-Earth 1"),
+      body(10, "Star 1"), // the smallest free number again: Super-Earth 1
+      remove("Star 2"),
+      star(5, [5e12, 0, 7], [0, 0, 0]), // Star 2 again; z is kept, the engine ignores it
+      { type: "setMass", name: "Moon 1", massKg: 8e22 },
+      place("Super-Earth 1"),
+    ],
+    view: { selected: "Moon 1", trueScale: false, guides: true, overlays },
+  };
+  const parsed = parseScenario(recipe);
+  assert.deepEqual(parsed, { ok: true, value: recipe });
+  assert.notEqual(parsed.value.edits[0].positionM, recipe.edits[0].positionM, "vectors are copied");
+  assert.notEqual(parsed.value.view.overlays, overlays);
+  const text = S.serializeScenario(parsed.value);
+  assert.match(text, /^\{"schema":"space-lab\/scenario","version":2,/);
+  assert.deepEqual(parseScenarioJson(text), parsed);
+  assert.deepEqual(await importScenario(exportScenario(recipe)), parsed);
+  // Every builder name can be referred to only once the engine would have created it.
+  invalid({ ...empty, edits: [star(), place("Star 2")] }, /^Edit 2 names "Star 2"/);
+  invalid({ ...empty, edits: [star(), body(2), body(8, "Earth 2")] }, /^Edit 3 names "Earth 2"/);
+  invalid({ ...recipe, view: { selected: "Star 3" } }, /selection/);
+  // Empty space removes freely: no Sun, no two-body minimum.
+  assert.ok(parseScenario({ ...empty, edits: [star(), remove("Star 1"), star()] }).ok);
+  assert.ok(parseScenario({ ...empty, view: {} }).ok);
+});
+
+test("builder names mirror lab.rs: template bases and the smallest free number", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(
+    new URL("../../crates/simulation-wasm/src/lab.rs", import.meta.url),
+    "utf8",
+  );
+  const block = /pub const TEMPLATES: \[&str; (\d+)\] = \[([^\]]*)\]/.exec(source);
+  assert.ok(block, "lab.rs TEMPLATES not found");
+  const names = [...block[2].matchAll(/"([^"]*)"/g)].map((m) => m[1]);
+  assert.equal(names.length, Number(block[1]));
+  assert.deepEqual([...S.TEMPLATE_BASE_NAMES], names);
+  assert.match(source, /label\("Star",/, "builder stars are named Star n");
+  assert.match(source, /\(1\.\.=MAX_BODIES \+ 1\)/, "label takes the smallest free n from 1");
+  assert.match(source, /pub const MAX_BODIES: usize = 16;/);
+  assert.match(source, /pub const STAR_KINDS: \[&str; 6\]/);
+  assert.equal(S.builderName("Star", new Set()), "Star 1");
+  assert.equal(S.builderName("Star", new Set(["Star 1", "Star 3"])), "Star 2");
+});
+
+test("v1 recipes decode, upgrade to v2 and keep the v1 subset", async () => {
+  const v1 = {
+    ...base,
+    version: 1,
+    preset: 1,
+    edits: [remove("Moon"), mass, add],
+    view: { selected: "Nova", guides: true },
+  };
+  const upgraded = { ...v1, version: 2 };
+  assert.deepEqual(parseScenario(v1), { ok: true, value: upgraded });
+  assert.deepEqual(parseScenarioJson(JSON.stringify(v1)), { ok: true, value: upgraded });
+  assert.match(S.serializeScenario(v1), /"version":2,/, "the encoder always writes v2");
+  for (const patch of [
+    { preset: 2 },
+    { edits: [star()] },
+    { edits: [body(10, "Sun")] },
+    { edits: [{ type: "setState", name: "Earth", positionM: [1, 0, 0], velocityMS: [0, 1, 0] }] },
+    { view: { overlays } },
+  ]) {
+    invalid({ ...v1, ...patch }, /version 1|overlays/);
+  }
+  // A stored v1 row is read back upgraded; rewriting it stores v2.
+  const idb = new FakeIndexedDB();
+  const store = createIndexedDbStore(() => idb);
+  const id = await store.put(base);
+  idb.seed({ id, scenario: v1 });
+  assert.deepEqual(await store.get(id), upgraded);
+  await store.put(await store.get(id), id);
+  assert.equal(idb.dbs.get("space-lab").stores.get("scenarios").rows.get(id).scenario.version, 2);
+});
+
+test("v2 rejects unknown keys, bad numbers, bad ids, bad hosts and impossible steps", () => {
+  const sys = [star(), body(2)]; // Star 1, Earth 1
+  const cases = [
+    // unknown or missing keys
+    [{ ...star(), id: 3 }, /"id"/],
+    [{ ...companion(), index: 0 }, /"index"/],
+    [{ ...body(2), name: "Earth 1" }, /"name"/],
+    [{ ...place("Earth 1"), index: 1 }, /"index"/],
+    [{ type: "addStar", kind: 1, positionM: [0, 0, 0] }, /velocity/],
+    [{ type: "addBody", template: 2, host: "Star 1", orbitM: 1e11 }, /number or null/],
+    [{ type: "addCompanion", kind: 0, host: "Star 1" }, /separation/],
+    [{ type: "setState", name: "Earth 1", velocityMS: [0, 0, 0] }, /position/],
+    // vectors
+    [star(1, [0, 0]), /three finite/],
+    [star(1, [0, 0, 0, 0]), /three finite/],
+    [star(1, { 0: 0, 1: 0, 2: 0, length: 3 }), /three finite/],
+    [star(1, [0, 0, Number.NaN]), /finite/],
+    [star(1, [0, 0, 0], [Infinity, 0, 0]), /finite/],
+    [star(1, [0, "1", 0]), /finite/],
+    [place("Earth 1", [0, 0, null]), /finite/],
+    [place("Earth 1", [0, 0, 0], [0, 0, -Infinity]), /finite/],
+    // positive scalars
+    [companion("Star 1", 0, 0), /positive, finite/],
+    [companion("Star 1", 0, Number.NaN), /positive, finite/],
+    [body(2, "Star 1", -1), /positive, finite/],
+    [body(2, "Star 1", 1e11, 0), /positive, finite/],
+    [body(2, "Star 1", 1e11, Infinity), /positive, finite/],
+    [body(2, "Star 1", 1e11, "6e24"), /positive, finite/],
+    // catalog ids
+    [star(6), /star kind must be a whole number from 0 to 5/],
+    [star(-1), /star kind/],
+    [star(1.5), /star kind/],
+    [star("1"), /star kind/],
+    [companion("Star 1", 9), /star kind/],
+    [body(18), /template must be a whole number from 0 to 17/],
+    [body(Number.NaN), /template/],
+    [body(null), /template/],
+    // hosts and builder rules
+    [companion("Earth 1"), /star added by the builder/],
+    [companion("Star 9"), /"Star 9", which is not in the system/],
+    [body(2, "Nobody"), /not in the system/],
+    [body(2, 0), /must name a body/],
+    [place("Earth 2"), /not in the system/],
+    [{ type: "addPlanet", orbitM: 1.5e11, massKg: 6e24 }, /Empty space/],
+  ];
+  for (const [edit, pattern] of cases) {
+    invalid({ ...empty, edits: [...sys, edit] }, pattern);
+  }
+  // Preset rules: setState only on builder bodies, never under the observed preset.
+  invalid({ ...base, edits: [place("Earth")] }, /not added by the builder/);
+  invalid({ ...base, edits: [add, place("Nova")] }, /not added by the builder/);
+  invalid({ ...base, edits: [companion("Sun")] }, /star added by the builder/);
+  invalid({ ...base, preset: 1, edits: [star(), place("Star 1")] }, /observed Solar System/);
+  assert.ok(parseScenario({ ...base, edits: [star(), place("Star 1"), body(16, "Sun")] }).ok);
+  invalid({ ...base, edits: [remove("Sun")] }, /must stay/);
+  // At most 16 bodies (preset 1 starts with 11), so builder names stay within lab.rs' range.
+  assert.ok(parseScenario({ ...empty, edits: Array(16).fill(star()) }).ok);
+  invalid({ ...empty, edits: Array(17).fill(star()) }, /^Edit 17 would exceed 16 bodies/);
+  invalid({ ...base, preset: 1, edits: [...Array(5).fill(star()), add] }, /^Edit 6 would exceed/);
+  // At most 64 edits.
+  const shuffle = [star(), remove("Star 1")];
+  assert.ok(parseScenario({ ...empty, edits: Array(32).fill(shuffle).flat() }).ok);
+  invalid({ ...empty, edits: [...Array(32).fill(shuffle).flat(), star()] }, /64 edits/);
+});
+
+test("body names over 64 characters and bad overlays are rejected", () => {
+  const long = "x".repeat(65);
+  for (const edit of [
+    remove(long),
+    { ...mass, name: long },
+    body(2, long),
+    companion(long),
+    place(long),
+    remove("🌍".repeat(65)),
+  ]) {
+    invalid({ ...empty, edits: [edit] }, /more than 64 characters/);
+  }
+  invalid({ ...empty, edits: [star()], view: { selected: long } }, /more than 64 characters/);
+  invalid({ ...empty, edits: [remove("x".repeat(64))] }, /not in the system/);
+  for (const value of [
+    null,
+    [],
+    true,
+    { hz: true, roche: true },
+    { hz: true, roche: true, lagrange: 1 },
+    { hz: "yes", roche: true, lagrange: true },
+    { ...overlays, labels: true },
+  ]) {
+    invalid({ ...base, view: { overlays: value } });
+  }
+  invalid({ ...base, view: { overlays: { ...overlays, __proto__: { hz: true } } } });
+});
+
+test("recipeFromHistory builds a validated v2 recipe from the edit log", () => {
+  const header = { name: "Binary", createdAt: base.createdAt, appVersion: "0.2.0", preset: 0 };
+  const built = S.recipeFromHistory(header, [
+    mass,
+    { type: "loadPreset", preset: 2 },
+    star(),
+    { type: "reset" },
+    star(1),
+    companion(),
+    body(4, "Star 2"),
+  ]);
+  assert.deepEqual(built, {
+    ok: true,
+    value: {
+      ...base,
+      ...header,
+      preset: 2,
+      edits: [star(1), companion(), body(4, "Star 2")],
+    },
+  });
+  assert.equal(S.recipeFromHistory(header, []).value.preset, 0);
+  const view = { selected: "Earth", overlays };
+  assert.deepEqual(S.recipeFromHistory({ ...header, view }, [add]).value.view, view);
+  assert.match(S.recipeFromHistory(header, [star(), body(2, "Star 2")]).message, /^Edit 2/);
+  assert.match(S.recipeFromHistory(header, Array(65).fill(mass)).message, /64 edits/);
+  assert.match(S.recipeFromHistory({ ...header, preset: 7 }, []).message, /preset/);
+  assert.ok(S.recipeFromHistory(header, [...Array(70).fill(mass), { type: "reset" }, mass]).ok);
+});
+
 // ---------- store ----------
 
 async function rejectsWith(promise, code, pattern = /\.$/) {
@@ -509,7 +753,7 @@ test("store validates writes and ids, and survives unreadable rows", async () =>
     await rejectsWith(store.put(base, bad), "invalid");
   }
   await rejectsWith(store.put({ ...base, name: "" }), "invalid", /name/);
-  await rejectsWith(store.saveAutosave({ ...base, version: 2 }), "invalid", /newer version/);
+  await rejectsWith(store.saveAutosave({ ...base, version: 3 }), "invalid", /newer version/);
   await rejectsWith(store.put({ ...base, __proto__: { x: 1 }, extra: 1 }), "invalid");
 
   const good = await store.put(base);

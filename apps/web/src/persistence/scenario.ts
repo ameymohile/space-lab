@@ -1,12 +1,36 @@
-// Scenario v1: a reproducible recipe (preset + ordered edits), not a state dump.
-// Contract: docs/contracts/scenario-v1.md. Every input here is untrusted (files, IndexedDB rows).
+// Scenario v2: a reproducible recipe (preset + ordered edits), not a state dump.
+// Contract: docs/contracts/scenario-v2.md (v1: scenario-v1.md). Every input here is untrusted
+// (files, IndexedDB rows). v1 recipes decode and are upgraded in memory; the encoder writes v2.
+import type { Vec3 } from "../model";
 
+/** The scenario-v1 edits. They stay valid in v2. */
 export type Edit =
   | { type: "setMass"; name: string; massKg: number }
   | { type: "addPlanet"; orbitM: number; massKg: number }
   | { type: "removeBody"; name: string };
 
-export type ScenarioView = { selected?: string; trueScale?: boolean; guides?: boolean };
+/**
+ * v2 builder edits, mirroring the worker-v1.3 requests without `id`. Bodies are referred to by
+ * name: `host` replaces the host index, and setState's `name` replaces its `index`.
+ */
+export type BuilderEdit =
+  | { type: "addStar"; kind: number; positionM: Vec3; velocityMS: Vec3 }
+  | { type: "addCompanion"; kind: number; host: string; separationM: number }
+  /** `massKg: null` uses the template default. */
+  | { type: "addBody"; template: number; host: string; orbitM: number; massKg: number | null }
+  | { type: "setState"; name: string; positionM: Vec3; velocityMS: Vec3 };
+
+export type ScenarioEdit = Edit | BuilderEdit;
+
+/** worker-v1.4 science overlays. */
+export type ScenarioOverlays = { hz: boolean; roche: boolean; lagrange: boolean };
+
+export type ScenarioView = {
+  selected?: string;
+  trueScale?: boolean;
+  guides?: boolean;
+  overlays?: ScenarioOverlays;
+};
 
 export type Scenario = {
   schema: typeof SCENARIO_SCHEMA;
@@ -15,32 +39,81 @@ export type Scenario = {
   createdAt: string;
   appVersion: string;
   preset: Preset;
-  edits: Edit[];
+  edits: ScenarioEdit[];
   view?: ScenarioView;
 };
 
 export type Result = { ok: true; value: Scenario } | { ok: false; message: string };
 
 export const SCENARIO_SCHEMA = "space-lab/scenario";
-export const SCENARIO_VERSION = 1;
+export const SCENARIO_VERSION = 2;
 export const MAX_SCENARIO_BYTES = 64 * 1024;
 export const MAX_EDITS = 64;
 export const MAX_NAME_CHARS = 80;
+/** Longest body name an edit or the view may refer to (v2). */
+export const MAX_BODY_NAME_CHARS = 64;
+/** The engine's body cap (simulation-core MAX_BODIES). */
+export const MAX_BODIES = 16;
 const MAX_APP_VERSION = 32;
 /** The body the adapter creates for addPlanet (wasm-v1). One at a time. */
 export const ADDED_BODY = "Nova";
 
 const INNER = ["Sun", "Mercury", "Venus", "Earth", "Mars"] as const;
-/** Starting bodies per preset (wasm-v1.md v1.2). Order is irrelevant here; names are exact. */
+/** Starting bodies per preset (wasm-v1.md v1.2, v1.3). Order is irrelevant here; names are exact. */
 export const PRESET_BODIES = [
   INNER,
   [...INNER, "Jupiter", "Saturn", "Uranus", "Neptune", "Moon", "Pluto"],
+  [],
 ] as const;
-export type Preset = 0 | 1;
+export type Preset = 0 | 1 | 2;
+/** Preset 2, "Empty space": zero bodies, built with builder edits. */
+export const EMPTY_PRESET = 2;
+const EPOCH_PRESET = 1;
+
+/** wasm-v1.3 star kinds 0-5. Every builder star, companions included, is named "Star n". */
+export const STAR_KIND_COUNT = 6;
+export const STAR_BASE_NAME = "Star";
+/**
+ * wasm-v1.3 template ids 0-17 and the base of the names the engine gives their bodies
+ * (crates/simulation-wasm/src/lab.rs `TEMPLATES`). The persistence test checks this copy.
+ */
+export const TEMPLATE_BASE_NAMES = [
+  "Mercury",
+  "Venus",
+  "Earth",
+  "Mars",
+  "Jupiter",
+  "Saturn",
+  "Uranus",
+  "Neptune",
+  "Moon",
+  "Pluto",
+  "Super-Earth",
+  "Mini-Neptune",
+  "Hot Jupiter",
+  "Ice giant",
+  "Ocean world",
+  "Rocky world",
+  "Asteroid",
+  "Comet",
+] as const;
+
+/**
+ * The name the engine gives the next builder body: "<base> n" with the smallest n >= 1 not
+ * currently taken (lab.rs `label`). Deterministic in the current names, so replay from the same
+ * preset reproduces every name. Names of removed bodies are reused.
+ */
+export function builderName(base: string, taken: ReadonlySet<string>): string {
+  for (let n = 1; ; n++) {
+    const name = `${base} ${n}`;
+    if (!taken.has(name)) return name;
+  }
+}
 
 const TOO_LARGE = "The scenario file is larger than the 64 KiB limit.";
 const HEADER_KEYS = ["schema", "version", "name", "createdAt", "appVersion", "preset", "edits"];
 const TOP_KEYS = [...HEADER_KEYS, "view"];
+const V1_EDITS = ["setMass", "addPlanet", "removeBody"];
 // C0/C1 controls and unpaired UTF-16 surrogates have no business in a display name.
 const BAD_TEXT = /[\p{Cc}\p{Cs}]/u;
 
@@ -96,23 +169,91 @@ function positive(value: unknown, label: string): number {
   return value;
 }
 
-function presentBody(value: unknown, bodies: Set<string>, where: string): string {
-  if (typeof value !== "string") fail(`${where} must name a body.`);
-  if (!bodies.has(value)) fail(`${where} names ${quote(value)}, which is not in the system then.`);
+function finite(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value))
+    fail(`${label} must be a finite number.`);
   return value;
 }
 
+/** A catalog id: an integer in [0, count). The adapter owns the catalog it indexes. */
+function catalogId(value: unknown, count: number, label: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value >= count) {
+    fail(`${label} must be a whole number from 0 to ${count - 1}.`);
+  }
+  return value;
+}
+
+/** A real JSON array: plain prototype, no holes, no extra keys. Entries read as own data. */
+function list(value: unknown, where: string, max: number, tooMany: string): unknown[] {
+  if (!Array.isArray(value)) fail(`${where} must be a list.`);
+  if (value.length > max) fail(tooMany);
+  if (Object.getPrototypeOf(value) !== Array.prototype) fail(`${where} must be a JSON list.`);
+  // A JSON array has exactly one own key per entry plus `length`: no holes, no extras.
+  if (Reflect.ownKeys(value).length !== value.length + 1) fail(`${where} list is malformed.`);
+  const entries: unknown[] = [];
+  for (let index = 0; index < value.length; index++) {
+    const entry = ownData(value, index);
+    if (!entry.found) fail(`${where} list is malformed.`);
+    entries.push(entry.value);
+  }
+  return entries;
+}
+
+function vector(value: unknown, label: string): Vec3 {
+  const message = `${label} must be a list of three finite numbers.`;
+  if (!Array.isArray(value) || value.length !== 3) fail(message);
+  const [x, y, z] = list(value, label, 3, message).map((v) => finite(v, label));
+  return [x as number, y as number, z as number];
+}
+
+/** The bodies in the system at the current replay step, tracked as the engine names them. */
+type Staged = {
+  preset: Preset;
+  bodies: Set<string>;
+  /** Bodies added by builder edits; only these accept setState. */
+  builder: Set<string>;
+  /** Builder stars; only these can host a companion. */
+  stars: Set<string>;
+};
+
+function presentBody(value: unknown, staged: Staged, where: string): string {
+  if (typeof value !== "string") fail(`${where} must name a body.`);
+  if (value.length > 2 * MAX_BODY_NAME_CHARS || [...value].length > MAX_BODY_NAME_CHARS) {
+    fail(`${where} names a body with more than ${MAX_BODY_NAME_CHARS} characters.`);
+  }
+  if (!staged.bodies.has(value)) {
+    fail(`${where} names ${quote(value)}, which is not in the system then.`);
+  }
+  return value;
+}
+
+function makeRoom(staged: Staged, where: string): void {
+  if (staged.bodies.size >= MAX_BODIES) fail(`${where} would exceed ${MAX_BODIES} bodies.`);
+}
+
+function addBuilder(staged: Staged, base: string, star: boolean): void {
+  const name = builderName(base, staged.bodies);
+  staged.bodies.add(name);
+  staged.builder.add(name);
+  if (star) staged.stars.add(name);
+}
+
 // Track names in replay order. Only the adapter can check physical ranges and encounters.
-function readEdit(value: unknown, bodies: Set<string>, step: number): Edit {
+function readEdit(value: unknown, staged: Staged, step: number, source: number): ScenarioEdit {
   const where = `Edit ${step}`;
   if (!isPlainObject(value)) fail(`${where} must be a JSON object.`);
   const type = ownData(value, "type").value;
+  if (source === 1 && typeof type === "string" && !V1_EDITS.includes(type)) {
+    fail(
+      `${where} has an unknown type for a version 1 scenario. Use setMass, addPlanet or removeBody.`,
+    );
+  }
   switch (type) {
     case "setMass": {
       const edit = record(value, ["type", "name", "massKg"], where);
       return {
         type,
-        name: presentBody(edit.name, bodies, where),
+        name: presentBody(edit.name, staged, where),
         massKg: positive(edit.massKg, `${where}: the mass in kg`),
       };
     }
@@ -120,47 +261,109 @@ function readEdit(value: unknown, bodies: Set<string>, step: number): Edit {
       const edit = record(value, ["type", "orbitM", "massKg"], where);
       const orbitM = positive(edit.orbitM, `${where}: the orbit radius in metres`);
       const massKg = positive(edit.massKg, `${where}: the mass in kg`);
-      if (bodies.has(ADDED_BODY)) fail(`${where} adds a planet, but ${ADDED_BODY} already exists.`);
-      bodies.add(ADDED_BODY);
+      if (staged.preset === EMPTY_PRESET)
+        fail(`${where} adds Nova, which Empty space does not allow.`);
+      if (staged.bodies.has(ADDED_BODY)) {
+        fail(`${where} adds a planet, but ${ADDED_BODY} already exists.`);
+      }
+      makeRoom(staged, where);
+      staged.bodies.add(ADDED_BODY);
       return { type, orbitM, massKg };
     }
     case "removeBody": {
       const edit = record(value, ["type", "name"], where);
-      const name = presentBody(edit.name, bodies, where);
-      if (name === "Sun") fail(`${where} removes the Sun, which must stay.`);
-      if (bodies.size <= 2) fail(`${where} would leave fewer than two bodies.`);
-      bodies.delete(name);
+      const name = presentBody(edit.name, staged, where);
+      // Empty space has no Sun and no minimum (lab.rs remove_body); other presets keep both.
+      if (staged.preset !== EMPTY_PRESET) {
+        if (name === "Sun") fail(`${where} removes the Sun, which must stay.`);
+        if (staged.bodies.size <= 2) fail(`${where} would leave fewer than two bodies.`);
+      }
+      staged.bodies.delete(name);
+      staged.builder.delete(name);
+      staged.stars.delete(name);
       return { type, name };
     }
+    case "addStar": {
+      const edit = record(value, ["type", "kind", "positionM", "velocityMS"], where);
+      const kind = catalogId(edit.kind, STAR_KIND_COUNT, `${where}: the star kind`);
+      const positionM = vector(edit.positionM, `${where}: the position in metres`);
+      const velocityMS = vector(edit.velocityMS, `${where}: the velocity in m/s`);
+      makeRoom(staged, where);
+      addBuilder(staged, STAR_BASE_NAME, true);
+      return { type, kind, positionM, velocityMS };
+    }
+    case "addCompanion": {
+      const edit = record(value, ["type", "kind", "host", "separationM"], where);
+      const kind = catalogId(edit.kind, STAR_KIND_COUNT, `${where}: the star kind`);
+      const host = presentBody(edit.host, staged, where);
+      if (!staged.stars.has(host)) fail(`${where} needs a star added by the builder as its host.`);
+      const separationM = positive(edit.separationM, `${where}: the separation in metres`);
+      makeRoom(staged, where);
+      addBuilder(staged, STAR_BASE_NAME, true);
+      return { type, kind, host, separationM };
+    }
+    case "addBody": {
+      const edit = record(value, ["type", "template", "host", "orbitM", "massKg"], where);
+      if (!("massKg" in edit)) fail(`${where}: the mass in kg must be a number or null.`);
+      const count = TEMPLATE_BASE_NAMES.length;
+      const template = catalogId(edit.template, count, `${where}: the template`);
+      const host = presentBody(edit.host, staged, where);
+      const orbitM = positive(edit.orbitM, `${where}: the orbit radius in metres`);
+      const massKg =
+        edit.massKg === null ? null : positive(edit.massKg, `${where}: the mass in kg`);
+      makeRoom(staged, where);
+      addBuilder(staged, TEMPLATE_BASE_NAMES[template] as string, false);
+      return { type, template, host, orbitM, massKg };
+    }
+    case "setState": {
+      const edit = record(value, ["type", "name", "positionM", "velocityMS"], where);
+      const name = presentBody(edit.name, staged, where);
+      if (staged.preset === EPOCH_PRESET) {
+        fail(`${where} sets a state, which the observed Solar System preset does not allow.`);
+      }
+      if (!staged.builder.has(name))
+        fail(`${where} sets the state of a body not added by the builder.`);
+      const positionM = vector(edit.positionM, `${where}: the position in metres`);
+      const velocityMS = vector(edit.velocityMS, `${where}: the velocity in m/s`);
+      return { type, name, positionM, velocityMS };
+    }
     default:
-      fail(`${where} has an unknown type. Use setMass, addPlanet or removeBody.`);
+      fail(
+        `${where} has an unknown type. Use setMass, addPlanet, removeBody, addStar, ` +
+          "addCompanion, addBody or setState.",
+      );
   }
 }
 
-function readEdits(value: unknown, bodies: Set<string>): Edit[] {
-  if (!Array.isArray(value)) fail("The edits must be a list.");
-  if (value.length > MAX_EDITS) fail(`A scenario can hold at most ${MAX_EDITS} edits.`);
-  if (Object.getPrototypeOf(value) !== Array.prototype) fail("The edits must be a JSON list.");
-  // A JSON array has exactly one own key per entry plus `length`: no holes, no extras.
-  if (Reflect.ownKeys(value).length !== value.length + 1) fail("The edits list is malformed.");
-  const edits: Edit[] = [];
-  for (let index = 0; index < value.length; index++) {
-    const entry = ownData(value, index);
-    if (!entry.found) fail("The edits list is malformed.");
-    edits.push(readEdit(entry.value, bodies, index + 1));
-  }
-  return edits;
+function readEdits(value: unknown, staged: Staged, source: number): ScenarioEdit[] {
+  const tooMany = `A scenario can hold at most ${MAX_EDITS} edits.`;
+  const entries = list(value, "The edits", MAX_EDITS, tooMany);
+  return entries.map((entry, index) => readEdit(entry, staged, index + 1, source));
 }
 
-function readView(value: unknown, bodies: Set<string>): ScenarioView {
-  const fields = record(value, ["selected", "trueScale", "guides"], "The view settings");
+function flag(value: unknown, key: string): boolean {
+  if (typeof value !== "boolean") fail(`The ${key} setting must be true or false.`);
+  return value;
+}
+
+function readView(value: unknown, staged: Staged, source: number): ScenarioView {
+  const keys = ["selected", "trueScale", "guides", ...(source === 1 ? [] : ["overlays"])];
+  const fields = record(value, keys, "The view settings");
   const view: ScenarioView = {};
-  if ("selected" in fields) view.selected = presentBody(fields.selected, bodies, "The selection");
+  if ("selected" in fields) view.selected = presentBody(fields.selected, staged, "The selection");
   for (const key of ["trueScale", "guides"] as const) {
-    if (!(key in fields)) continue;
-    const flag = fields[key];
-    if (typeof flag !== "boolean") fail(`The ${key} setting must be true or false.`);
-    view[key] = flag;
+    if (key in fields) view[key] = flag(fields[key], key);
+  }
+  if ("overlays" in fields) {
+    const overlays = record(fields.overlays, ["hz", "roche", "lagrange"], "The overlay settings");
+    for (const key of ["hz", "roche", "lagrange"]) {
+      if (!(key in overlays)) fail(`The overlay settings are missing ${key}.`);
+    }
+    view.overlays = {
+      hz: flag(overlays.hz, "hz overlay"),
+      roche: flag(overlays.roche, "roche overlay"),
+      lagrange: flag(overlays.lagrange, "lagrange overlay"),
+    };
   }
   return view;
 }
@@ -200,11 +403,11 @@ function readVersion(value: object): number {
 
 /**
  * Upgrade a recipe of an older scenario version to the current one, before strict validation.
- * Version 1 is current, so this is the identity. A future v2 adds `if (version === 1) ...` steps
- * that return a v2-shaped object; validation then only ever sees the current shape.
+ * A v1 recipe is a v2 recipe with `version: 1`, so the upgrade is the identity: validation then
+ * applies the v1 subset (presets 0 and 1, v1 edits, no overlays) and always outputs version 2.
  */
 export function migrate(value: object, version: number): object {
-  if (version === SCENARIO_VERSION) return value;
+  if (version === 1 || version === SCENARIO_VERSION) return value;
   return fail("The scenario version is missing or invalid.");
 }
 
@@ -214,7 +417,8 @@ export function requireScenario(value: unknown): Scenario {
   if (ownData(value, "schema").value !== SCENARIO_SCHEMA) {
     fail("This is not a Space Lab scenario.");
   }
-  const data = record(migrate(value, readVersion(value)), TOP_KEYS, "The scenario");
+  const source = readVersion(value);
+  const data = record(migrate(value, source), TOP_KEYS, "The scenario");
   for (const key of HEADER_KEYS) {
     if (!(key in data)) fail(`The scenario is missing its ${key} field.`);
   }
@@ -231,8 +435,16 @@ export function requireScenario(value: unknown): Scenario {
     fail(`The app version must be 1 to ${MAX_APP_VERSION} printable ASCII characters.`);
   }
   const preset = data.preset;
-  if (preset !== 0 && preset !== 1) fail("The starting preset must be 0 or 1.");
-  const bodies = new Set<string>(PRESET_BODIES[preset]);
+  if (source === 1 && preset !== 0 && preset !== 1) {
+    fail("The starting preset of a version 1 scenario must be 0 or 1.");
+  }
+  if (preset !== 0 && preset !== 1 && preset !== 2) fail("The starting preset must be 0, 1 or 2.");
+  const staged: Staged = {
+    preset,
+    bodies: new Set<string>(PRESET_BODIES[preset]),
+    builder: new Set<string>(),
+    stars: new Set<string>(),
+  };
   const scenario: Scenario = {
     schema: SCENARIO_SCHEMA,
     version: SCENARIO_VERSION,
@@ -240,10 +452,55 @@ export function requireScenario(value: unknown): Scenario {
     createdAt: data.createdAt,
     appVersion,
     preset,
-    edits: readEdits(data.edits, bodies),
+    edits: readEdits(data.edits, staged, source),
   };
-  if ("view" in data) scenario.view = readView(data.view, bodies);
+  if ("view" in data) scenario.view = readView(data.view, staged, source);
   return scenario;
+}
+
+/** One successful step of the UI's edit log: a recipe edit, a preset load, or a reset. */
+export type HistoryEntry =
+  ScenarioEdit | { type: "loadPreset"; preset: number } | { type: "reset" };
+
+export type RecipeHeader = {
+  name: string;
+  createdAt: string;
+  appVersion: string;
+  /** The preset in effect before the first history entry. */
+  preset: number;
+  view?: ScenarioView;
+};
+
+/**
+ * Build a validated v2 recipe from the edit log. Pure: no clock, no storage. `loadPreset`
+ * switches the preset and clears the edits; `reset` clears the edits and keeps the preset.
+ * Pass only edits the worker accepted. Returns the same results as `parseScenario`, e.g. when
+ * more than MAX_EDITS edits remain or a name does not resolve.
+ */
+export function recipeFromHistory(header: RecipeHeader, history: readonly HistoryEntry[]): Result {
+  let preset = header.preset;
+  let edits: ScenarioEdit[] = [];
+  for (const entry of history) {
+    if (entry.type === "loadPreset") {
+      preset = entry.preset;
+      edits = [];
+    } else if (entry.type === "reset") {
+      edits = [];
+    } else {
+      edits.push(entry);
+    }
+  }
+  const recipe: Record<string, unknown> = {
+    schema: SCENARIO_SCHEMA,
+    version: SCENARIO_VERSION,
+    name: header.name,
+    createdAt: header.createdAt,
+    appVersion: header.appVersion,
+    preset,
+    edits,
+  };
+  if (header.view !== undefined) recipe.view = header.view;
+  return parseScenario(recipe);
 }
 
 /** Validate an untrusted value without throwing. */

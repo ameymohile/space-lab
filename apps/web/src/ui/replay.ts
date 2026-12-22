@@ -3,7 +3,7 @@
 // after the previous step's rebuilt snapshot has landed. The first rejected step stops replay;
 // the run then holds the steps before it, which the worker has already validated.
 import type { Snapshot } from "../model";
-import type { Edit, Scenario } from "../persistence/scenario";
+import type { Edit, Scenario, ScenarioEdit } from "../persistence/scenario";
 import type { Preset } from "../sim/protocol";
 import type { EditResult } from "./useSim";
 
@@ -24,7 +24,7 @@ export type ReplayOutcome =
 /** Total worker steps for a recipe: the preset, then every edit. */
 export const replaySteps = (scenario: Scenario): number => 1 + scenario.edits.length;
 
-export function describeEdit(edit: Edit): string {
+export function describeEdit(edit: ScenarioEdit): string {
   switch (edit.type) {
     case "setMass":
       return `change ${edit.name}'s mass`;
@@ -32,6 +32,14 @@ export function describeEdit(edit: Edit): string {
       return "add Nova";
     case "removeBody":
       return `remove ${edit.name}`;
+    case "addStar":
+      return "add a star";
+    case "addCompanion":
+      return `add a companion star to ${edit.host}`;
+    case "addBody":
+      return `add a body around ${edit.host}`;
+    case "setState":
+      return `place ${edit.name}`;
   }
 }
 

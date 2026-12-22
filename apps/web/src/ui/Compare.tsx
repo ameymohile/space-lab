@@ -1,5 +1,5 @@
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from "react";
-import type { Body } from "../model";
+import type { Body, Vec3 } from "../model";
 import {
   AU_M,
   distanceBetween,
@@ -22,8 +22,9 @@ export type BodyRow = {
   name: string;
   generated: boolean;
   /**
-   * TASK-0101: center-to-center distance in AU from `reference`, the top of the body's host chain;
-   * null for a body with no host.
+   * TASK-0101: center-to-center distance in AU from `reference`, the top of the body's host chain,
+   * or from a star pair's centre of mass when the chain reaches a pair host (TASK-0110); null for
+   * a body with no host.
    */
   distanceAu: number | null;
   reference: string | null;
@@ -33,13 +34,69 @@ export type BodyRow = {
   massKg: number;
   /** TASK-0101: mass in the body's own unit, M☉ for stars and black holes, M⊕ otherwise. */
   mass: { value: number; symbol: "M☉" | "M⊕"; words: string };
-  /** TASK-0031: osculating period about the host in days; null without a host or if unbound. */
+  /** TASK-0031: osculating period about the host (or pair) in days; null without one or if unbound. */
   periodDays: number | null;
 };
 
+/** What distances are measured from: one body, or a star pair's centre of mass (wasm-v1.16). */
+export type Reference = {
+  /** "the Sun", "Star 1", or "Star 1 and Star 2 (both stars)". */
+  name: string;
+  /** The body, or the pair's barycentre, in the snapshot frame. */
+  positionM: Vec3;
+  /** The single reference body; null for a pair. */
+  body: Body | null;
+  /** The two stars when the reference is a pair's centre of mass. */
+  pair: readonly [Body, Body] | null;
+};
+
+/** "Star 1 and Star 2 (both stars)": how the UI names a pair host (TASK-0110). */
+export const pairName = (a: Body, b: Body) => `${a.name} and ${b.name} (both stars)`;
+
+/** The pair host of `body` as two bodies, or null (wasm-v1.16 `derived.pair`). */
+export function pairOf(
+  bodies: readonly Body[],
+  body: Body | undefined,
+): readonly [Body, Body] | null {
+  const pair = body?.derived.pair ?? null;
+  const a = pair ? bodies[pair[0]] : undefined;
+  const b = pair ? bodies[pair[1]] : undefined;
+  return a && b ? [a, b] : null;
+}
+
+/**
+ * TASK-0101's reference, following the TASK-0110 pair host: walk the host chain (wasm-v1.5) to
+ * its top, but stop at the first body that orbits a star pair and measure from that pair's centre
+ * of mass (mass-weighted mean of the two stars' snapshot positions; display only). A moon of a
+ * circumbinary planet is therefore measured from the pair too. Null without any host.
+ */
+export function hostReference(bodies: readonly Body[], index: number): Reference | null {
+  const seen = new Set<number>();
+  let at = index;
+  for (;;) {
+    seen.add(at);
+    const pair = pairOf(bodies, bodies[at]);
+    if (pair) {
+      const [a, b] = pair;
+      const m = a.massKg + b.massKg;
+      const positionM = a.positionM.map(
+        (x, k) => (a.massKg * x + b.massKg * (b.positionM[k] as number)) / m,
+      ) as unknown as Vec3;
+      return { name: pairName(a, b), positionM, body: null, pair };
+    }
+    const up = bodies[at]?.derived.host ?? null;
+    if (up === null || seen.has(up) || !bodies[up]) break;
+    at = up;
+  }
+  if (at === index) return null;
+  // Same top-of-chain body as format.ts referenceBody when no pair is involved.
+  const top = referenceBody(bodies, index) ?? (bodies[at] as Body);
+  return { name: referenceName(top), positionM: top.positionM, body: top, pair: null };
+}
+
 export function compareRow(bodies: readonly Body[], index: number): BodyRow {
   const body = bodies[index] as Body;
-  const reference = referenceBody(bodies, index);
+  const reference = hostReference(bodies, index);
   const from = reference ? distanceBetween(body.positionM, reference.positionM) : null;
   const speed = norm(body.velocityMS);
   return {
@@ -47,7 +104,7 @@ export function compareRow(bodies: readonly Body[], index: number): BodyRow {
     name: body.name,
     generated: body.generated,
     distanceAu: isNum(from) ? from / AU_M : null,
-    reference: reference ? referenceName(reference) : null,
+    reference: reference ? reference.name : null,
     speedKmS: isNum(speed) ? speed / 1000 : null,
     massKg: body.massKg,
     mass: relativeMass(body),

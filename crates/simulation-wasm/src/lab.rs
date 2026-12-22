@@ -1544,10 +1544,24 @@ impl Lab {
         let body = &states[index];
         let star = matches!(entry.origin.kind(), Kind::Star | Kind::BlackHole);
         match field {
-            0 => hill_host(&states, index).map_or(f64::NAN, |h| h as f64),
-            1..=3 => hill_host(&states, index)
-                .and_then(|h| orbit(body, &states[h]))
-                .map_or(f64::NAN, |(a, e, p)| [a, e, p][(field - 1) as usize]),
+            0..=3 | 10 | 11 => {
+                let host = hill_host(&states, index);
+                // wasm-v1.16: a body outside a bound star pair and bound to
+                // it orbits the pair; field 0 is then the sentinel −1.
+                let pair = host.and_then(|h| self.pair_host(&states, index, h));
+                let elements = || match pair {
+                    Some((i, j)) => orbit(body, &pair_body(&states[i], &states[j])),
+                    None => host.and_then(|h| orbit(body, &states[h])),
+                };
+                match (field, pair) {
+                    (0, Some(_)) => PAIR_HOST,
+                    (0, None) => host.map_or(f64::NAN, |h| h as f64),
+                    (10, Some((i, _))) => i as f64,
+                    (11, Some((_, j))) => j as f64,
+                    (10 | 11, None) => f64::NAN,
+                    _ => elements().map_or(f64::NAN, |(a, e, p)| [a, e, p][(field - 1) as usize]),
+                }
+            }
             4 if !star => self
                 .equilibrium_temperature(&states, index)
                 .unwrap_or(f64::NAN),
@@ -1568,6 +1582,33 @@ impl Lab {
             9 if !star => entry.origin.albedo(),
             _ => f64::NAN,
         }
+    }
+
+    /// wasm-v1.16 pair host. `host` is the v1.5 Hill host of `index`. The
+    /// pair is `host` and its nearest other star or black hole `c` (not the
+    /// body itself) when all of these hold: the two stars are bound to each
+    /// other; the body is farther than their separation from both `host` and
+    /// their barycentre (it is outside the pair, not on an S-type orbit); and
+    /// its two-body energy about the barycentre, with μ = G(m + M₁ + M₂), is
+    /// negative. Returns the two indices in ascending order.
+    fn pair_host(&self, states: &[Body], index: usize, host: usize) -> Option<(usize, usize)> {
+        let starlike =
+            |j: usize| matches!(self.entries[j].origin.kind(), Kind::Star | Kind::BlackHole);
+        if !starlike(host) {
+            return None;
+        }
+        let distance = |a: &Body, b: &Body| norm(difference(a.position_m, b.position_m));
+        let companion = (0..states.len())
+            .filter(|&j| j != host && j != index && starlike(j))
+            .min_by(|&a, &b| {
+                distance(&states[a], &states[host]).total_cmp(&distance(&states[b], &states[host]))
+            })?;
+        let (h, c, body) = (&states[host], &states[companion], &states[index]);
+        let separation = distance(h, c);
+        let centre = pair_body(h, c);
+        let outside = distance(body, h) > separation && distance(body, &centre) > separation;
+        (outside && orbit(c, h).is_some() && orbit(body, &centre).is_some())
+            .then(|| (host.min(companion), host.max(companion)))
     }
 
     /// Both total flux and the brightest star require every stellar luminosity.
@@ -1780,6 +1821,26 @@ fn hill_host(states: &[Body], index: usize) -> Option<usize> {
         }
     }
     host[index]
+}
+
+/// wasm-v1.16 field 0 value when the host is a star pair (fields 10, 11).
+/// Outside every older consumer's valid host range [0, n), so an older UI
+/// rejects the snapshot instead of naming one star as the host.
+const PAIR_HOST: f64 = -1.0;
+
+/// A point mass at the barycentre of `a` and `b` with their combined mass and
+/// barycentric velocity (radius unused).
+fn pair_body(a: &Body, b: &Body) -> Body {
+    let m = a.mass_kg + b.mass_kg;
+    let mean = |x: [f64; 3], y: [f64; 3]| {
+        std::array::from_fn(|k| (a.mass_kg * x[k] + b.mass_kg * y[k]) / m)
+    };
+    Body {
+        mass_kg: m,
+        radius_m: a.radius_m.max(b.radius_m),
+        position_m: mean(a.position_m, b.position_m),
+        velocity_m_s: mean(a.velocity_m_s, b.velocity_m_s),
+    }
 }
 
 /// Osculating two-body (a, e, P) of `body` relative to `host` with

@@ -72,8 +72,8 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
 - `lab_template_count() -> u32`, `lab_template_name_ptr/len(t)`, `lab_star_kind_count() -> u32`, `lab_star_kind_name_ptr/len(k)`.
 - `lab_body(index, field)` adds field 10, body kind (0 star, 1 planet, 2 moon, 3 small body, 4 black hole), and field 11, the template or star-kind id (NaN if none).
 - `lab_derived(index: u32, field: u32) -> f64` gives display-only diagnostics computed from the current state:
-  - 0: the host index (the v1.5 Hill-sphere rule, which replaced v1.3's "largest acceleration"; NaN for the dominant body).
-  - 1, 2, 3: the osculating semi-major axis (m), eccentricity, and period (s) relative to that host (NaN if unbound).
+  - 0: the host index (the v1.5 Hill-sphere rule, which replaced v1.3's "largest acceleration"; NaN for the dominant body; −1 for a star pair from v1.16).
+  - 1, 2, 3: the osculating semi-major axis (m), eccentricity, and period (s) relative to that host (NaN if unbound; about the pair's barycentre from v1.16).
   - 4: the equilibrium temperature (K), summing the flux from all stars at the current distances, with A = the template albedo (default 0.3) and f = 1/4.
   - 5: habitable-zone status relative to the brightest star: −1 too hot, 0 within, 1 too cold, NaN if not applicable (T_eff outside 2600–7200 K, or the body is a star).
   - 6, 7: luminosity (W) and T_eff (K) for stars (NaN for others).
@@ -205,3 +205,26 @@ TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset 
 
 ## Clarification: input frame for set_state and add_star (accepted 2026-12-22, TASK-0107)
 Positions and velocities passed to `lab_set_state` and `lab_add_star` are in the current snapshot frame (barycentric, as every snapshot reports) under every preset. The engine converts them to its stored frame. Before TASK-0107, preset 0 and 1 stored them unconverted, so placements landed off by the barycentre offset (up to ~1e9 m). Saved scenarios with such edits now replay to the point the learner picked; Empty-space saves and all golden fixtures are unchanged bit for bit.
+
+## v1.16 pair host for circumbinary bodies (accepted in principle 2026-12-22; TASK-0110, from the TASK-0103 proposal)
+`lab_derived` keeps its field layout. It changes field 0 and fields 1–3 in one case and adds fields 10 and 11. Every other body, field and export is unchanged bit for bit. The golden fixtures and all earlier tests pass unchanged. `lab_derived` is display only and never feeds back into the state.
+
+- **When the host is a pair.** Let h be the body's v1.5 Hill host. Let c be the star or black hole (`lab_body` field 10 ∈ {0, 4}) nearest to h, other than h and the body itself. The body orbits the pair {h, c} when all of these hold:
+  1. h is a star or black hole.
+  2. h and c are bound to each other: their two-body energy is negative.
+  3. The body is outside the pair: it is farther than the h–c separation from both h and the pair's barycentre. This rules out S-type orbits.
+  4. The body's two-body energy about the barycentre is negative, with μ = G(m + M_h + M_c).
+
+  Otherwise v1.5 applies unchanged. That covers an unbound body (field 0 is its Hill host, fields 1–3 are NaN) and every body when fewer than two stars exist.
+- **Field 0** is **−1**, the pair sentinel. NaN still means only "the dominant body".
+- **Fields 1, 2, 3** are the osculating a, e and P about the pair's barycentre (the mass-weighted position and velocity of h and c), with μ = G(m + M_h + M_c). They are NaN when the body is unbound, as before.
+- **Fields 10, 11** are the two star indices, lower first. They are NaN unless field 0 is −1. Fields 12 and above are NaN.
+- **Why −1, not NaN.** NaN already means "dominant body, no host". A pre-v1.16 reader would therefore say "None: this is the dominant body" and show a barycentric a and P with no host named. −1 is outside every older reader's accepted host range (abi.ts validates an integer in [0, n)). An older UI rejects the snapshot visibly instead of naming one star as the host or misdescribing the body. It fails safe and never mislabels.
+- **Worker mapping (abi.ts).** `Body.derived` gains `pair: [i, j] | null`. For a pair host, `derived.host` is `null` and `pair` is set. The validator requires two distinct star or black-hole indices in ascending order, with `host === null`. A missing `pair` reads as null.
+  - Consumers that read only `derived.host` see "no host". Overlays skip Roche and Lagrange pairs, and scene scaling falls back to its heuristic. None of them names a wrong star.
+  - Readout, Compare and the builder's "Bodies you added" name the host "Star 1 and Star 2 (both stars)".
+  - The TASK-0101 host-chain distance stops at the first pair host and measures from the pair's barycentre. A moon of a circumbinary planet is measured from the pair.
+  - **worker-v1 clarification (TASK-0028) to amend:** "`derived.host === null` means no host" becomes "no single host: the dominant body, or a pair host when `derived.pair` is set".
+- **Classification: approximation.** The two stars are treated as one point mass, which is good to order (a_bin/r)². The run itself stays the engine's exact N-body.
+- **Real value** (`crates/simulation-wasm/tests/circumbinary.rs`). Take two ZAMS Sun-like stars 1 au apart and a super-Earth on a circular orbit 4 au from their barycentre. Then field 0 = −1, fields 10 and 11 = 0 and 1, a = 4 au (relative error 1e-9), and P = 2π√(a³/μ) ≈ 2,066 d. Before v1.16, this placement read as unbound about Star 1 (fields 1–3 NaN, "not bound to a host" in the builder list). TASK-0103 saw "Star 1, a 6.02 au, period 5,389 d" for its own case.
+- **Known edge.** About 1–1.5 separations from the pair, condition 3 or the Hill rule can flip the host between a single star and the pair with orbital phase. Holman & Wiegert (1999) put stable circumbinary orbits beyond about 2–4 separations, where the host is steady. By the same rule, the outer star of a hierarchical triple is reported as orbiting the inner pair.

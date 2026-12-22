@@ -330,7 +330,7 @@ const FIELD = {
   msLifetime: 14,
 } as const;
 
-/** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5, field 9 albedo from TASK-0034). */
+/** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5, field 9 albedo from TASK-0034, 10-11 v1.16). */
 const DERIVED = {
   host: 0,
   semiMajorAxis: 1,
@@ -342,7 +342,11 @@ const DERIVED = {
   teff: 7,
   provenance: 8,
   albedo: 9,
+  pairFirst: 10,
+  pairSecond: 11,
 } as const;
+/** wasm-v1.16: `lab_derived` field 0 when the host is a pair of stars (fields 10, 11). */
+const PAIR_HOST = -1;
 
 /** `lab_body` field 10, in order. */
 const KINDS: readonly BodyKind[] = ["star", "planet", "moon", "small", "blackHole"];
@@ -484,8 +488,15 @@ export function createLab(x: LabExports): Lab {
   const derivedValues = (index: number): DerivedValues => {
     const host = derived(index, DERIVED.host);
     const habitable = derived(index, DERIVED.habitable);
+    // wasm-v1.16: the pair sentinel becomes host null plus the two star indices. Any other value,
+    // or a sentinel with bad indices, is kept so the snapshot fails validation.
+    const pair: readonly [number, number] | null =
+      host === PAIR_HOST
+        ? [derived(index, DERIVED.pairFirst), derived(index, DERIVED.pairSecond)]
+        : null;
     return {
-      host: Number.isNaN(host) ? null : host,
+      host: Number.isNaN(host) || pair !== null ? null : host,
+      pair,
       semiMajorAxisM: orNull(derived(index, DERIVED.semiMajorAxis)),
       eccentricity: orNull(derived(index, DERIVED.eccentricity)),
       periodS: orNull(derived(index, DERIVED.period)),
@@ -842,9 +853,30 @@ const nullOrFinite = (v: number | null): boolean => v === null || Number.isFinit
 const nullOrPositive = (v: number | null): boolean => v === null || (Number.isFinite(v) && v > 0);
 
 /**
+ * wasm-v1.16: a pair host is two distinct, ascending star (or black hole) indices, and then the
+ * single host is null. A missing `pair` (a pre-v1.16 snapshot or a test double) reads as null.
+ */
+function validPair(d: DerivedValues, bodies: readonly Body[]): boolean {
+  const pair = d.pair ?? null;
+  if (pair === null) return true;
+  const starlike = (i: number) =>
+    Number.isInteger(i) &&
+    i >= 0 &&
+    i < bodies.length &&
+    (bodies[i]?.kind === "star" || bodies[i]?.kind === "blackHole");
+  return (
+    d.host === null &&
+    pair.length === 2 &&
+    starlike(pair[0]) &&
+    starlike(pair[1]) &&
+    pair[0] < pair[1]
+  );
+}
+
+/**
  * True when the snapshot is usable: 0–16 bodies (at least 2 when runnable), every state value
  * finite, masses and radii positive, elapsed time non-negative, catalog mass null or positive
- * finite, a known kind, and derived values in their domains. Energy drift must be finite while
+ * finite, a known kind, and derived values in their domains (including the v1.16 pair host). Energy drift must be finite while
  * runnable (NaN is allowed only when not runnable); momentum and angular drift may be NaN (an
  * undefined ratio) but never infinite.
  */
@@ -886,6 +918,7 @@ export function isValidSnapshot(s: Snapshot): boolean {
         (b.endState === null || END_STATES.includes(b.endState)) &&
         (b.derived.host === null ||
           (Number.isInteger(b.derived.host) && b.derived.host >= 0 && b.derived.host < n)) &&
+        validPair(b.derived, s.bodies) &&
         nullOrFinite(b.derived.semiMajorAxisM) &&
         nullOrFinite(b.derived.eccentricity) &&
         nullOrFinite(b.derived.periodS) &&

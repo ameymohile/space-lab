@@ -1176,6 +1176,7 @@ test("v1.3: every body carries kind, stellar values and derived values (NaN beco
   assert.equal(sun.stellarProvenance, "observed");
   assert.deepEqual(sun.derived, {
     host: null,
+    pair: null, // wasm-v1.16: no pair host
     semiMajorAxisM: null,
     eccentricity: null,
     periodS: null,
@@ -1189,6 +1190,7 @@ test("v1.3: every body carries kind, stellar values and derived values (NaN beco
   assert.equal(earth.stellarProvenance, null);
   assert.deepEqual(earth.derived, {
     host: 0,
+    pair: null,
     semiMajorAxisM: AU,
     eccentricity: 0,
     periodS: 3.15e7,

@@ -29,6 +29,7 @@ import {
   sTypeWarning,
   unboundAnnouncement,
 } from "./builderFlow";
+import { pairName, pairOf } from "./Compare";
 import type { Gate } from "./Editors";
 import {
   AU_M,
@@ -694,7 +695,13 @@ function BuiltList({ bodies }: { bodies: readonly Body[] }) {
       </p>
       <ul aria-labelledby="built-h">
         {built.map((b) => {
-          const host = b.derived.host === null ? null : bodies[b.derived.host]?.name;
+          // wasm-v1.16: a circumbinary body's host is the pair, named for both stars.
+          const pair = pairOf(bodies, b);
+          const host = pair
+            ? pairName(pair[0], pair[1])
+            : b.derived.host === null
+              ? null
+              : bodies[b.derived.host]?.name;
           const period = b.derived.periodS;
           return (
             <li key={b.name}>
@@ -706,7 +713,10 @@ function BuiltList({ bodies }: { bodies: readonly Body[] }) {
           );
         })}
       </ul>
-      <p className="hint">Osculating values from the current state, relative to the host.</p>
+      <p className="hint">
+        Osculating values from the current state, relative to the host (for both stars, their centre
+        of mass and combined mass).
+      </p>
     </div>
   );
 }

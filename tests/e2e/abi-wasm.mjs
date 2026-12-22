@@ -399,6 +399,65 @@ test("v1.3: a Sun-like star plus a super-Earth is runnable with plausible derive
   assert.deepEqual(lab.step(24).outcome, { ok: true });
 });
 
+test("v1.16: a circumbinary planet reports the pair as host; an older reader fails safe", async () => {
+  const { lab, raw } = await ready();
+  lab.loadPreset(EMPTY);
+  assert.deepEqual(lab.addStar(1, [0, 0, 0], [0, 0, 0]), { ok: true });
+  assert.deepEqual(lab.addCompanion(1, 0, AU), { ok: true });
+  assert.deepEqual(lab.addBody(10, 0, 0.3 * AU, null), { ok: true });
+  // TASK-0103's placeCircumbinary, by hand: 4 au from the barycentre, circular about M1 + M2 + m.
+  const [s0, s1, p] = lab.snapshot().bodies;
+  const m = s0.massKg + s1.massKg;
+  const mean = (k, key) => (s0.massKg * s0[key][k] + s1.massKg * s1[key][k]) / m;
+  const [dx, dy] = [s1.positionM[0] - s0.positionM[0], s1.positionM[1] - s0.positionM[1]];
+  const n = Math.hypot(dx, dy);
+  const sense = Math.sign(
+    dx * (s1.velocityMS[1] - s0.velocityMS[1]) - dy * (s1.velocityMS[0] - s0.velocityMS[0]),
+  );
+  const [ux, uy] = [(-sense * dy) / n, (sense * dx) / n];
+  const r = 4 * AU;
+  const v = Math.sqrt((6.6743e-11 * (m + p.massKg)) / r);
+  const placed = lab.setState(
+    2,
+    [mean(0, "positionM") + r * ux, mean(1, "positionM") + r * uy, mean(2, "positionM")],
+    [
+      mean(0, "velocityMS") - sense * v * uy,
+      mean(1, "velocityMS") + sense * v * ux,
+      mean(2, "velocityMS"),
+    ],
+  );
+  assert.deepEqual(placed, { ok: true });
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  const planet = s.bodies[2];
+  assert.equal(planet.derived.host, null);
+  assert.deepEqual(planet.derived.pair, [0, 1]);
+  near(planet.derived.semiMajorAxisM, r, 1e-9, "a about the barycentre");
+  const period = 2 * Math.PI * Math.sqrt(r ** 3 / (6.6743e-11 * (m + planet.massKg)));
+  near(planet.derived.periodS, period, 1e-4, "period from the combined mass");
+  assert.equal(s.bodies[0].derived.pair, null);
+  assert.equal(s.bodies[1].derived.host, 0);
+  // The raw encoding: field 0 is the sentinel −1, fields 10 and 11 the stars.
+  assert.equal(raw.lab_derived(2, 0), -1);
+  assert.deepEqual([raw.lab_derived(2, 10), raw.lab_derived(2, 11)], [0, 1]);
+  // A pre-v1.16 reader maps field 0 as `NaN ? null : value` and has no `pair`: host −1 is outside
+  // [0, n), so its validator rejects the snapshot instead of naming one star as the host.
+  const { pair: _ignored, ...old } = planet.derived;
+  const olderReader = {
+    ...s,
+    bodies: s.bodies.map((b, i) => (i === 2 ? { ...b, derived: { ...old, host: -1 } } : b)),
+  };
+  assert.equal(isValidSnapshot(olderReader), false);
+  // A pair must name two distinct stars, with no single host alongside it.
+  const bad = (derived) => ({
+    ...s,
+    bodies: s.bodies.map((b, i) => (i === 2 ? { ...b, derived } : b)),
+  });
+  assert.equal(isValidSnapshot(bad({ ...planet.derived, pair: [0, 2] })), false);
+  assert.equal(isValidSnapshot(bad({ ...planet.derived, pair: [1, 0] })), false);
+  assert.equal(isValidSnapshot(bad({ ...planet.derived, host: 0 })), false);
+});
+
 test("v1.3: derived values for Earth and the Moon in the Horizons preset are plausible", async () => {
   const { lab } = await ready();
   lab.loadPreset(1);

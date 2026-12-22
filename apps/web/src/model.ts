@@ -36,8 +36,18 @@ export type Body = Readonly<{
  * Never fed back into the simulation.
  */
 export type DerivedValues = Readonly<{
-  host: number | null; // index of the host body (Hill-sphere rule, wasm-v1.5); null for the dominant body
-  semiMajorAxisM: number | null; // osculating, relative to the host; null if unbound
+  /**
+   * Index of the host body (Hill-sphere rule, wasm-v1.5). Null for the dominant body, and for a
+   * body that orbits a pair of stars (then `pair` is set; wasm-v1.16).
+   */
+  host: number | null;
+  /**
+   * wasm-v1.16: the two star indices (ascending) when the body orbits both stars of a bound pair;
+   * the orbit values below are then about the pair's barycentre with their combined mass. Null
+   * otherwise. Absent in snapshots from before v1.16, which consumers read as null.
+   */
+  pair: readonly [number, number] | null;
+  semiMajorAxisM: number | null; // osculating, relative to the host (or pair); null if unbound
   eccentricity: number | null;
   periodS: number | null;
   equilibriumK: number | null; // summed flux from all stars, template albedo, f = 1/4; null for stars

@@ -253,6 +253,63 @@ export async function runBuilderTests({ browser, url, step }) {
       },
     );
 
+    await step(
+      "builder: a circumbinary body names both stars as host, with barycentric a, period and distance (TASK-0110)",
+      async () => {
+        // Same system as the step above, still on the page after its Undo: place again.
+        await button("Add a planet, moon or small body…").click();
+        await page.getByLabel("Body", { exact: true }).selectOption({ label: "Earth" });
+        await page
+          .getByLabel("Orbits", { exact: true })
+          .selectOption({ label: "Both stars (circumbinary)" });
+        await button(/^Place on circular orbit at 4 au/).click();
+        await waitLive(/Earth 1 placed on a circular orbit 4 au from the centre of mass/);
+        await page.locator("#body-Earth-1").waitFor();
+        // "Bodies you added": the pair, a ≈ 4 au and P ≈ √(4³/2) yr ≈ 2,066 d, not 6 au / 5,389 d.
+        const built = page.locator(".build-built li", { hasText: "Earth 1" });
+        await built.waitFor();
+        const line = (await built.innerText()).replace(/\s+/g, " ");
+        const m =
+          /orbits Star 1 and Star 2 \(both stars\), a ([\d.]+) au, period ([\d,.]+) days/.exec(
+            line,
+          );
+        assert(m, `built list: ${line}`);
+        const a = Number(m[1]);
+        const days = Number(m[2].replace(/,/g, ""));
+        assert(Math.abs(a - 4) < 0.01, `a ${a} au`);
+        assert(Math.abs(days - 2066) < 15, `period ${days} days`);
+        // Readout: host and distance follow the pair.
+        await page.locator("#body-Earth-1").check();
+        await page.locator("#body-heading", { hasText: "Earth 1" }).waitFor();
+        const host = page.locator(".fact", { has: page.locator("dt", { hasText: /^Host/ }) });
+        const hostText = await host.first().innerText();
+        assert(/Star 1 and Star 2 \(both stars\)/.test(hostText), `host: ${hostText}`);
+        const dist = page.locator("dl.facts .fact", {
+          has: page.locator("dt", { hasText: "Distance from Star 1 and Star 2 (both stars) now" }),
+        });
+        const distText = (await dist.first().innerText()).replace(/\s+/g, " ");
+        const au = Number(/([\d.]+) AU/.exec(distText)?.[1]);
+        assert(Math.abs(au - 4) < 0.01, `distance: ${distText}`);
+        assert(/from their centre of mass/.test(distText), `distance note: ${distText}`);
+        const period = await page
+          .locator(".fact", { has: page.locator("dt", { hasText: /^Orbital period/ }) })
+          .first()
+          .innerText();
+        assert(/around Star 1 and Star 2 \(both stars\)/.test(period), `period: ${period}`);
+        // Compare: the same barycentric distance and reference.
+        await page.getByText("Compare all bodies", { exact: true }).click();
+        const table = page.getByRole("table", { name: /bodies side by side/i });
+        await table.waitFor({ state: "visible" });
+        const cells = await table
+          .locator("tbody tr", { has: page.getByRole("button", { name: /^Earth 1\b/ }) })
+          .locator("td")
+          .allInnerTexts();
+        const joined = cells.join(" | ");
+        assert(/\b4\.00\d\b/.test(joined), `compare row: ${joined}`);
+        assert(/Star 1 and Star 2 \(both stars\)/.test(joined), `compare reference: ${joined}`);
+      },
+    );
+
     await step("builder: no console errors", async () => {
       assert(errors.length === 0, errors.join(" | "));
     });

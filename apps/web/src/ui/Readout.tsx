@@ -2,6 +2,7 @@ import { type ReactNode, useRef } from "react";
 import { kopparapu2014 } from "../education/sources";
 import type { Body, Snapshot } from "../model";
 import { Sci, Tag } from "./bits";
+import { hostReference, pairName, pairOf } from "./Compare";
 import { FieldHelp } from "./FieldHelp";
 import {
   AU_M,
@@ -15,8 +16,6 @@ import {
   norm,
   orbitSource,
   radiusSource,
-  referenceBody,
-  referenceName,
   relativeMass,
   SECONDS_PER_DAY,
   SYSTEM_MASS_BODIES,
@@ -40,8 +39,9 @@ export function Readout({
 }) {
   const systemMass = epoch && !body.generated && SYSTEM_MASS_BODIES.has(body.name);
   // H2: distances are measured from the top of the host chain, named, and hidden without a host.
-  const reference = referenceBody(bodies, bodies.indexOf(body));
-  const refName = reference ? referenceName(reference) : null;
+  // TASK-0110: a chain that reaches a star pair is measured from the pair's centre of mass.
+  const reference = hostReference(bodies, bodies.indexOf(body));
+  const refName = reference ? reference.name : null;
   const fromRef = reference ? distanceBetween(body.positionM, reference.positionM) : null;
   const edited = !body.generated && isNum(body.catalogMassKg) && body.massKg !== body.catalogMassKg;
   const relative = relativeMass(body);
@@ -139,9 +139,11 @@ export function Readout({
             <span className="num">{fixed(isNum(fromRef) ? fromRef / AU_M : null, 4)}</span> AU
             <span className="sub">
               <span className="num">{fixed(isNum(fromRef) ? fromRef / 1000 : null, 0)}</span> km,
-              center to center.
-              {reference.name !== "Sun" &&
-                ` ${reference.name} is the top of this body's host chain (see Host under Orbit).`}
+              {reference.pair ? " from their centre of mass." : " center to center."}
+              {reference.pair
+                ? ` This body's host chain ends at ${reference.name} (see Host under Orbit).`
+                : reference.body?.name !== "Sun" &&
+                  ` ${reference.body?.name} is the top of this body's host chain (see Host under Orbit).`}
             </span>
           </dd>
         </div>
@@ -363,7 +365,10 @@ export function DerivedFacts({
   starAge?: ReactNode;
 }) {
   const d = body.derived;
+  const pair = pairOf(bodies, body);
   const host = d.host === null ? null : (bodies[d.host] ?? null);
+  // wasm-v1.16: a pair host is named for both stars; the orbit values are about their barycentre.
+  const hostName = pair ? pairName(pair[0], pair[1]) : (host?.name ?? null);
   const stars = bodies.filter((b) => b.kind === "star");
   const missingStarlight =
     stars.length === 0
@@ -377,9 +382,9 @@ export function DerivedFacts({
   );
   const periodDays = isNum(d.periodS) ? d.periodS / SECONDS_PER_DAY : null;
   const orbitMissing =
-    host === null
+    hostName === null
       ? "No host: nothing more massive holds this body, so it has no orbit of its own here."
-      : `Unbound: it is moving faster than escape speed relative to ${host.name}, so there is no ellipse.`;
+      : `Unbound: it is moving faster than escape speed relative to ${hostName}, so there is no ellipse.`;
   const osculating = "Osculating, simulated";
 
   return (
@@ -397,7 +402,15 @@ export function DerivedFacts({
               Host <Label text="Approximation" />
             </dt>
             <dd>
-              {host ? (
+              {pair ? (
+                <>
+                  {hostName}
+                  <span className="sub">
+                    No single star holds it: it is outside the pair and bound to both, so its orbit
+                    is about their centre of mass with their combined mass.
+                  </span>
+                </>
+              ) : host ? (
                 <>
                   {host.name}
                   <span className="sub">
@@ -433,7 +446,7 @@ export function DerivedFacts({
               <FieldHelp field="eccentricity" label="eccentricity" />
             </dt>
             <dd>
-              {isNum(d.eccentricity) && host ? (
+              {isNum(d.eccentricity) && hostName ? (
                 <span className="num">{fixed(d.eccentricity, 4)}</span>
               ) : (
                 <Missing why={orbitMissing} />
@@ -451,7 +464,7 @@ export function DerivedFacts({
                   <span className="num">{significant(periodDays, 4, true)}</span> days
                   <span className="sub">
                     <span className="num">{significant(periodDays / DAYS_PER_YEAR, 4, true)}</span>{" "}
-                    years of 365.25 days{host ? `, around ${host.name}` : ""}
+                    years of 365.25 days{hostName ? `, around ${hostName}` : ""}
                   </span>
                 </>
               ) : (

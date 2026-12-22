@@ -202,3 +202,6 @@ TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset 
 
 ## v1.15 Kerr image (accepted 2026-12-22, TASK-0081)
 `kerr_ray(gm, spin, inclination_rad, alpha_m, beta_m, disk_in_m, disk_out_m, field)`, stateless apart from a one-entry cache of the last inputs. Specified in [kerr-image-v1](kerr-image-v1.md), including its clarifications.
+
+## Clarification: input frame for set_state and add_star (accepted 2026-12-22, TASK-0107)
+Positions and velocities passed to `lab_set_state` and `lab_add_star` are in the current snapshot frame (barycentric, as every snapshot reports) under every preset. The engine converts them to its stored frame. Before TASK-0107, preset 0 and 1 stored them unconverted, so placements landed off by the barycentre offset (up to ~1e9 m). Saved scenarios with such edits now replay to the point the learner picked; Empty-space saves and all golden fixtures are unchanged bit for bit.

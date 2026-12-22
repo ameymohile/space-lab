@@ -48,3 +48,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated 0029–0035; gates 14/14 with --require-browser at 2082b9f.
 - Running: TASK-0036 relativity crate (M4a), TASK-0037 HCI audit (review), TASK-0038 star age UI + scenario v2 save/replay, TASK-0039 scene fixes (placement keys, overlay orbital plane, controlled overlay state).
 - Known: overlays previously drawn parallel to z = 0 (0039 fixes); a ui-state delay test flaked once in six runs (watch).
+
+## Update (after TASK-0038)
+- Integrated: 0036 relativity crate, 0037 HCI-M1b review, 0038 star age UI and scenario v2 save/replay (agent gate 14/14), 0039 scene fixes.
+- Running: 0040 viewport a11y, 0041 relativity adapter (wasm-v1.8, ADR-0003), 0042 black hole lab page (#/relativity), 0043 lab_replace_star, 0044 "What if?" experiments, 0045 panel a11y.
+- Gap found: the brief's "What if?" experiments had not been built (now 0043/0044).

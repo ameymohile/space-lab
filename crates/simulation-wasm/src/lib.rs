@@ -1,0 +1,131 @@
+//! Thin `extern "C"` ABI over one [`Lab`], per docs/contracts/wasm-v1.md.
+//! No science here: every export validates nothing beyond lab presence and
+//! forwards to `lab.rs`.
+//!
+//! Unsafe code is denied crate-wide. The only exception is the `exports`
+//! module below: `#[no_mangle]` is reported by the `unsafe_code` lint because
+//! an unmangled symbol could clash with another at link time. These exports
+//! use a unique `lab_` prefix, take and return only scalars, and contain no
+//! `unsafe` blocks.
+#![deny(unsafe_code)]
+
+pub mod lab;
+
+pub use lab::{Lab, Status};
+
+use std::cell::RefCell;
+
+thread_local! {
+    static LAB: RefCell<Option<Lab>> = const { RefCell::new(None) };
+}
+
+fn status(result: Result<(), Status>) -> i32 {
+    match result {
+        Ok(()) => Status::Ok as i32,
+        Err(s) => s as i32,
+    }
+}
+
+/// Run `f` on the lab, or return `missing` when there is none yet.
+fn with_lab<T>(missing: T, f: impl FnOnce(&mut Lab) -> T) -> T {
+    LAB.with(|cell| match cell.borrow_mut().as_mut() {
+        Some(lab) => f(lab),
+        None => missing,
+    })
+}
+
+fn edit(f: impl FnOnce(&mut Lab) -> Result<(), Status>) -> i32 {
+    with_lab(Status::NotReady as i32, |lab| status(f(lab)))
+}
+
+fn index(i: u32) -> usize {
+    // u32 always fits usize on wasm32 and 64-bit hosts.
+    i as usize
+}
+
+#[allow(unsafe_code)] // `#[no_mangle]` only; see the crate docs.
+mod exports {
+    use super::{edit, index, status, with_lab, Lab, LAB};
+
+    #[no_mangle]
+    pub extern "C" fn lab_reset() -> i32 {
+        status(Lab::new().map(|lab| LAB.with(|cell| *cell.borrow_mut() = Some(lab))))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_set_mass(i: u32, mass_kg: f64) -> i32 {
+        edit(|lab| lab.set_mass(index(i), mass_kg))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_add_planet(orbit_m: f64, mass_kg: f64) -> i32 {
+        edit(|lab| lab.add_planet(orbit_m, mass_kg))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_remove_body(i: u32) -> i32 {
+        edit(|lab| lab.remove_body(index(i)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_step(count: u32) -> i32 {
+        edit(|lab| lab.step(count))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_steps_taken() -> u32 {
+        with_lab(0, |lab| lab.steps_taken())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_body_count() -> u32 {
+        // At most 16 bodies, so the cast cannot truncate.
+        with_lab(0, |lab| lab.body_count() as u32)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_body(i: u32, field: u32) -> f64 {
+        with_lab(f64::NAN, |lab| lab.body_field(index(i), field))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_name_ptr(i: u32) -> u32 {
+        // Names are `&'static str`, so the address is stable in linear memory.
+        // On wasm32 the pointer is 32 bits wide; the cast is exact there.
+        with_lab(0, |lab| {
+            lab.name(index(i)).map_or(0, |n| n.as_ptr() as usize as u32)
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_name_len(i: u32) -> u32 {
+        with_lab(0, |lab| lab.name(index(i)).map_or(0, |n| n.len() as u32))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_elapsed_s() -> f64 {
+        with_lab(f64::NAN, |lab| lab.elapsed_s())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_energy_drift() -> f64 {
+        with_lab(f64::NAN, |lab| lab.energy_drift())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_momentum_drift() -> f64 {
+        with_lab(f64::NAN, |lab| lab.momentum_drift())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_angular_drift() -> f64 {
+        with_lab(f64::NAN, |lab| lab.angular_drift())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_limit(kind: u32) -> f64 {
+        crate::lab::limit(kind)
+    }
+}
+
+pub use exports::*;

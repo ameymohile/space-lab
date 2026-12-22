@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "simulation-core"
 version = "0.1.0"
+
+[[package]]
+name = "simulation-wasm"
+version = "0.1.0"
+dependencies = [
+ "simulation-core",
+]

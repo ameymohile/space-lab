@@ -219,6 +219,42 @@ fn nova_at_most_once_and_uses_add_limits() {
     assert_eq!(lab.add_planet(1.8 * lab::AU_M, earth), Ok(()));
 }
 
+/// Review M1a #4: Nova's radius follows the Earth-density rule for its current
+/// mass, so direct creation and edit-to-the-same-mass give identical labs.
+/// Catalog radii stay fixed through mass edits. Checked in both presets.
+#[test]
+fn nova_radius_is_independent_of_edit_history() {
+    for preset in lab::PRESETS {
+        let base = Lab::from_preset(preset).unwrap();
+        let earth = catalog_mass(&base, EARTH);
+        let nova = base.body_count();
+        let orbit = 1.3 * lab::AU_M;
+
+        let mut direct = base.clone();
+        direct.add_planet(orbit, 8.0 * earth).unwrap();
+        let mut edited = base.clone();
+        edited.add_planet(orbit, earth).unwrap();
+        let r_earth = edited.body_field(EARTH, 1);
+        assert_eq!(edited.body_field(nova, 1), r_earth);
+        edited.step(5).unwrap();
+        edited.set_mass(nova, 8.0 * earth).unwrap();
+        assert_eq!(snapshot(&edited), snapshot(&direct), "{preset:?}");
+        // R⊕ · 8^(1/3) = 2 R⊕, up to one cbrt rounding.
+        let r = edited.body_field(nova, 1);
+        assert!((r - 2.0 * r_earth).abs() <= 4.0 * f64::EPSILON * r, "{r}");
+
+        // A catalog mass edit leaves every radius unchanged.
+        let radii = |lab: &Lab| -> Vec<u64> {
+            (0..lab.body_count())
+                .map(|i| lab.body_field(i, 1).to_bits())
+                .collect()
+        };
+        let before = radii(&direct);
+        direct.set_mass(EARTH, 2.0 * earth).unwrap();
+        assert_eq!(radii(&direct), before);
+    }
+}
+
 #[test]
 fn remove_keeps_sun_and_at_least_two_bodies() {
     let mut lab = advanced();

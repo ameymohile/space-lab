@@ -9,9 +9,10 @@
 //! `unsafe` blocks.
 #![deny(unsafe_code)]
 
+mod horizons;
 pub mod lab;
 
-pub use lab::{Lab, Status};
+pub use lab::{Lab, Preset, Status};
 
 use std::cell::RefCell;
 
@@ -45,11 +46,45 @@ fn index(i: u32) -> usize {
 
 #[allow(unsafe_code)] // `#[no_mangle]` only; see the crate docs.
 mod exports {
-    use super::{edit, index, status, with_lab, Lab, LAB};
+    use super::{edit, index, lab::PRESETS, status, with_lab, Lab, Preset, Status, LAB};
+
+    fn load(preset: Preset) -> i32 {
+        status(Lab::from_preset(preset).map(|lab| LAB.with(|cell| *cell.borrow_mut() = Some(lab))))
+    }
 
     #[no_mangle]
     pub extern "C" fn lab_reset() -> i32 {
-        status(Lab::new().map(|lab| LAB.with(|cell| *cell.borrow_mut() = Some(lab))))
+        load(with_lab(Preset::Inner, |lab| lab.preset()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_preset_count() -> u32 {
+        PRESETS.len() as u32
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_preset_name_ptr(id: u32) -> u32 {
+        PRESETS
+            .get(index(id))
+            .map_or(0, |p| p.name().as_ptr() as usize as u32)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_preset_name_len(id: u32) -> u32 {
+        PRESETS.get(index(id)).map_or(0, |p| p.name().len() as u32)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_load_preset(id: u32) -> i32 {
+        PRESETS
+            .get(index(id))
+            .copied()
+            .map_or(Status::Invalid as i32, load)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_epoch_jd_tdb() -> f64 {
+        with_lab(f64::NAN, |lab| lab.preset().epoch_jd_tdb())
     }
 
     #[no_mangle]

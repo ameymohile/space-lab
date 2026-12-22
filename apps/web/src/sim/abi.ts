@@ -1,6 +1,14 @@
 // Typed wrapper over the lab.wasm exports (docs/contracts/wasm-v1.md). Only the worker uses it.
 // Erasable TypeScript only (no enums or parameter properties) so Node can run it directly in tests.
-import type { Body, BodyKind, DerivedValues, Snapshot, StellarProvenance, Vec3 } from "../model";
+import type {
+  Body,
+  BodyKind,
+  DerivedValues,
+  Overlays,
+  Snapshot,
+  StellarProvenance,
+  Vec3,
+} from "../model";
 import type { BuilderOption, FailureCode, Limits, Merge, Preset } from "./protocol";
 
 /** Status codes returned by mutating exports. */
@@ -60,6 +68,13 @@ export type LabExports = Readonly<{
   lab_last_min_substep_s: () => number;
   // wasm-v1.5
   lab_star_kind_limit: (k: number, which: number) => number;
+  // wasm-v1.6 overlays and builder metadata
+  lab_template_default: (t: number) => number;
+  lab_star_kind_default: (k: number) => number;
+  lab_hz_edges: (star: number, edge: number) => number;
+  lab_roche_limit: (primary: number, satellite: number, rigid: number) => number;
+  lab_lagrange: (primary: number, secondary: number, point: number, axis: number) => number;
+  lab_lagrange_stable: (primary: number, secondary: number) => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -103,6 +118,12 @@ const FUNCTION_EXPORTS = [
   "lab_last_substeps",
   "lab_last_min_substep_s",
   "lab_star_kind_limit",
+  "lab_template_default",
+  "lab_star_kind_default",
+  "lab_hz_edges",
+  "lab_roche_limit",
+  "lab_lagrange",
+  "lab_lagrange_stable",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -202,7 +223,8 @@ const notFinite: Outcome = {
 
 const isIndex = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= 0xffff_ffff;
 
-/** `lab_body` field numbers (v1, plus 10 kind and 11 template or star-kind id from v1.3). */
+/** `lab_body` field numbers (v1, plus 10 kind and 11 template or star-kind id from v1.3, 12 the
+ * builder flag from v1.6). */
 const FIELD = {
   mass: 0,
   radius: 1,
@@ -215,9 +237,11 @@ const FIELD = {
   orbit: 8,
   catalogMass: 9,
   kind: 10,
+  originId: 11,
+  generated: 12,
 } as const;
 
-/** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5). */
+/** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5, field 9 albedo from TASK-0034). */
 const DERIVED = {
   host: 0,
   semiMajorAxis: 1,
@@ -228,6 +252,7 @@ const DERIVED = {
   luminosity: 6,
   teff: 7,
   provenance: 8,
+  albedo: 9,
 } as const;
 
 /** `lab_body` field 10, in order. */
@@ -235,15 +260,13 @@ const KINDS: readonly BodyKind[] = ["star", "planet", "moon", "small", "blackHol
 /** `lab_derived` field 8, in order. */
 const PROVENANCE: readonly StellarProvenance[] = ["observed", "zeroAgeFit"];
 
-/** Builder bodies are named "<Template> N" or "Star N" (wasm-v1.3); catalog names never end in a digit. */
-const BUILDER_NAME = /\s\d+$/;
+/** Field 11 is a small non-negative integer id; anything else (NaN: no template) is null. */
+const originIdOf = (v: number): number | null => (isIndex(v) ? v : null);
+/** Field 9 may not exist yet (TASK-0034): NaN or a value outside [0, 1] reads as null. */
+const albedoOf = (v: number): number | null => (Number.isFinite(v) && v >= 0 && v <= 1 ? v : null);
 
 /** A non-finite value becomes null (contract: NaN becomes null). */
 const orNull = (v: number): number | null => (Number.isFinite(v) ? v : null);
-
-/** Distance used to probe template defaults at init: 1 au around a Sun-like star. */
-const PROBE_ORBIT_M = 1.495978707e11;
-const PROBE_STAR_KIND = 1;
 
 export type Lab = Readonly<{
   reset: () => Outcome;
@@ -266,10 +289,9 @@ export type Lab = Readonly<{
   /** Substep statistics of the most recent step call (wasm-v1.4). */
   substeps: () => { max: number; minS: number | null };
   /**
-   * Lists templates and star kinds with mass limits and defaults. Defaults have no export of their
-   * own, so this builds each one once in the empty preset found by `listPresets` and reads its
-   * catalog mass (field 9), then reloads preset 0. Call it only at init, after `listPresets`.
-   * Throws a readable Error on any failure.
+   * Lists templates and star kinds with mass limits and defaults (`lab_template_default`,
+   * `lab_star_kind_default`, wasm-v1.6). Reads only; the run is untouched. Throws a readable
+   * Error on any failure.
    */
   listBuilder: () => { templates: BuilderOption[]; starKinds: BuilderOption[] };
   /** Builds preset `id` from t = 0 and makes it current. Atomic: INVALID leaves the run as is. */
@@ -281,8 +303,8 @@ export type Lab = Readonly<{
    */
   listPresets: () => Preset[];
   limits: () => Limits;
-  /** A fresh snapshot, or null if the body count or any value is invalid (nothing is allocated
-   * for an out-of-range count). */
+  /** A fresh snapshot with its overlays (worker-v1.4), or null if the body count or any value is
+   * invalid (nothing is allocated for an out-of-range count). */
   snapshot: () => Snapshot | null;
 }>;
 
@@ -293,6 +315,10 @@ export const MAX_BODIES = 16;
 export const MAX_PRESETS = 16;
 /** Ceiling on templates and star kinds read at init. */
 export const MAX_OPTIONS = 64;
+/** Most Lagrange pairs computed per snapshot (worker-v1.4), largest secondaries first. */
+export const MAX_LAGRANGE_PAIRS = 8;
+/** Largest secondary-to-primary mass ratio for which Lagrange points are computed. */
+export const LAGRANGE_MAX_RATIO = 0.1;
 
 /**
  * Wraps validated exports. Range limits stay in Rust (the single source of truth): this layer
@@ -315,8 +341,6 @@ export function createLab(x: LabExports): Lab {
   };
   /** The current preset. Only this wrapper calls lab_load_preset, so it can track it. */
   let preset = 0;
-  /** A preset that loads with no bodies ("Empty space"), found by listPresets. */
-  let emptyPreset: number | null = null;
 
   const vec = (index: number, first: number): Vec3 => [
     x.lab_body(index, first),
@@ -338,6 +362,7 @@ export function createLab(x: LabExports): Lab {
       periodS: orNull(derived(index, DERIVED.period)),
       equilibriumK: orNull(derived(index, DERIVED.equilibrium)),
       habitable: Number.isNaN(habitable) ? null : (habitable as -1 | 0 | 1),
+      albedo: albedoOf(derived(index, DERIVED.albedo)),
     };
   };
 
@@ -353,9 +378,10 @@ export function createLab(x: LabExports): Lab {
       velocityMS: vec(index, FIELD.vx),
       orbitM: x.lab_body(index, FIELD.orbit),
       catalogMassKg: Number.isNaN(catalog) ? null : catalog,
-      generated: bodyName === "Nova" || Number.isNaN(catalog) || BUILDER_NAME.test(bodyName),
+      generated: x.lab_body(index, FIELD.generated) === 1,
       // An unknown kind stays undefined at runtime so validation rejects the snapshot.
       kind: KINDS[x.lab_body(index, FIELD.kind)] as BodyKind,
+      originId: originIdOf(x.lab_body(index, FIELD.originId)),
       teffK: orNull(derived(index, DERIVED.teff)),
       luminosityW: orNull(derived(index, DERIVED.luminosity)),
       stellarProvenance: Number.isNaN(provenance)
@@ -404,11 +430,53 @@ export function createLab(x: LabExports): Lab {
     return list;
   };
 
-  /** Loads the empty preset, runs `build`, and returns the catalog mass of body `index`. */
-  const probe = (build: () => number, index: number): number => {
-    if (emptyPreset === null || x.lab_load_preset(emptyPreset) !== Status.ok) return Number.NaN;
-    if (build() !== Status.ok) return Number.NaN;
-    return x.lab_body(index, FIELD.catalogMass);
+  /**
+   * Science overlays for a validated body list (worker-v1.4). Pairs are (derived.host, body).
+   * Any entry with a non-finite value is dropped, never sent.
+   */
+  const overlays = (bodies: readonly Body[]): Overlays => {
+    const hz: Overlays["hz"][number][] = [];
+    const roche: Overlays["roche"][number][] = [];
+    const lagrange: Overlays["lagrange"][number][] = [];
+    bodies.forEach((b, star) => {
+      if (b.kind !== "star") return;
+      const innerM = x.lab_hz_edges(star, 0);
+      const outerM = x.lab_hz_edges(star, 1);
+      if (Number.isFinite(innerM) && Number.isFinite(outerM)) hz.push({ star, innerM, outerM });
+    });
+    const pairs: { primary: number; secondary: number; ratio: number }[] = [];
+    bodies.forEach((b, satellite) => {
+      const primary = b.derived.host;
+      if (primary === null) return;
+      const host = bodies[primary] as Body;
+      if (b.kind !== "star" && b.kind !== "blackHole") {
+        const fluidM = x.lab_roche_limit(primary, satellite, 0);
+        const rigidM = x.lab_roche_limit(primary, satellite, 1);
+        if (Number.isFinite(fluidM) && Number.isFinite(rigidM)) {
+          roche.push({ primary, satellite, fluidM, rigidM });
+        }
+      }
+      const ratio = b.massKg / host.massKg;
+      if (ratio <= LAGRANGE_MAX_RATIO) pairs.push({ primary, secondary: satellite, ratio });
+    });
+    // Largest secondaries first (stable sort: ties keep body order), then the cap.
+    pairs.sort(
+      (a, c) => (bodies[c.secondary] as Body).massKg - (bodies[a.secondary] as Body).massKg,
+    );
+    for (const { primary, secondary } of pairs.slice(0, MAX_LAGRANGE_PAIRS)) {
+      const points: Vec3[] = [];
+      for (let point = 1; point <= 5; point++) {
+        points.push([
+          x.lab_lagrange(primary, secondary, point, 0),
+          x.lab_lagrange(primary, secondary, point, 1),
+          x.lab_lagrange(primary, secondary, point, 2),
+        ]);
+      }
+      if (!points.every((p) => p.every(Number.isFinite))) continue;
+      const stable = x.lab_lagrange_stable(primary, secondary) === 1;
+      lagrange.push({ primary, secondary, stable, points });
+    }
+    return { hz, roche, lagrange };
   };
 
   return {
@@ -443,7 +511,6 @@ export function createLab(x: LabExports): Lab {
         if (jd !== null && !Number.isFinite(jd)) {
           throw new Error(`Starting system ${id} reported an invalid epoch.`);
         }
-        if (x.lab_body_count() === 0 && emptyPreset === null) emptyPreset = id;
         presets.push({
           id,
           name: text(x.lab_preset_name_ptr(id), x.lab_preset_name_len(id)) || `System ${id}`,
@@ -461,28 +528,18 @@ export function createLab(x: LabExports): Lab {
       return outcome(x.lab_remove_body(index), "removeBody");
     },
     listBuilder: () => {
-      if (emptyPreset === null) {
-        throw new Error("The simulation engine has no empty starting system for the builder.");
-      }
       const starKinds = options("star type", x.lab_star_kind_count(), (k) => ({
         name: text(x.lab_star_kind_name_ptr(k), x.lab_star_kind_name_len(k)),
         minKg: x.lab_star_kind_limit(k, 0),
         maxKg: x.lab_star_kind_limit(k, 1),
-        defaultKg: probe(() => x.lab_add_star(k, 0, 0, 0, 0), 0),
+        defaultKg: x.lab_star_kind_default(k),
       }));
       const templates = options("body template", x.lab_template_count(), (t) => ({
         name: text(x.lab_template_name_ptr(t), x.lab_template_name_len(t)),
         minKg: x.lab_template_limit(t, 0),
         maxKg: x.lab_template_limit(t, 1),
-        defaultKg: probe(() => {
-          const star = x.lab_add_star(PROBE_STAR_KIND, 0, 0, 0, 0);
-          return star === Status.ok ? x.lab_add_body(t, 0, PROBE_ORBIT_M, Number.NaN) : star;
-        }, 1),
+        defaultKg: x.lab_template_default(t),
       }));
-      if (x.lab_load_preset(0) !== Status.ok) {
-        throw new Error("The default starting system could not be rebuilt.");
-      }
-      preset = 0;
       return { templates, starKinds };
     },
     step: (count) => {
@@ -550,7 +607,7 @@ export function createLab(x: LabExports): Lab {
       if (runnable && count < MIN_BODIES) return null;
       const bodies: Body[] = [];
       for (let i = 0; i < count; i++) bodies.push(body(i));
-      const snapshot: Snapshot = {
+      const base: Snapshot = {
         bodies,
         elapsedS: x.lab_elapsed_s(),
         energyDrift: x.lab_energy_drift(),
@@ -561,8 +618,12 @@ export function createLab(x: LabExports): Lab {
         preset,
         epochJdTdb: epoch(),
         runnable,
+        overlays: { hz: [], roche: [], lagrange: [] },
       };
-      return isValidSnapshot(snapshot) ? snapshot : null;
+      // Overlays are read only for a valid state, so every index and mass they use is sound.
+      if (!isValidSnapshot(base)) return null;
+      const snapshot: Snapshot = { ...base, overlays: overlays(bodies) };
+      return snapshot;
     },
   };
 }

@@ -15,6 +15,7 @@ export type Body = Readonly<{
   generated: boolean; // true for user-added bodies (e.g. Nova)
   // wasm-v1.3 builder fields (worker-v1.3), filled for every body.
   kind: BodyKind;
+  originId: number | null; // lab_body field 11: template id (builder bodies) or star-kind id (stars); null if none
   teffK: number | null; // stars only: effective temperature
   luminosityW: number | null; // stars only
   stellarProvenance: StellarProvenance | null; // stars only: where teffK and luminosityW come from
@@ -31,6 +32,7 @@ export type DerivedValues = Readonly<{
   periodS: number | null;
   equilibriumK: number | null; // summed flux from all stars, template albedo, f = 1/4; null for stars
   habitable: -1 | 0 | 1 | null; // -1 too hot, 0 within, 1 too cold (brightest star); null if not applicable
+  albedo: number | null; // lab_derived field 9 (Bond albedo used for equilibriumK); null if absent or out of range
 }>;
 export type Snapshot = Readonly<{
   bodies: readonly Body[];
@@ -41,6 +43,31 @@ export type Snapshot = Readonly<{
   preset: number; // id of the preset this run was built from (worker-v1.2)
   epochJdTdb: number | null; // TDB Julian date at t = 0 for epoch presets; null for idealized ones
   runnable: boolean; // at least two bodies and a built system (wasm-v1.3); play is refused otherwise
+  overlays: Overlays; // worker-v1.4 science overlays; empty arrays when nothing applies
+}>;
+/**
+ * worker-v1.4 science overlays (wasm-v1.6), computed in the worker for every snapshot it posts.
+ * Approximations for display only, never fed back. Entries with any NaN are dropped. Indices
+ * refer to `Snapshot.bodies`; distances are metres, positions are in the snapshot frame.
+ */
+export type Overlays = Readonly<{
+  /** Kopparapu et al. 2014 conservative habitable zone of every star with finite edges. */
+  hz: readonly Readonly<{ star: number; innerM: number; outerM: number }>[];
+  /** Fluid and rigid Roche limits about the primary, for each (host, non-stellar body) pair. */
+  roche: readonly Readonly<{
+    primary: number;
+    satellite: number;
+    fluidM: number;
+    rigidM: number;
+  }>[];
+  /** L1..L5 for (host, body) pairs with mass ratio <= 0.1, at most 8 (largest secondaries first). */
+  lagrange: readonly Readonly<{
+    primary: number;
+    secondary: number;
+    /** L4/L5 linearly stable by Routh's criterion. */
+    stable: boolean;
+    points: readonly Vec3[];
+  }>[];
 }>;
 /** Builder placement mode (optional). Positions are SI metres in the snapshot frame, z = 0 plane. */
 export type Placement = Readonly<{

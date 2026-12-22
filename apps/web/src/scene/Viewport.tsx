@@ -10,6 +10,14 @@ import type { Placement, Vec3, ViewportProps } from "../model";
 import type { Aim } from "./aim";
 import { conicPoints } from "./conic";
 import {
+  DEFAULT_OVERLAYS,
+  distanceText,
+  LABELS,
+  type OverlayLayers,
+  overlaysOf,
+  visibleOverlays,
+} from "./overlays";
+import {
   type Cursor,
   type Frame,
   offsetFromDrag,
@@ -88,6 +96,7 @@ export function Viewport(props: ViewportProps) {
   const [status, setStatus] = useState<Status>("ok");
   const [generation, setGeneration] = useState(0);
   const [trails, setTrails] = useState(true);
+  const [overlayLayers, setOverlayLayers] = useState<OverlayLayers>(DEFAULT_OVERLAYS);
   const [merged, setMerged] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   // Placement cursor (view state only): set by hover, press-and-drag or the keyboard.
@@ -107,11 +116,11 @@ export function Viewport(props: ViewportProps) {
   const active = placement !== undefined;
   const solution = placement && cursor ? solve(props.snapshot.bodies, placement, cursor) : null;
   const aim = aimOf(cursor, solution, props.snapshot.bodies, camera.span);
-  const layers: Layers = { trails };
+  const layers: Layers = { trails, overlays: overlayLayers };
   const latest = useRef({ props, camera, layers, aim, cursor });
   useLayoutEffect(() => {
-    latest.current = { props, camera, layers: { trails }, aim, cursor };
-    plate.current?.draw(props, camera, { trails }, aim);
+    latest.current = { props, camera, layers: { trails, overlays: overlayLayers }, aim, cursor };
+    plate.current?.draw(props, camera, { trails, overlays: overlayLayers }, aim);
     // Keep the placement panel off the cursor and the selection: flip to the other position
     // when either is under the panel and neither would be under it there (no oscillation).
     const el = box.current;
@@ -145,7 +154,7 @@ export function Viewport(props: ViewportProps) {
     ];
     const bad = (r: Rect) => points.some((p) => under(r, p));
     if (bad(here) && !bad(there)) setFlipped((v) => !v);
-  }, [props, camera, trails, aim, cursor]);
+  }, [props, camera, trails, overlayLayers, aim, cursor]);
 
   // Entering placement starts the cursor half a view radius from the host (or at the view
   // centre) and focuses the placement panel for the keyboard; leaving it clears the cursor.
@@ -401,6 +410,11 @@ export function Viewport(props: ViewportProps) {
   const target = selected !== origin ? snapshot.bodies[selected] : undefined;
   const sunOk = snapshot.bodies[origin]?.positionM.every(Number.isFinite) ?? false;
   const centred = follow && sunOk && target?.positionM.every(Number.isFinite) ? target : undefined;
+  // Science overlays (worker-v1.4): what is drawn, with a textual alternative in the legend.
+  const shown = visibleOverlays(overlaysOf(snapshot), selected, overlayLayers);
+  const nameOf = (i: number) => snapshot.bodies[i]?.name ?? `Body ${i + 1}`;
+  const selectedName = snapshot.bodies[selected]?.name ?? "the selected body";
+  const toggle = (key: keyof OverlayLayers) => setOverlayLayers((o) => ({ ...o, [key]: !o[key] }));
   return (
     <div
       className={`orbit-plate${active ? " placing" : ""}${active && flipped && !compact ? " place-left" : ""}`}
@@ -464,6 +478,57 @@ export function Viewport(props: ViewportProps) {
               (not catalog data)
             </li>
           )
+        )}
+        {overlayLayers.hz && !empty && (
+          <li className="legend-overlay">
+            <span className="legend-hz" aria-hidden="true" />
+            <span>
+              {LABELS.hz}
+              {trueScale ? "" : "; schematic: markers enlarged, band distances to scale"}
+              {shown.hz.length > 0
+                ? `: ${shown.hz
+                    .map(
+                      (z) =>
+                        `${nameOf(z.star)} ${distanceText(z.innerM)} to ${distanceText(z.outerM)}`,
+                    )
+                    .join("; ")}`
+                : ": no star here has an estimate (needs 2600 to 7200 K)"}
+            </span>
+          </li>
+        )}
+        {overlayLayers.roche && !empty && (
+          <li className="legend-overlay">
+            <span className="legend-roche" aria-hidden="true" />
+            <span>
+              {LABELS.roche}, dashed; {LABELS.rigid}
+              {shown.roche.length > 0
+                ? `: ${shown.roche
+                    .map(
+                      (r) =>
+                        `${nameOf(r.satellite)} about ${nameOf(r.primary)}, fluid ${distanceText(r.fluidM)}, rigid ${distanceText(r.rigidM)}`,
+                    )
+                    .join("; ")}`
+                : `: none for ${selectedName} (select a planet or moon)`}
+            </span>
+          </li>
+        )}
+        {overlayLayers.lagrange && !empty && (
+          <li className="legend-overlay">
+            <span className="legend-lagrange" aria-hidden="true">
+              ×◇
+            </span>
+            <span>
+              {LABELS.lagrange}
+              {shown.lagrange.length > 0
+                ? `: ${shown.lagrange
+                    .map(
+                      (l) =>
+                        `${nameOf(l.secondary)} and ${nameOf(l.primary)}; L4 and L5 ${l.stable ? "filled, linearly stable" : `hollow, ${LABELS.unstable}`}`,
+                    )
+                    .join("; ")}`
+                : `: none for ${selectedName} (select a body at most a tenth of its host's mass)`}
+            </span>
+          </li>
         )}
         {invalid.length > 0 && (
           <li className="legend-error">
@@ -646,6 +711,25 @@ export function Viewport(props: ViewportProps) {
           <button type="button" aria-pressed={trails} onClick={() => setTrails(!trails)}>
             Trails <span aria-hidden="true">{trails ? "on" : "off"}</span>
           </button>
+        </fieldset>
+        <fieldset className="plate-tools plate-overlays">
+          <legend>Overlays</legend>
+          <label>
+            <input type="checkbox" checked={overlayLayers.hz} onChange={() => toggle("hz")} />
+            Habitable zone
+          </label>
+          <label>
+            <input type="checkbox" checked={overlayLayers.roche} onChange={() => toggle("roche")} />
+            Roche limit
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              checked={overlayLayers.lagrange}
+              onChange={() => toggle("lagrange")}
+            />
+            Lagrange points
+          </label>
         </fieldset>
         <fieldset className="plate-tools plate-options plate-fit" aria-label="Fit view">
           <button

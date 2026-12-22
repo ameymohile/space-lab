@@ -1,0 +1,19 @@
+# Star catalogue v2 (accepted 2026-12-22, orchestrator; TASK-0083 data + TASK-0084 view)
+
+Extends the 53-row nearby-stars set (schema 1, apps/web/public/data/nearby-stars.json, which stays immutable and verified) with a larger, generated-from-source catalogue for the #/stars page.
+
+## Data (TASK-0083)
+- Source: Gaia DR3 (gaia_source), via the ESA Gaia archive TAP service, query and retrieval date recorded. Licence: Gaia data are CC BY-SA 3.0 IGO (verify on the ESA page and record the URL + text in docs/DATA_SOURCES.md). No other source unless its licence is verified and recorded.
+- Selection: parallax ≥ 40 mas (≤ 25 pc) and parallax_over_error ≥ 10, plus the 53 index systems matched by Gaia source_id where available. Record the exact ADQL.
+- Files: apps/web/public/data/stars-v2/index.json + shell tiles `shell-0-5.json`, `shell-5-10.json`, `shell-10-15.json`, `shell-15-20.json`, `shell-20-25.json` (distance shells in pc). index.json: { schema: 2, retrieved, adql, licence, citation, tiles: [{ file, minPc, maxPc, count, sha256 }], columns }.
+- Row (compact arrays, column order in index.columns): source_id (string), ra_deg, dec_deg (epoch 2016.0, ICRS), parallax_mas, parallax_error_mas, pmra_masyr, pmdec_masyr, phot_g_mean_mag, bp_rp (nullable), radial_velocity_kms (nullable), name (nullable; only from the 53-row index match).
+- Derived values (distance, absolute G, xyz in pc) are NOT stored; the view computes them and labels them "derived from Gaia parallax (1/ϖ, no bias correction)".
+- Validation script (tests/e2e/stars-v2-data.mjs, registered in check.mjs): schema, sha256, counts, no duplicate source_id, every row within its shell, and every Gaia-matched row of the 53 index systems agrees with nearby-stars.json within the tolerances already used there.
+- Size budget: all tiles together ≤ 1.5 MB gzip. If the selection exceeds it, tighten parallax_over_error and record why.
+- The fetch script lives in scripts/catalog/ and is run once by the agent; the app never contacts the archive (no runtime service dependency).
+
+## View (TASK-0084)
+- Loads index.json, then tiles nearest-first, progressively (status text "Loaded N of M stars"); the 53-row set remains the default table with its verified labels.
+- 3D view: thousands of points with LOD (point size/brightness from absolute G; screen-space culling; picking still works), keyboard camera as on the existing page.
+- Table: virtualised, sortable, filterable by distance shell and by "verified index system" vs "Gaia only"; keeps its accessible name, caption and keyboard sorting; fits 320 px (tests/e2e/reflow.mjs).
+- Develops against a generated fixture in tests (tests/e2e/fixtures/stars-v2/, schema-valid, clearly fake source_ids) until TASK-0083 merges; the fixture is never served by the app.

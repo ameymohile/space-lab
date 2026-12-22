@@ -5,7 +5,7 @@
 // by the library. The card then shows measured values (before the edit, and now, live while the
 // run plays) next to the science and its limits from the education catalog.
 import { memo, useEffect, useId, useRef, useState } from "react";
-import { type Entry, getEntry } from "../education";
+import { type Entry, getEntry } from "../education/lab";
 import type { Body, Snapshot, Vec3 } from "../model";
 import { BLACK_HOLE_KIND } from "../persistence/scenario";
 import { ConfirmDialog, Tag } from "./bits";

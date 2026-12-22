@@ -6,12 +6,18 @@
 // Run: node tests/e2e/perf-experiences.mjs [sections] [--dists=dist,/path/to/other] [--runs=5]
 //        [--routes=relativity,kerr,stars-life,stars,galaxies,wormhole] [--memory-ms=60000] [--rounds=5]
 //   --routes may also name solar (#/, the solar system lab; Play), which is not in the default list
-//   sections: comma list of load,act,memory,churn (default load,act)
+//        [--nav=hover|click] [--hover-ms=150]
+//   sections: comma list of load,act,memory,churn,nav (default load,act)
 //   load   first-load JS (gzip, from the files fetched), time to ready, long tasks while loading
 //   act    5 s of the route's interaction (galaxies: Play; others: a slider or the star map driven
 //          by keys at 20/s): main-thread ms per s, long tasks, rAF p95, draws, GPU frame time
 //   memory heap / DOM / live GL objects after --memory-ms more of the same interaction
 //   churn  --rounds (default 5) round trips route -> #/ -> route: heap, DOM, WebGL contexts and workers left alive
+//   nav    first visit through the LabsNav link, from a cold #/ to the route (toMs) and from a cold
+//          route to #/ (backMs): ms from the click until the target is ready (TASK-0099).
+//          --nav=hover (default) hovers the link for --hover-ms first, as a pointer does;
+//          --nav=click clicks it with no hover or focus first (element.click(), e.g. a script).
+//          nav runs instead of the other sections; solar is not a nav route.
 // Prerequisites: a build (npm run build) and Chrome; without them it prints SKIPPED and exits 0.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -29,6 +35,8 @@ const runs = Number(flag("runs", 5));
 const memMs = Number(flag("memory-ms", 60_000));
 const rounds = Number(flag("rounds", 5));
 const ACT_MS = 5000;
+const navMode = flag("nav", "hover");
+const hoverMs = Number(flag("hover-ms", 150));
 
 // Each scenario: the hash, whether it draws with WebGL, and its interaction.
 const SCENARIOS = {
@@ -146,11 +154,11 @@ const INSTR = (gl) => {
   // Ready: no loading message is shown, an input can be used, and a WebGL route has drawn.
   // One line: the solar lab's "Starting system" legend is not a loading message (TASK-0091).
   const busy = /(Loading|Starting|Computing|Calculating|Preparing)[^.…\n]*…/;
+  const USABLE =
+    "input[type=range]:not(:disabled), [role=application], button.btn-primary:not(:disabled)";
   const poll = () => {
     const body = document.body;
-    const usable = document.querySelector(
-      "input[type=range]:not(:disabled), [role=application], button.btn-primary:not(:disabled)",
-    );
+    const usable = document.querySelector(USABLE);
     // biome-ignore lint/performance/useDomNodeTextContent: only shown text counts as loading.
     if (body && usable && !busy.test(body.innerText) && (!gl || c.clears > 0)) {
       c.ready = performance.now();
@@ -159,6 +167,30 @@ const INSTR = (gl) => {
     requestAnimationFrame(poll);
   };
   requestAnimationFrame(poll);
+  // Navigation (nav section): clicks a LabsNav link and records when the target lab is ready:
+  // its title is set, no loading message is shown, one of its controls is visible and usable,
+  // and a WebGL target has drawn since the click. The hidden solar lab's controls do not count.
+  c.navigate = (href, title, targetGl) => {
+    const link = [...document.querySelectorAll(`nav[aria-label="Labs"] a[href="${href}"]`)].find(
+      (a) => a.checkVisibility(),
+    );
+    if (!link) throw new Error(`no visible LabsNav link to ${href}`);
+    const t0 = performance.now();
+    const clears0 = c.clears;
+    c.navReady = undefined;
+    const navPoll = () => {
+      const visible = [...document.querySelectorAll(USABLE)].some((e) => e.checkVisibility());
+      // biome-ignore lint/performance/useDomNodeTextContent: only shown text counts as loading.
+      const idle = !busy.test(document.body.innerText);
+      if (document.title === title && visible && idle && (!targetGl || c.clears > clears0)) {
+        c.navReady = performance.now() - t0;
+        return;
+      }
+      requestAnimationFrame(navPoll);
+    };
+    link.click();
+    requestAnimationFrame(navPoll);
+  };
 };
 
 const browser = await chromium.launch({ channel: "chrome", headless: true }).catch((err) => {
@@ -372,13 +404,73 @@ async function measure(s, name) {
   return res;
 }
 
+const solarTitle = (dir) =>
+  /<title>([^<]*)<\/title>/.exec(readFileSync(`${dir}/index.html`, "utf8"))[1];
+
+/** First visit through a LabsNav link: cold `from`, then the link to `to` (nav section). */
+async function navOnce(s, from, to) {
+  const { context, page, warnings } = await open(from);
+  let ms;
+  let error;
+  try {
+    await page.goto(s.url + from.hash, { waitUntil: "load" });
+    await waitReady(page);
+    const link = page.locator(`nav[aria-label="Labs"] a[href="${to.hash}"]:visible`);
+    if (navMode === "hover") {
+      await link.hover();
+      await page.waitForTimeout(hoverMs);
+    }
+    await page.evaluate(
+      ([h, t, gl]) => window.__perf.navigate(h, t, gl),
+      [to.hash, to.title, to.gl],
+    );
+    await page.waitForFunction(() => window.__perf.navReady !== undefined, null, {
+      timeout: 30000,
+    });
+    ms = r1(await page.evaluate(() => window.__perf.navReady));
+  } catch (err) {
+    error = String(err).split("\n")[0];
+  }
+  await context.close();
+  return { ms, error, warnings: [...new Set(warnings)].slice(0, 3) };
+}
+
+async function measureNav(s, name) {
+  const scen = SCENARIOS[name];
+  const title = s.titles[name];
+  const solar = { ...SCENARIOS.solar, title: solarTitle(s.dir) };
+  const to = await navOnce(s, solar, { ...scen, title });
+  const back = await navOnce(s, scen, solar);
+  return {
+    toMs: to.ms,
+    backMs: back.ms,
+    mode: navMode,
+    ...(to.error || back.error ? { error: to.error ?? back.error } : {}),
+    warnings: [...new Set([...to.warnings, ...back.warnings])].slice(0, 3),
+  };
+}
+
+/** Each route's document.title, read once per build from a cold load. */
+async function titles(s) {
+  const out = {};
+  for (const name of routes) {
+    const { context, page } = await open(SCENARIOS[name]);
+    await page.goto(s.url + SCENARIOS[name].hash, { waitUntil: "load" });
+    await waitReady(page);
+    out[name] = await page.evaluate(() => document.title);
+    await context.close();
+  }
+  return out;
+}
+if (sections.includes("nav")) for (const s of servers) s.titles = await titles(s);
+
 const out = { chrome: browser.version(), dists, sections, runs: {} };
 try {
   for (let i = 0; i < runs; i++) {
     const order = i % 2 ? [...servers].reverse() : servers;
     for (const name of routes) {
       for (const s of order) {
-        const r = await measure(s, name);
+        const r = sections.includes("nav") ? await measureNav(s, name) : await measure(s, name);
         out.runs[s.dir] ??= {};
         out.runs[s.dir][name] ??= [];
         out.runs[s.dir][name].push(r);
@@ -392,6 +484,8 @@ try {
 }
 // Medians per build and route.
 const KEYS = [
+  "toMs",
+  "backMs",
   "jsGzKB",
   "workerGzKB",
   "readyMs",

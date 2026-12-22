@@ -1,5 +1,5 @@
 import { type CSSProperties, type RefObject, useEffect, useId, useRef, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/relativityEntries";
 import { KERR_LIMITS, type KerrView, type RelEngine } from "./engine";
 import { KerrImageView } from "./KerrImage";
 import { Fact, LearnMore, LogField, QueryError, Tag, useQuery } from "./parts";

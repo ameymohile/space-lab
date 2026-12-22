@@ -50,7 +50,14 @@ export type PageRoute = Page & {
   title: string;
   loading: string;
 };
-export type Lab = { id: LabId; hash: string; label: string; pattern: RegExp | null };
+export type Lab = {
+  id: LabId;
+  hash: string;
+  label: string;
+  pattern: RegExp | null;
+  /** Starts loading the lab's chunk (LabsNav, on hover, focus or touch of its link). */
+  preload: () => Promise<unknown>;
+};
 
 /** A page route matches its hash alone or followed by a section, e.g. #/relativity/lensing. */
 const at = (hash: string) => new RegExp(`^${hash.replace("/", "\\/")}(\\/|$)`);

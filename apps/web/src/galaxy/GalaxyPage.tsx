@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/galaxyEntries";
 import { Fact, LearnMore, LogField, Tag } from "../relativity/parts";
 import { fmt } from "../relativity/units";
 import { LabsNav } from "../ui/LabsNav";

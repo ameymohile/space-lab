@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/wormholeEntries";
 import { LearnMore, LogField, NumberField, QueryError } from "../relativity/parts";
 import "../relativity/relativity.css";
 import { fmt, fmtAngle, fmtLength, STANDARD_G } from "../relativity/units";

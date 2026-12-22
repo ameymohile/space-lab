@@ -635,8 +635,11 @@ export function App() {
         previewKg: massKg ?? template.defaultKg,
         place: (at, positionM, velocityMS) => {
           if (at === null) return;
+          // TASK-0085: the addBody and setState of one placement are one undo step.
           void runPlaced(() =>
-            placeBody(sim, { template, host: at, massKg }, positionM, velocityMS),
+            sim.asOneStep(() =>
+              placeBody(sim, { template, host: at, massKg }, positionM, velocityMS),
+            ),
           );
         },
       }),
@@ -885,6 +888,7 @@ export function App() {
           {snapshot && (
             <UndoBar
               error={undo.error}
+              confirm={undo.confirm}
               undoLabel={undo.undoLabel}
               redoLabel={undo.redoLabel}
               undoReason={undo.undoReason}

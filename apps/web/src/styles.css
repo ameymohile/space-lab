@@ -757,3 +757,107 @@ input[type="radio"] {
     scroll-behavior: auto;
   }
 }
+
+/* ---------- TASK-0014: Learn panel and field help ---------- */
+.help-toggle {
+  margin-left: auto;
+}
+
+.field-help {
+  display: block;
+  flex-basis: 100%;
+  padding: var(--s2);
+  background: var(--ink);
+  border-left: 3px solid var(--focus);
+  color: var(--text);
+  font-size: 0.875rem;
+}
+
+.field-help[hidden] {
+  display: none;
+}
+
+.learn {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+  padding-top: var(--s4);
+  border-top: 1px solid var(--edge);
+  font-size: 0.875rem;
+}
+
+.learn > * {
+  max-width: 100%;
+}
+
+.learn h3 {
+  font: 600 0.875rem var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.learn ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.learn-label {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+.learn-advanced {
+  width: 100%;
+  display: grid;
+  gap: var(--s2);
+}
+
+.learn-advanced summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.learn-equations {
+  display: grid;
+  gap: var(--s2);
+  list-style: none;
+}
+
+.learn ul.learn-equations {
+  padding-left: 0;
+}
+
+.equation {
+  display: block;
+  padding: var(--s2);
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  font-size: 0.875rem;
+}
+
+.learn-sources a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.learn-topics ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  padding-left: 0;
+  list-style: none;
+}
+
+@media (pointer: coarse) {
+  .learn-advanced summary {
+    min-height: 44px;
+  }
+}
+/* ---------- end TASK-0014 ---------- */

@@ -3,6 +3,9 @@
 // state. The logic is a plain factory so tests/e2e/relativity-unit.mjs can drive it in Node with
 // the real lab.wasm; it only attaches to `self` inside a real worker.
 // Erasable TypeScript only (no enums or parameter properties) so Node can run it directly.
+// TASK-0076 adds the stateless wasm-v1.14 kerr_* exports for the spinning black hole section.
+
+import { asKerrExports, type KerrExports } from "../sim/abi";
 
 /** The wasm-v1.8 exports this worker uses. */
 export type RelExports = Readonly<{
@@ -176,6 +179,126 @@ export function landmarks(rel: RelExports, rsM: number): Landmarks {
   return out;
 }
 
+// ---------- Kerr (wasm-v1.14, TASK-0076) ----------
+
+/** Limits of the Kerr view. The engine accepts a* < 1; the page stops at Thorne's 0.998. */
+export const KERR_LIMITS = {
+  maxSpin: 0.998,
+  maxInclinationRad: Math.PI / 2,
+  minShadowPoints: 3,
+  maxShadowPoints: 16_384,
+  defaultShadowPoints: 256,
+} as const;
+
+/** Everything the Kerr section shows, in SI units (m, rad/s), straight from the kerr_* exports. */
+export type KerrView = {
+  gm: number;
+  spin: number;
+  inclinationRad: number;
+  /** GM/c² in metres, as half of rel_schwarzschild_radius(gm): the page's length unit. */
+  unitM: number;
+  outerHorizonM: number;
+  /** 0 at a* = 0 (the limiting root; Schwarzschild has no inner horizon). */
+  innerHorizonM: number;
+  /** Outer boundary of the ergosphere at the equator (θ = π/2). */
+  ergosphereM: number;
+  photonProM: number;
+  photonRetroM: number;
+  iscoProM: number;
+  iscoRetroM: number;
+  efficiencyPro: number;
+  efficiencyRetro: number;
+  dragRadiusM: number;
+  /** ZAMO dφ/dt at dragRadiusM on the equator; null at or inside the outer horizon. */
+  frameDraggingRadS: number | null;
+  /** b_c of the non-spinning hole with the same mass (rel_critical_b), for comparison. */
+  schwarzschildShadowM: number;
+  /** Bardeen α and β of each shadow vertex, counterclockwise from the right; join last to first. */
+  shadowAlphaM: Float64Array;
+  shadowBetaM: Float64Array;
+};
+
+const inRange = (x: number, lo: number, hi: number): boolean =>
+  Number.isFinite(x) && x >= lo && x <= hi;
+
+/** Calls every kerr_* export the view needs. Throws a readable Error on bad input or NaN. */
+export function kerrView(
+  rel: RelExports,
+  kerr: KerrExports,
+  gm: number,
+  spin: number,
+  inclinationRad: number,
+  dragRadiusM: number,
+  points: number,
+): KerrView {
+  const { maxSpin, maxInclinationRad, minShadowPoints, maxShadowPoints } = KERR_LIMITS;
+  if (!isPositive(gm)) throw new Error("The black hole mass must be a positive, finite number.");
+  if (!inRange(spin, 0, maxSpin)) throw new Error(`The spin a* must be from 0 to ${maxSpin}.`);
+  if (!inRange(inclinationRad, 0, maxInclinationRad)) {
+    throw new Error("The inclination must be from 0° to 90°.");
+  }
+  if (!isPositive(dragRadiusM)) throw new Error("The frame-dragging radius must be positive.");
+  if (!Number.isInteger(points) || points < minShadowPoints || points > maxShadowPoints) {
+    throw new Error(
+      `The shadow needs a whole number of points from ${minShadowPoints} to ${maxShadowPoints}.`,
+    );
+  }
+  const equator = Math.PI / 2;
+  const rsM = rel.rel_schwarzschild_radius(gm);
+  const view = {
+    gm,
+    spin,
+    inclinationRad,
+    unitM: rsM / 2,
+    outerHorizonM: kerr.kerr_outer_horizon(gm, spin),
+    innerHorizonM: kerr.kerr_inner_horizon(gm, spin),
+    ergosphereM: kerr.kerr_ergosphere(gm, spin, equator),
+    photonProM: kerr.kerr_photon_orbit(gm, spin, 1),
+    photonRetroM: kerr.kerr_photon_orbit(gm, spin, -1),
+    iscoProM: kerr.kerr_isco(gm, spin, 1),
+    iscoRetroM: kerr.kerr_isco(gm, spin, -1),
+    efficiencyPro: kerr.kerr_efficiency(spin, 1),
+    efficiencyRetro: kerr.kerr_efficiency(spin, -1),
+    dragRadiusM,
+    frameDraggingRadS: null as number | null,
+    schwarzschildShadowM: rel.rel_critical_b(rsM),
+  };
+  const positive = [
+    view.unitM,
+    view.outerHorizonM,
+    view.ergosphereM,
+    view.photonProM,
+    view.photonRetroM,
+    view.iscoProM,
+    view.iscoRetroM,
+    view.efficiencyPro,
+    view.efficiencyRetro,
+    view.schwarzschildShadowM,
+  ];
+  if (!positive.every(isPositive) || !(view.innerHorizonM >= 0)) {
+    throw new Error(`The Kerr quantities could not be computed for a* = ${spin}.`);
+  }
+  if (dragRadiusM > view.outerHorizonM) {
+    const omega = kerr.kerr_frame_dragging(gm, spin, dragRadiusM, equator);
+    if (!(Number.isFinite(omega) && omega >= 0)) {
+      throw new Error("The frame-dragging rate could not be computed at that radius.");
+    }
+    view.frameDraggingRadS = omega;
+  }
+  const shadowAlphaM = new Float64Array(points);
+  const shadowBetaM = new Float64Array(points);
+  for (let j = 0; j < points; j += 1) {
+    const a = kerr.kerr_shadow(gm, spin, inclinationRad, points, j, 0);
+    const b = kerr.kerr_shadow(gm, spin, inclinationRad, points, j, 1);
+    if (!(Number.isFinite(a) && Number.isFinite(b))) {
+      throw new Error(`Shadow point ${j} could not be computed for a* = ${spin}.`);
+    }
+    shadowAlphaM[j] = a;
+    shadowBetaM[j] = b;
+  }
+  return { ...view, shadowAlphaM, shadowBetaM };
+}
+
 /** Messages from engine.ts. `id` pairs a request with its reply. */
 export type RelRequest =
   | { id: number; op: "init" }
@@ -183,7 +306,16 @@ export type RelRequest =
   | { id: number; op: "clock"; rsM: number; rM: number }
   | { id: number; op: "tidal"; gm: number; rM: number; lengthM: number }
   | { id: number; op: "spaghettificationRadius"; gm: number; lengthM: number; maxAccel: number }
-  | { id: number; op: "landmarks"; rsM: number };
+  | { id: number; op: "landmarks"; rsM: number }
+  | {
+      id: number;
+      op: "kerr";
+      gm: number;
+      spin: number;
+      inclinationRad: number;
+      dragRadiusM: number;
+      points: number;
+    };
 
 export type RelReply =
   { id: number; ok: true; value: unknown } | { id: number; ok: false; message: string };
@@ -200,7 +332,9 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
 /** Request handler. Every request after a failed or missing `init` is answered with an error. */
 export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Promise<void> {
   let rel: RelExports | null = null;
-  let loading: Promise<RelExports> | null = null;
+  let raw: WebAssembly.Exports | null = null;
+  let kerr: KerrExports | null = null;
+  let loading: Promise<WebAssembly.Exports> | null = null;
 
   const answer = (req: RelRequest): { value: unknown; transfer: ArrayBuffer[] } => {
     if (rel === null) throw new Error("The relativity engine has not loaded yet.");
@@ -225,15 +359,34 @@ export function createRelRuntime(deps: RelRuntimeDeps): (req: RelRequest) => Pro
         };
       case "landmarks":
         return { value: landmarks(rel, req.rsM), transfer: [] };
+      case "kerr": {
+        // Checked here, not at init, so an engine without v1.14 fails only this section.
+        kerr ??= asKerrExports(raw ?? {});
+        const v = kerrView(
+          rel,
+          kerr,
+          req.gm,
+          req.spin,
+          req.inclinationRad,
+          req.dragRadiusM,
+          req.points,
+        );
+        return {
+          value: v,
+          transfer: [v.shadowAlphaM.buffer, v.shadowBetaM.buffer] as ArrayBuffer[],
+        };
+      }
     }
   };
 
   return async (req) => {
     try {
       if (req.op === "init" && rel === null) {
-        loading ??= deps.load().then(asRelExports);
+        loading ??= deps.load();
         try {
-          rel = await loading;
+          const exports = await loading;
+          rel = asRelExports(exports);
+          raw = exports;
         } catch (err) {
           loading = null;
           throw err;

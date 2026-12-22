@@ -51,7 +51,7 @@ export const relativity: readonly Entry[] = [
     ],
     limitations: [
       "The lab’s picture assumes a non-rotating, uncharged black hole with no accretion disk, and treats the observer and the background as far away (thin-lens geometry). The background stars are art.",
-      "Real black holes rotate, which flattens one side of the shadow; that (Kerr) case is not modelled.",
+      "Real black holes rotate, which flattens one side of the shadow. The lensing image here stays non-rotating; the Spinning black hole section draws the Kerr shadow outline, without an image.",
     ],
     sources: [
       wiki("Einstein ring"),
@@ -164,6 +164,59 @@ export const relativity: readonly Entry[] = [
       wiki("Relativistic aberration"),
       wiki("Relativistic Doppler effect"),
       wiki("Relativistic beaming"),
+    ],
+  },
+  {
+    id: "kerr-black-hole",
+    title: "Spinning (Kerr) black holes",
+    classification: "established-theory",
+    beginner:
+      "Real black holes spin. A spinning black hole drags space round with it, so nothing close in can stay still relative to the distant stars. Orbits that go round with the spin can get closer before they become unstable, so a disk feeding a fast-spinning hole reaches deeper and shines more. Seen from the side, its shadow is squashed flat on one side and shifted sideways.",
+    advanced:
+      "Roy Kerr found the exact vacuum solution in 1963. Its size is set by GM/c² and its spin by a* = Jc/(GM²) below 1. The outer horizon shrinks from 2 to 1 GM/c² as a* goes from 0 to 1, and an inner horizon appears. Outside the horizon lies the ergosphere, out to 2 GM/c² at the equator, where everything must co-rotate. Bardeen, Press and Teukolsky (1972) showed that the prograde ISCO moves in from 6 towards 1 GM/c² while the retrograde one moves out to 9, so the ideal disk efficiency grows from 5.7% to tens of per cent. Frame dragging is measured by the angular velocity ω of observers with zero angular momentum. Prograde photons can orbit closer than retrograde ones, so the shadow edge on the prograde side is pulled in and flattened (Bardeen 1973).",
+    equations: [
+      {
+        tex: "r_\\pm = \\frac{GM}{c^2}\\left(1 \\pm \\sqrt{1 - a_*^2}\\right)",
+        plain: "r± = (GM/c²)(1 ± sqrt(1 − a*²))",
+        meaning: "Outer (+) and inner (−) horizon radii in Boyer–Lindquist coordinates.",
+      },
+      {
+        tex: "\\eta = 1 - E_{\\mathrm{ISCO}}",
+        plain: "efficiency = 1 − E_ISCO",
+        meaning:
+          "Fraction of rest-mass energy a thin disk radiates; E_ISCO is the specific energy of the innermost stable circular orbit.",
+      },
+    ],
+    established: [
+      "The Kerr solution is an exact solution of Einstein's equations for a rotating mass in vacuum (Kerr 1963).",
+      "Thorne (1974) found that a hole spun up by a thin disk stops near a* = 0.998, because it captures more of the disk's light that orbits against the spin.",
+    ],
+    limitations: [
+      "Vacuum only: no accretion disk, plasma, jets or charge. The radiative efficiency is the ideal thin-disk value, not a model of any real disk.",
+      "The shadow is for an observer very far away, drawn as an outline in units of GM/c²; there is no ray-traced image and no emission. Radii are coordinate values, not proper distances.",
+      "Spin stops at 0.998 on this page; the engine accepts any a* below 1.",
+    ],
+    sources: [
+      wiki("Kerr metric"),
+      wiki("Frame-dragging"),
+      {
+        title:
+          "Rotating black holes: locally nonrotating frames, energy extraction, and scalar synchrotron radiation (Bardeen, Press & Teukolsky 1972, ApJ 178, 347)",
+        publisher: "NASA ADS",
+        url: "https://articles.adsabs.harvard.edu/pdf/1972ApJ...178..347B",
+      },
+      {
+        title:
+          "Calculating black hole shadows: review of analytical studies (Perlick & Tsupko 2022, Phys. Rep. 947)",
+        publisher: "arXiv:2105.07101",
+        url: "https://arxiv.org/abs/2105.07101",
+      },
+      {
+        title:
+          "Disk-accretion onto a black hole. II. Evolution of the hole (Thorne 1974, ApJ 191, 507)",
+        publisher: "NASA ADS",
+        url: "https://ui.adsabs.harvard.edu/abs/1974ApJ...191..507T",
+      },
     ],
   },
 ];

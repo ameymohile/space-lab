@@ -19,6 +19,7 @@ import { runGalaxyTests } from "./galaxies.mjs";
 import { runGraphsTests } from "./graphs.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
+import { runKerrTests } from "./kerr.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
@@ -233,6 +234,7 @@ try {
   // TASK-0040: viewport HCI-M1b findings (in-flow plate, scaled labels, camera controls).
   if (ready) await runHciSceneTests({ browser, url, step });
   if (loaded) await runRelativityTests({ browser, url, step, chromePath });
+  if (loaded) await runKerrTests({ browser, url, step }); // TASK-0076 spinning black hole
   if (loaded) await runStellarTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });

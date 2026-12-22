@@ -98,3 +98,40 @@ Integration dry run in a scratch copy, not on any branch. The copy combined `git
 ## Next steps
 - Orchestrator: merge task/0007-runtime with task/0001-lab and TASK-0006, then run `npm run check` in the integrated tree. The scratch dry run predicts 10/10 PASS.
 - Extend smoke.mjs with a rate change and an edit-while-running rejection once the UI copy is final.
+
+## Review M1a remediation (2026-12-22)
+I synced with `git merge task/0001-lab` (a fast-forward to fdd3c49), then fixed the TASK-0007 findings from docs/reviews/M1a.md. The protocol types are unchanged.
+
+- **High 3 (runtime side), fixed.** Changes in client.ts:
+  - A synchronous `new Worker` failure is caught. It is reported on a microtask, never during `createSimClient`.
+  - `error` and `messageerror` are fatal. The handler terminates the instance and reports once. Before `halted`, every edit still awaiting its reply is settled as `{type:"edit", ok:false, code:"load"}`. Then it emits `{type:"halted", code:"load"}`.
+  - Events from a failed or disposed instance are ignored.
+  - Until Retry, commands are dropped and edits are settled the same way. The next `init` creates a new worker.
+  - Tests: construction failure, a post-load crash with an outstanding edit, a late event from a dead worker, Retry, `messageerror`, dispose. All use a fake Worker.
+- **Medium 9, fixed.** Changes in abi.ts and worker.ts:
+  - `lab.snapshot()` returns null unless the body count is between 2 and 16. The count is checked before any `lab_body` read or allocation.
+  - `isValidSnapshot` also requires finite drifts, positive finite masses and radii, elapsed ≥ 0, and a catalog mass that is null or positive finite.
+  - The worker keeps the last good snapshot. An invalid state while running stops the run, re-sends the last good state as paused, then sends `halted`/`numerical`.
+  - The post-edit snapshot is validated before success is reported. If it is invalid, the worker sends `edit` with `numerical`, then `halted`, and no snapshot. Play is refused until a valid reset.
+  - Tests: counts 0, 1, 17, 100 000 and 2³²−1 make zero body reads; NaN or ∞ drift, ∞ or negative catalog, and NaN catalog → null; an invalid state mid-run; an invalid post-edit state.
+- **Low 10, fixed.**
+  - On `setRate` while running, the steps due at the old rate are added to the fractional carry up to the command time (`accrue`), and the new rate applies afterwards. The per-tick cap still applies at the next tick.
+  - Running rate changes send no immediate snapshot. The next tick sends one, so a tick produces at most one snapshot, and a tick with zero due steps sends none.
+  - Paused `setRate` is always acknowledged with one snapshot, even for the current rate, so the UI can serialize on it.
+  - Tests: the review's case (1→60 at 32 ms, tick at 33 ms) now gives 2 steps instead of 47; coalescing; paused acknowledgement.
+- **Low 12, fixed.** smoke.mjs separates the two cases:
+  - A missing Chrome executable or `dist/` is SKIPPED, or FAILS under `--require-browser` / `SPACE_LAB_REQUIRE_BROWSER=1`.
+  - A Chrome that is installed but fails to launch is always a FAIL.
+  - check.mjs passes `--require-browser` when run with that flag or with `CI=true`, and prints which mode is active. The CI workflow therefore requires the browser.
+
+### Commands and results
+- `npm run check` in this worktree: **11 passed, 0 failed, 0 skipped**. The gates were fmt, clippy, cargo test, tsc, biome, worker runtime, sonification, build lab.wasm, abi.ts against lab.wasm, vite build and e2e smoke in Chrome.
+- `node tests/e2e/worker-unit.mjs`: 27/27 pass (16 earlier tests + 11 new).
+- `node scripts/check.mjs --require-browser --only=e2e`: PASS (exit 0).
+- `CHROME_PATH=/usr/bin/false node tests/e2e/smoke.mjs`: "FAIL launch Google Chrome" (exit 1).
+- `CHROME_PATH=/nonexistent/chrome node tests/e2e/smoke.mjs`: SKIPPED (exit 0). The same with `--require-browser` FAILS (exit 1).
+- `CI=true CHROME_PATH=/nonexistent/chrome node scripts/check.mjs --only=e2e`: 1 failed. Without `CI`: 1 skipped.
+
+### Notes
+- The 2–16 body bound follows core contract v1. If the v2 merging rule ever lets a run end with one body, the bound and the message must be revisited.
+- biome reports 3 `noDescendingSpecificity` warnings in apps/web/src/styles.css (TASK-0006). They are warnings, not errors.

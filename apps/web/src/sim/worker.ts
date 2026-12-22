@@ -2,15 +2,7 @@
 // The runtime is a plain factory so tests can drive it in Node with fake timers and a fake loader;
 // it only attaches to `self` when it is running inside a real worker.
 import type { Snapshot } from "../model";
-import {
-  asLabExports,
-  createLab,
-  isFiniteSnapshot,
-  type Lab,
-  type Outcome,
-  planTick,
-  TICK_MS,
-} from "./abi";
+import { accrue, asLabExports, createLab, type Lab, type Outcome, planTick, TICK_MS } from "./abi";
 import {
   type Command,
   type Limits,
@@ -48,6 +40,10 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   let carry = 0;
   let lastTick = 0;
   let timer: unknown = null;
+  /** The most recent snapshot that passed validation. Re-sent when a later read is invalid. */
+  let lastGood: Snapshot | null = null;
+  /** A running-state change (rate) not yet announced; the next tick sends one snapshot for it. */
+  let announce = false;
   /** Set after a step failure; cleared by any successful edit. Play is refused while set. */
   let halt: { code: "encounter" | "numerical"; message: string } | null = null;
 
@@ -57,8 +53,24 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   };
 
   const sendSnapshot = (snapshot: Snapshot): void => {
+    lastGood = snapshot;
+    announce = false;
     deps.post({ type: "snapshot", snapshot, running, rate });
   };
+
+  /** Stops the run and reports a failure, after re-sending the last good state as paused. */
+  const stop = (code: "encounter" | "numerical", text: string, current: Snapshot | null): void => {
+    stopTimer();
+    running = false;
+    carry = 0;
+    halt = { code, message: text };
+    const shown = current ?? lastGood;
+    if (shown) sendSnapshot(shown);
+    deps.post({ type: "halted", code, message: text });
+  };
+
+  const INVALID_STATE =
+    "The simulation state contains an invalid value, so the run was stopped at the last valid state. Reset to start again.";
 
   /** A trap (Rust panic, out-of-bounds) leaves the instance unusable: drop it and offer Retry. */
   const fatal = (err: unknown): void => {
@@ -66,6 +78,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     running = false;
     lab = null;
     limits = null;
+    lastGood = null;
     deps.post({
       type: "halted",
       code: "load",
@@ -73,27 +86,22 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     });
   };
 
-  /** Reads a snapshot. Returns null (after halting) if the state is not finite. */
-  const readSnapshot = (current: Lab): Snapshot | null => {
+  /** Sends the current state, or halts (keeping the last good snapshot) if it is invalid. */
+  const report = (current: Lab): void => {
     const snapshot = current.snapshot();
-    if (isFiniteSnapshot(snapshot)) return snapshot;
-    stopTimer();
-    running = false;
-    halt = {
-      code: "numerical",
-      message:
-        "The simulation state contains an invalid number, so it was stopped. Reset to start again.",
-    };
-    deps.post({ type: "halted", ...halt });
-    return null;
+    if (snapshot) sendSnapshot(snapshot);
+    else stop("numerical", INVALID_STATE, null);
   };
 
   const init = async (): Promise<void> => {
     if (lab !== null && limits !== null) {
       // Idempotent: a repeated init re-announces the current state.
       deps.post({ type: "ready", limits });
-      const snapshot = readSnapshot(lab);
-      if (snapshot) sendSnapshot(snapshot);
+      try {
+        report(lab);
+      } catch (err) {
+        fatal(err);
+      }
       return;
     }
     if (loading) return;
@@ -104,12 +112,11 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       if (!reset.ok) throw new Error(reset.message);
       const freshLimits = fresh.limits();
       const snapshot = fresh.snapshot();
-      if (!isFiniteSnapshot(snapshot)) {
-        throw new Error("The default system contains an invalid number.");
-      }
+      if (!snapshot) throw new Error("The default system contains an invalid value.");
       lab = fresh;
       limits = freshLimits;
       running = false;
+      carry = 0;
       halt = null;
       deps.post({ type: "ready", limits: freshLimits });
       sendSnapshot(snapshot);
@@ -130,24 +137,20 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     const plan = planTick(carry, rate, limits.stepS, now - lastTick, limits.maxStepsPerCall);
     lastTick = now;
     carry = plan.carry;
-    if (plan.steps === 0) return;
     const current = lab;
     try {
+      if (plan.steps === 0) {
+        if (announce) report(current);
+        return;
+      }
       const { outcome } = current.step(plan.steps);
       if (outcome.ok) {
-        const snapshot = readSnapshot(current);
-        if (snapshot) sendSnapshot(snapshot);
+        report(current);
         return;
       }
       // Committed steps before the failure are kept by the ABI; report that last valid state.
-      stopTimer();
-      running = false;
-      carry = 0;
       const code = outcome.code === "encounter" ? "encounter" : "numerical";
-      halt = { code, message: outcome.message };
-      const snapshot = current.snapshot();
-      if (isFiniteSnapshot(snapshot)) sendSnapshot(snapshot);
-      deps.post({ type: "halted", code, message: outcome.message });
+      stop(code, outcome.message, current.snapshot());
     } catch (err) {
       fatal(err);
     }
@@ -164,8 +167,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     lastTick = deps.now();
     timer = deps.setInterval(tick, TICK_MS);
     try {
-      const snapshot = readSnapshot(lab);
-      if (snapshot) sendSnapshot(snapshot);
+      report(lab);
     } catch (err) {
       fatal(err);
     }
@@ -177,8 +179,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     running = false;
     carry = 0;
     try {
-      const snapshot = readSnapshot(lab);
-      if (snapshot) sendSnapshot(snapshot);
+      report(lab);
     } catch (err) {
       fatal(err);
     }
@@ -186,11 +187,22 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
 
   const setRate = (daysPerS: Rate): void => {
     if (!RATES_DAYS_PER_S.includes(daysPerS)) return;
+    if (running && limits !== null) {
+      if (daysPerS === rate) return; // Nothing changes; the next tick reports as usual.
+      // The old rate applies up to now; the new rate only from now on. The next tick runs the
+      // accrued steps under the usual per-tick cap and announces the new rate once.
+      const now = deps.now();
+      carry = accrue(carry, rate, limits.stepS, now - lastTick);
+      lastTick = now;
+      rate = daysPerS;
+      announce = true;
+      return;
+    }
+    // While paused, always acknowledge with one snapshot, even for the current rate.
     rate = daysPerS;
     if (lab === null) return;
     try {
-      const snapshot = readSnapshot(lab);
-      if (snapshot) sendSnapshot(snapshot);
+      report(lab);
     } catch (err) {
       fatal(err);
     }
@@ -212,10 +224,23 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         deps.post({ type: "edit", id, ok: false, code: result.code, message: result.message });
         return;
       }
+      const snapshot = current.snapshot();
+      if (!snapshot) {
+        // The rebuilt state is unusable: never report success for it.
+        halt = { code: "numerical", message: INVALID_STATE };
+        deps.post({
+          type: "edit",
+          id,
+          ok: false,
+          code: "numerical",
+          message: "The new starting conditions produced an invalid value. Reset to start again.",
+        });
+        deps.post({ type: "halted", ...halt });
+        return;
+      }
       halt = null;
       deps.post({ type: "edit", id, ok: true });
-      const snapshot = readSnapshot(current);
-      if (snapshot) sendSnapshot(snapshot);
+      sendSnapshot(snapshot);
     } catch (err) {
       fatal(err);
     }

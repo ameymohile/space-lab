@@ -21,5 +21,6 @@ jobs:
           rustup default stable
           rustup target add wasm32-unknown-unknown
       - run: npm ci
-      # Google Chrome is preinstalled on ubuntu-latest; the e2e gate uses it via playwright-core.
+      # Google Chrome is preinstalled on ubuntu-latest. GitHub sets CI=true, so check.mjs requires
+      # the browser run: a missing Chrome or dist/ fails the gate instead of skipping it.
       - run: npm run check

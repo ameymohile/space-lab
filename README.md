@@ -34,7 +34,7 @@ npm run test:rust      # cargo test --workspace (through check.mjs, so the .tool
 npm run test:worker    # worker runtime against a mock ABI, then abi.ts against the real lab.wasm
 npm run test:e2e       # Chrome smoke test against dist/ via vite preview
 ```
-`node scripts/check.mjs --only=fmt,clippy` runs a subset of gates. The gate ids are `fmt`, `clippy`, `cargo-test`, `tsc`, `biome`, `worker-unit`, `build-wasm`, `abi-wasm`, `vite-build` and `e2e`. A gate whose prerequisite failed is reported as SKIPPED with the reason. The tests that need `lab.wasm`, `dist/` or Chrome print `SKIPPED: <reason>` and exit 0 when it is missing. `check` exits non-zero if any gate failed.
+`node scripts/check.mjs --only=fmt,clippy` runs a subset of gates. The gate ids are `fmt`, `clippy`, `cargo-test`, `tsc`, `biome`, `worker-unit`, `build-wasm`, `abi-wasm`, `vite-build` and `e2e`. A gate whose prerequisite failed is reported as SKIPPED with the reason. The tests that need `lab.wasm`, `dist/` or Chrome print `SKIPPED: <reason>` and exit 0 when it is missing. `check` exits non-zero if any gate failed. `node scripts/check.mjs --require-browser` (also enabled by `CI=true` or `SPACE_LAB_REQUIRE_BROWSER=1`) makes the browser run mandatory. In that mode a missing Chrome or `dist/` FAILS instead of skipping. Use it in CI and for milestone integration. An installed Chrome that fails to launch is always a FAIL. `CHROME_PATH` overrides the Chrome executable.
 
 ## Runtime layout
 - `apps/web/src/sim/abi.ts`: typed wrapper over the `lab.wasm` exports ([wasm-v1](docs/contracts/wasm-v1.md)). It maps status codes to protocol failure codes with English messages, builds fresh snapshots, and holds the tick planner.

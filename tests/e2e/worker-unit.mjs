@@ -6,9 +6,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const { createRuntime } = await import("../../apps/web/src/sim/worker.ts");
-const { planTick, TICK_MS, TICK_STEP_CEILING, MAX_TICK_GAP_MS } = await import(
-  "../../apps/web/src/sim/abi.ts"
-);
+const { planTick, TICK_MS, TICK_STEP_CEILING, MAX_TICK_GAP_MS, createLab, asLabExports } =
+  await import("../../apps/web/src/sim/abi.ts");
 
 const STEP_S = 3600;
 const EARTH = 5.972e24;
@@ -53,9 +52,12 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
   const rebuild = (cfg) => {
     bodies = build(cfg);
     elapsed = 0;
+    if (knobs.corruptAfterRebuild) knobs.energy = Number.NaN;
     return 0;
   };
-  const calls = { step: [] };
+  const calls = { step: [], body: 0 };
+  /** Fault injection: override count, energy drift or one catalog mass after the fact. */
+  const knobs = { count: null, energy: null, catalog: null, corruptAfterRebuild: false };
   const exports = {
     memory,
     lab_reset: () => rebuild(SEED.map(([n, m, r, o]) => [n, m, r, o, m])),
@@ -98,8 +100,10 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
       return 0;
     },
     lab_steps_taken: () => taken,
-    lab_body_count: () => (bodies ? bodies.length : 0),
+    lab_body_count: () => knobs.count ?? (bodies ? bodies.length : 0),
     lab_body: (i, f) => {
+      calls.body += 1;
+      if (f === 9 && knobs.catalog !== null && i === 1) return knobs.catalog;
       const b = bodies?.[i];
       if (!b) return Number.NaN;
       return [b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog][f] ?? Number.NaN;
@@ -107,14 +111,14 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
     lab_name_ptr: (i) => (bodies?.[i] ? intern(bodies[i].name)[0] : 0),
     lab_name_len: (i) => (bodies?.[i] ? intern(bodies[i].name)[1] : 0),
     lab_elapsed_s: () => elapsed,
-    lab_energy_drift: () => 0,
+    lab_energy_drift: () => knobs.energy ?? 0,
     lab_momentum_drift: () => 0,
     lab_angular_drift: () => 0,
     lab_limit: (k) =>
       [0.1, 10, 0.3 * AU, 2 * AU, 0.01 * EARTH, 10 * EARTH, STEP_S, maxStepsPerCall][k] ??
       Number.NaN,
   };
-  return { exports, calls };
+  return { exports, calls, knobs };
 }
 
 /** Builds a runtime with a fake clock, a recorded event list and a manual interval. */
@@ -332,7 +336,6 @@ test("snapshots are fresh objects", async () => {
   const h = harness();
   await h.runtime.handle({ type: "init" });
   const a = h.lab.exports;
-  const { createLab, asLabExports } = await import("../../apps/web/src/sim/abi.ts");
   const lab = createLab(asLabExports(a));
   const s1 = lab.snapshot();
   const s2 = lab.snapshot();
@@ -408,4 +411,268 @@ test("a Wasm trap drops the instance and offers Retry", async () => {
   assert.equal(h.timers.size, 0);
   await h.runtime.handle({ type: "reset", id: 1 });
   assert.equal(h.last("edit").code, "notReady");
+});
+
+// ---- Review M1a finding 9: snapshot validation ----------------------------------------------
+
+test("M1a-9: out-of-range body counts are rejected before any body is read", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.reset();
+  for (const count of [0, 1, 17, 100_000, 0xffff_ffff]) {
+    m.knobs.count = count;
+    const before = m.calls.body;
+    assert.equal(lab.snapshot(), null, `count ${count}`);
+    assert.equal(m.calls.body, before, `count ${count} read bodies`);
+  }
+  m.knobs.count = null;
+  assert.notEqual(lab.snapshot(), null);
+});
+
+test("M1a-9: non-finite drifts and catalog masses invalidate the snapshot; null catalog is fine", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.reset();
+  m.knobs.energy = Number.NaN;
+  assert.equal(lab.snapshot(), null);
+  m.knobs.energy = Number.POSITIVE_INFINITY;
+  assert.equal(lab.snapshot(), null);
+  m.knobs.energy = null;
+  m.knobs.catalog = Number.POSITIVE_INFINITY;
+  assert.equal(lab.snapshot(), null);
+  m.knobs.catalog = -1;
+  assert.equal(lab.snapshot(), null);
+  m.knobs.catalog = Number.NaN; // NaN means "no catalog value": allowed, maps to null
+  const s = lab.snapshot();
+  assert.equal(s.bodies[1].catalogMassKg, null);
+  assert.equal(s.bodies[1].generated, true);
+});
+
+test("M1a-9: an invalid state while running halts and re-sends the last good snapshot", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" });
+  h.run(40);
+  const good = h.last("snapshot").snapshot;
+  h.lab.knobs.energy = Number.NaN;
+  h.run(5);
+  const tail = h.events.slice(-2);
+  assert.equal(tail[0].type, "snapshot");
+  assert.equal(tail[0].running, false);
+  assert.deepEqual(tail[0].snapshot, good);
+  assert.equal(tail[1].type, "halted");
+  assert.equal(tail[1].code, "numerical");
+  assert.equal(h.timers.size, 0);
+});
+
+test("M1a-9: an edit whose rebuilt state is invalid is not reported as success", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  const good = h.last("snapshot");
+  h.lab.knobs.corruptAfterRebuild = true;
+  const n = h.events.length;
+  await h.runtime.handle({ type: "setMass", id: 5, index: 3, massKg: 2 * EARTH });
+  const sent = h.events.slice(n);
+  assert.deepEqual(
+    sent.map((e) => e.type),
+    ["edit", "halted"],
+  );
+  assert.equal(sent[0].ok, false);
+  assert.equal(sent[0].code, "numerical");
+  assert.equal(sent[1].code, "numerical");
+  assert.equal(h.last("snapshot"), good); // no snapshot of the invalid state was sent
+  await h.runtime.handle({ type: "play" });
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.events.at(-1).type, "halted");
+  // Reset recovers once the state is valid again.
+  h.lab.knobs.corruptAfterRebuild = false;
+  h.lab.knobs.energy = null;
+  await h.runtime.handle({ type: "reset", id: 6 });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 6, ok: true });
+});
+
+// ---- Review M1a finding 10: rate changes and snapshot coalescing ----------------------------
+
+test("M1a-10: a mid-tick rate change applies the old rate up to the command time", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" }); // 1 day/s
+  h.clock.t += 32;
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  h.run(1, 1); // the tick lands at 33 ms
+  // 32 ms at 24 steps/s + 1 ms at 1440 steps/s = 0.768 + 1.44 = 2.208 -> 2 steps, not 47.
+  assert.deepEqual(h.lab.calls.step, [2]);
+  assert.equal(h.last("snapshot").rate, 60);
+  h.run(1); // 0.208 + 47.52 = 47.728 -> 47
+  assert.deepEqual(h.lab.calls.step, [2, 47]);
+});
+
+test("M1a-10: running rate changes are coalesced into the next tick's single snapshot", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" });
+  const n = h.events.length;
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  await h.runtime.handle({ type: "setRate", daysPerS: 20 });
+  await h.runtime.handle({ type: "setRate", daysPerS: 20 });
+  assert.equal(h.events.length, n, "no snapshot until the next tick");
+  h.run(1);
+  const sent = h.events.slice(n);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].rate, 20);
+  // A tick with zero due steps sends nothing.
+  await h.runtime.handle({ type: "pause" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 1 });
+  await h.runtime.handle({ type: "play" });
+  const m = h.events.length;
+  h.run(1, 1); // 1 ms at 1 day/s is 0.024 steps
+  assert.equal(h.events.length, m);
+});
+
+test("M1a-10: a paused rate change is acknowledged at once, even for the current rate", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  const n = h.events.length;
+  await h.runtime.handle({ type: "setRate", daysPerS: 1 });
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  assert.deepEqual(
+    h.events.slice(n).map((e) => [e.type, e.running, e.rate]),
+    [
+      ["snapshot", false, 1],
+      ["snapshot", false, 60],
+    ],
+  );
+});
+
+// ---- Review M1a finding 3: client failure handling ------------------------------------------
+
+/** A stand-in for the browser Worker. `FakeWorker.throwOnCreate` makes the constructor throw. */
+class FakeWorker {
+  static instances = [];
+  static throwOnCreate = false;
+  constructor(url, options) {
+    if (FakeWorker.throwOnCreate) throw new Error("SecurityError");
+    assert.equal(options.type, "module");
+    assert.match(String(url), /worker\.ts$/);
+    this.posted = [];
+    this.terminated = false;
+    this.onmessage = null;
+    this.onerror = null;
+    this.onmessageerror = null;
+    FakeWorker.instances.push(this);
+  }
+  postMessage(cmd) {
+    this.posted.push(cmd);
+  }
+  terminate() {
+    this.terminated = true;
+  }
+  emit(data) {
+    this.onmessage?.({ data });
+  }
+  crash() {
+    let prevented = false;
+    this.onerror?.({ preventDefault: () => (prevented = true) });
+    return prevented;
+  }
+}
+globalThis.Worker = FakeWorker;
+const { createSimClient } = await import("../../apps/web/src/sim/client.ts");
+const flush = () => new Promise((r) => setTimeout(r, 0));
+const freshClient = () => {
+  FakeWorker.instances = [];
+  FakeWorker.throwOnCreate = false;
+  const events = [];
+  const client = createSimClient((e) => events.push(e));
+  return { client, events };
+};
+const READY = { type: "ready", limits: {} };
+
+test("M1a-3: a synchronous Worker construction failure is reported as halted/load", async () => {
+  FakeWorker.instances = [];
+  FakeWorker.throwOnCreate = true;
+  const events = [];
+  const client = createSimClient((e) => events.push(e));
+  assert.equal(events.length, 0, "never reported during construction");
+  client.send({ type: "init" });
+  client.send({ type: "reset", id: 1 });
+  await flush();
+  assert.deepEqual(
+    events.map((e) => [e.type, e.code, e.id]),
+    [
+      ["edit", "load", 1],
+      ["halted", "load", undefined],
+    ],
+  );
+  FakeWorker.throwOnCreate = false;
+  client.send({ type: "init" });
+  assert.equal(FakeWorker.instances.length, 1);
+  assert.deepEqual(FakeWorker.instances[0].posted, [{ type: "init" }]);
+});
+
+test("M1a-3: a fatal error after startup halts once, settles edits and ignores the dead worker", async () => {
+  const { client, events } = freshClient();
+  client.send({ type: "init" });
+  const first = FakeWorker.instances[0];
+  first.emit(READY);
+  client.send({ type: "setMass", id: 7, index: 1, massKg: 1 });
+  client.send({ type: "reset", id: 8 });
+  first.emit({ type: "edit", id: 7, ok: true });
+  assert.equal(first.crash(), true, "default error handling is prevented");
+  first.crash();
+  assert.equal(first.terminated, true);
+  const tail = events.slice(2);
+  assert.deepEqual(
+    tail.map((e) => [e.type, e.code, e.id]),
+    [
+      ["edit", "load", 8],
+      ["halted", "load", undefined],
+    ],
+  );
+  // Late events from the failed instance are ignored.
+  first.emit({ type: "snapshot", snapshot: {}, running: true, rate: 1 });
+  assert.equal(events.length, 4);
+  // Commands before Retry do not reach a dead worker; edits are settled.
+  client.send({ type: "play" });
+  client.send({ type: "reset", id: 9 });
+  await flush();
+  assert.deepEqual(events.at(-1), {
+    type: "edit",
+    id: 9,
+    ok: false,
+    code: "load",
+    message: events.at(-1).message,
+  });
+  assert.equal(first.posted.length, 3);
+  // Retry: init creates a fresh worker.
+  client.send({ type: "init" });
+  assert.equal(FakeWorker.instances.length, 2);
+  const second = FakeWorker.instances[1];
+  assert.deepEqual(second.posted, [{ type: "init" }]);
+  second.emit(READY);
+  assert.equal(events.at(-1), READY);
+});
+
+test("M1a-3: messageerror is fatal too", async () => {
+  const { client, events } = freshClient();
+  client.send({ type: "init" });
+  FakeWorker.instances[0].onmessageerror?.({});
+  assert.deepEqual(
+    events.map((e) => [e.type, e.code]),
+    [["halted", "load"]],
+  );
+});
+
+test("M1a-3: a disposed client emits nothing and terminates its worker", async () => {
+  const { client, events } = freshClient();
+  client.send({ type: "init" });
+  const w = FakeWorker.instances[0];
+  client.dispose();
+  assert.equal(w.terminated, true);
+  w.emit(READY);
+  w.crash();
+  client.send({ type: "reset", id: 1 });
+  await flush();
+  assert.equal(events.length, 0);
+  assert.equal(w.posted.length, 1);
 });

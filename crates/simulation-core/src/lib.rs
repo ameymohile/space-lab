@@ -4,8 +4,8 @@
 /// CODATA 2018 gravitational constant in m³ kg⁻¹ s⁻².
 pub const G: f64 = 6.67430e-11;
 const MAX_BODIES: usize = 16;
-// Bound local circular phase and fractional relative travel separately.
-const MAX_INTERVAL: f64 = 0.1;
+const MAX_LOCAL_PHASE: f64 = 0.1;
+const MAX_FRACTIONAL_TRAVEL: f64 = 0.1;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Body {
@@ -22,6 +22,18 @@ pub enum Error {
     CloseEncounter,
     NumericalFailure,
 }
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidInput => "invalid body data, body count or time step",
+            Self::CloseEncounter => "contact or unresolved relative motion at this time step",
+            Self::NumericalFailure => "numerical failure in the simulation state or diagnostics",
+        })
+    }
+}
+
+impl std::error::Error for Error {}
 
 #[derive(Clone, Debug)]
 pub struct System {
@@ -89,7 +101,7 @@ impl System {
             if !factor.is_finite() || factor <= 0.0 {
                 return Err(Error::NumericalFailure);
             }
-            if self.step_s * (factor * (left.mass_kg + right.mass_kg)).sqrt() > MAX_INTERVAL {
+            if self.step_s * (factor * (left.mass_kg + right.mass_kg)).sqrt() > MAX_LOCAL_PHASE {
                 return Err(Error::CloseEncounter);
             }
             for (axis, offset) in d.into_iter().enumerate() {
@@ -122,8 +134,9 @@ impl System {
             let (left, right) = (&self.bodies[i], &self.bodies[j]);
             let r = norm(difference(left.position_m, right.position_m));
             let travel = self.step_s * norm(difference(left.velocity_m_s, right.velocity_m_s));
+            let gap = r - (left.radius_m + right.radius_m);
             // Conservatively reject even oblique passes if contact is possible.
-            if travel > MAX_INTERVAL * r || travel >= r - (left.radius_m + right.radius_m) {
+            if travel > MAX_FRACTIONAL_TRAVEL * r || travel >= gap {
                 return Err(Error::CloseEncounter);
             }
         }

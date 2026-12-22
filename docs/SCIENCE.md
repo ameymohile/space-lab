@@ -20,7 +20,7 @@ Monitor E = Σ m|v|²/2 − Σᵢ<ⱼ G mᵢ mⱼ/r in J, P = Σ mv in kg m/s an
 
 No softening, merging, substeps or force clamps. Reject contact and require h√(G(mᵢ+mⱼ)/r³) ≤ 0.1 at both force evaluations. That caps local circular phase advance at about 1/63 of a turn. Before drifting, require h|uⱼ−uᵢ| ≤ 0.1r and strictly less than the surface gap. The triangle inequality then rules out contact along the numerical drift. This conservative tripwire can stop a receding pair. It neither solves the continuous collision time nor certifies an accuracy bound. Invalid values and nonfinite diagnostics abort the candidate step and leave the last accepted state intact. Restart from a better separated configuration or rerun offline with a smaller fixed h.
 
-Use well-scaled planetary systems near the origin. Extreme mass ratios, underflow and cancellation at large offsets can lose precision despite finite diagnostics. Omit tides, material deformation, spin, mass loss, relativity and radiation. Do not extrapolate across close passages. Long-run error bounds and independent REBOUND comparison are pending.
+Use well-scaled planetary systems near the origin. Extreme mass ratios, underflow and cancellation at large offsets can lose precision despite finite diagnostics. Omit tides, material deformation, spin, mass loss, relativity and radiation. Do not extrapolate across close passages. An external REBOUND comparison remains pending.
 
 ## Regression contract
 
@@ -30,3 +30,35 @@ These are deterministic implementation error budgets, separate from measurement 
 - Relative energy error ≤ 4q² across a full ellipse, the scale of the squared periapsis phase increment. Relative angular momentum, scaled total momentum and scaled barycenter error ≤ 10⁻¹¹ allow several operations per step over thousands of steps at binary64 roundoff. Check asymmetric noncoplanar motion to avoid relying on exact cancellation.
 - One short acceleration step tolerates relative error 10⁻⁸ for a fractional displacement below 10⁻⁹. At 99%, 100%, 101% escape speed check the sign of binding energy, tolerating 10⁻¹⁴ of kinetic energy at the threshold for rounding.
 - Reject invalid bodies, contact, unresolved drift, excessive step and arithmetic overflow. A rejected advance must preserve all bodies exactly.
+
+### Eccentric timing
+
+At each sixteenth of a period for e = 0.3, solve [Kepler's equation](https://ssd.jpl.nasa.gov/planets/approx_pos.html) in radians by Newton iteration. Require |E − e sin E − 2πt/T| < 10⁻¹⁴. Here E is eccentric anomaly. The analytic relative position is a(cos E − e, √(1−e²) sin E, 0). Each equal mass should be within 32q² a/2 of its signed half of that vector, using the same ellipse budget throughout the orbit.
+
+### Inner-system regression inputs
+
+The test fixture in `crates/simulation-core/tests/inner_system.rs` uses [JPL DE440 GM, au and Julian year](https://ssd.jpl.nasa.gov/astro_par.html), [JPL Table 1 J2000 semi-major axes](https://ssd.jpl.nasa.gov/planets/approx_pos.html), [mean planetary radii](https://ssd.jpl.nasa.gov/planets/phys_par.html) and the [IAU 2015 B3 nominal solar radius](https://www.iau.org/common/Uploaded%20files/IAUGA2015-Resolution-B3-recommended-nominal-conversion.pdf#page=2), accessed 2026-12-22. Use Earth GM alone at the Earth–Moon barycenter's fitted distance and Mars system GM. The fitted distances only set initial radii. No elements are extrapolated.
+
+Follow [wasm-v1](contracts/wasm-v1.md) with coplanar prograde circular speeds, synthetic phases k × 2.399963 rad, masses GM/G and a shift to the barycenter at rest. Both tests use h = 3600 s and 8766 steps per Julian year. Results below are native release measurements with rustc 1.100.1 on aarch64-apple-darwin.
+
+### Ten-year position error
+
+Compare every hourly barycentric position against classical RK4 at 1800 s. RK4 independently sums all other sources' GM at each target in the orbital plane. As a resolution check, require the maximum change between 3600 s and 1800 s RK4 to stay below 0.1% of each position budget. Both solvers share initial conditions, so this comparison cannot verify the catalog.
+
+For each planet use n = √((GM☉ + GMᵢ)/a³) and q = nh. The circular Verlet phase lag above accumulates over nD/(2π) revolutions to about nDq²/3 radians in duration D. Multiplying by a gives the leading O(h²) position scale. Allow twice that estimate for within-orbit errors and mutual perturbations. For the Sun, sum the planetary limits weighted by GMᵢ/GM☉, from the zero barycentric mass moment and the triangle inequality. These are regression limits for this smooth trajectory.
+
+| Body | Peak Verlet vs RK4 (m) | Limit (m) | Peak RK4 refinement change (m) |
+|---|---:|---:|---:|
+| Sun | 21.07607 | 49.19671 | 8.685671e-6 |
+| Mercury | 4.463301e7 | 8.920067e7 | 43.78966 |
+| Venus | 4.936292e6 | 1.000134e7 | 0.4387576 |
+| Earth | 1.616929e6 | 3.219172e6 | 0.09074671 |
+| Mars | 3.536031e5 | 7.372045e5 | 0.2851092 |
+
+### Millennium energy drift
+
+Sample δ = (E − E₀)/|E₀| after each of 8,766,000 steps. Require each century's peak |δ| < 10⁻¹⁰ and the absolute least-squares slope of the ten signed century means < 10⁻¹² per millennium. Averaging suppresses orbital oscillations. The trend budget limits sustained linear drift to 1% of the peak allowance over the run.
+
+Century peaks ranged from 3.031705e-11 to 3.110063e-11. The first and last were 3.044204e-11 and 3.034476e-11. Signed century means ranged from 1.666399e-12 to 1.846727e-12. Final δ was +6.803170e-12 and the fitted slope was +8.672110e-14 per millennium. No secular growth exceeded the stated tolerance. Bounded energy error still permits accumulating phase error.
+
+Run `cargo test --release -- --ignored --nocapture` for the millennium test. It took 1.50 s excluding compilation. The ten-year comparison runs in the default suite.

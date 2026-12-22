@@ -154,7 +154,7 @@ export function asLabExports(exports: WebAssembly.Exports): LabExports {
   return exports as unknown as LabExports;
 }
 
-/** Stateless wasm-v1.14 functions, independent of the solar lab's lifecycle. */
+/** Stateless wasm-v1.14 and v1.15 (`kerr_ray`) functions, independent of the solar lab's lifecycle. */
 type KerrDirection = 1 | -1;
 export type KerrExports = Readonly<{
   kerr_outer_horizon: (gm: number, spin: number) => number;
@@ -173,7 +173,25 @@ export type KerrExports = Readonly<{
     index: number,
     axis: 0 | 1,
   ) => number;
+  /**
+   * docs/contracts/kerr-image-v1.md. Field 0 outcome (0 escaped, 1 captured, 2 disk),
+   * 1–2 θ∞ and φ∞ (escaped), 3 disk radius in m, 4 redshift g (disk), 5 crossings.
+   * diskOutM = 0 means no disk. Reading several fields of one ray in a row traces once.
+   */
+  kerr_ray: (
+    gm: number,
+    spin: number,
+    inclinationRad: number,
+    alphaM: number,
+    betaM: number,
+    diskInM: number,
+    diskOutM: number,
+    field: KerrRayField,
+  ) => number;
 }>;
+
+export type KerrRayField = 0 | 1 | 2 | 3 | 4 | 5;
+export const KerrRayOutcome = { escaped: 0, captured: 1, disk: 2 } as const;
 
 const KERR_EXPORTS = [
   "kerr_outer_horizon",
@@ -185,6 +203,7 @@ const KERR_EXPORTS = [
   "kerr_orbital_omega",
   "kerr_frame_dragging",
   "kerr_shadow",
+  "kerr_ray",
 ] as const satisfies readonly (keyof KerrExports)[];
 
 export function asKerrExports(exports: WebAssembly.Exports): KerrExports {

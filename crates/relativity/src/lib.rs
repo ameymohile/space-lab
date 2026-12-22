@@ -4,6 +4,8 @@
 #![forbid(unsafe_code)]
 
 pub mod kerr;
+/// Kerr null geodesics for the image (TASK-0081, kerr-image-v1).
+pub mod kerr_ray;
 mod schwarzschild;
 mod special;
 /// Hypothetical Ellis wormhole (TASK-0059); every output is `Classification::Hypothetical`.

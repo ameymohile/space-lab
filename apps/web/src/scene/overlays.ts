@@ -1,19 +1,134 @@
 // Science overlays (worker-v1.4): habitable zones, Roche limits and Lagrange points. Every overlay
 // is an approximation computed in the worker; this module only draws read-only copies. Nothing
 // animates (prefers-reduced-motion needs no special case), and nothing writes to the model.
-import { Color, Mesh, PlaneGeometry, ShaderMaterial } from "three";
-import type { Body, Overlays, Snapshot } from "../model";
+import { Color, Mesh, PlaneGeometry, ShaderMaterial, Vector3 } from "three";
+import type { Body, Overlays, Snapshot, Vec3 } from "../model";
 import { type Frame, toScreen } from "./placement";
 
 /** Which overlays the viewer has switched on (view state only). */
 export type OverlayLayers = { hz: boolean; roche: boolean; lagrange: boolean };
 export const DEFAULT_OVERLAYS: OverlayLayers = { hz: true, roche: false, lagrange: false };
 
+/**
+ * Controlled or uncontrolled overlay state. With `controlled` (the `overlays` prop) the layers
+ * come from it and a toggle only reports the next value; without it the internal state is used
+ * and updated. `onChange` (onOverlaysChange) is told about every toggle in both modes.
+ */
+export function overlayControl(
+  controlled: OverlayLayers | undefined,
+  internal: OverlayLayers,
+  setInternal: (next: OverlayLayers) => void,
+  onChange?: (next: OverlayLayers) => void,
+) {
+  const layers = controlled ?? internal;
+  return {
+    layers,
+    toggle(key: keyof OverlayLayers) {
+      const next = { ...layers, [key]: !layers[key] };
+      if (!controlled) setInternal(next);
+      onChange?.(next);
+    },
+  };
+}
+
+// Overlay planes. Rings are drawn in the plane of the motion they describe, not in z = 0:
+// - Roche rings: the pair's instantaneous orbital plane, normal r x v of the satellite about
+//   its primary.
+// - Habitable zones: the plane of the star's own orbiting bodies (summed m r x v about the star,
+//   bodies whose derived.host is the star); with none, the system's invariable plane (total
+//   angular momentum about the barycentre).
+// - Lagrange points need nothing here: the worker already places them in the pair's plane.
+// A plane is degenerate when |h| <= 1e-12 |r| |v| summed (radial or resting motion, or no
+// bodies); every overlay then falls back to the snapshot's z = 0 plane.
+export const Z_NORMAL: Vec3 = [0, 0, 1];
+const DEGENERATE = 1e-12;
+
+type Sum = { h: [number, number, number]; scale: number };
+function addMomentum(sum: Sum, m: number, b: Body, c: { r: Vec3; v: Vec3 }) {
+  const rx = b.positionM[0] - c.r[0];
+  const ry = b.positionM[1] - c.r[1];
+  const rz = b.positionM[2] - c.r[2];
+  const vx = b.velocityMS[0] - c.v[0];
+  const vy = b.velocityMS[1] - c.v[1];
+  const vz = b.velocityMS[2] - c.v[2];
+  const hx = m * (ry * vz - rz * vy);
+  const hy = m * (rz * vx - rx * vz);
+  const hz = m * (rx * vy - ry * vx);
+  const scale = m * Math.hypot(rx, ry, rz) * Math.hypot(vx, vy, vz);
+  if (![hx, hy, hz, scale].every(Number.isFinite)) return;
+  sum.h[0] += hx;
+  sum.h[1] += hy;
+  sum.h[2] += hz;
+  sum.scale += scale;
+}
+function unitOf(sum: Sum): Vec3 | null {
+  const n = Math.hypot(...sum.h);
+  if (!(n > DEGENERATE * sum.scale) || !(n > 0) || !Number.isFinite(n)) return null;
+  return [sum.h[0] / n, sum.h[1] / n, sum.h[2] / n];
+}
+const state = (b: Body) => ({ r: b.positionM, v: b.velocityMS });
+const usable = (b: Body | undefined): b is Body =>
+  b?.positionM.every(Number.isFinite) === true && b.velocityMS.every(Number.isFinite);
+
+/** Unit normal of the pair's orbital plane, r x v of `secondary` about `primary`; null if degenerate. */
+export function pairNormal(bodies: readonly Body[], primary: number, secondary: number) {
+  const p = bodies[primary];
+  const s = bodies[secondary];
+  if (!usable(p) || !usable(s) || primary === secondary) return null;
+  const sum: Sum = { h: [0, 0, 0], scale: 0 };
+  addMomentum(sum, 1, s, state(p));
+  return unitOf(sum);
+}
+
+/** Unit normal of the invariable plane (total angular momentum about the barycentre); null if degenerate. */
+export function invariableNormal(bodies: readonly Body[]) {
+  const massive = bodies.filter((b) => usable(b) && b.massKg > 0 && Number.isFinite(b.massKg));
+  const m = massive.reduce((t, b) => t + b.massKg, 0);
+  if (!(m > 0) || !Number.isFinite(m)) return null;
+  const mean = (pick: (b: Body) => Vec3, k: number) =>
+    massive.reduce((t, b) => t + b.massKg * (pick(b)[k] as number), 0) / m;
+  const pos = (b: Body) => b.positionM;
+  const vel = (b: Body) => b.velocityMS;
+  const c = {
+    r: [mean(pos, 0), mean(pos, 1), mean(pos, 2)] as const,
+    v: [mean(vel, 0), mean(vel, 1), mean(vel, 2)] as const,
+  };
+  const sum: Sum = { h: [0, 0, 0], scale: 0 };
+  for (const b of massive) addMomentum(sum, b.massKg, b, c);
+  return unitOf(sum);
+}
+
+/**
+ * Plane of a star's habitable zone: its orbiting bodies' summed angular momentum about it, else
+ * the invariable plane, else z = 0.
+ */
+export function hzNormal(bodies: readonly Body[], star: number): Vec3 {
+  const s = bodies[star];
+  if (usable(s)) {
+    const sum: Sum = { h: [0, 0, 0], scale: 0 };
+    let n = 0;
+    bodies.forEach((b, i) => {
+      if (i === star || b.derived?.host !== star || !usable(b)) return;
+      if (!(b.massKg > 0) || !Number.isFinite(b.massKg)) return;
+      addMomentum(sum, b.massKg, b, state(s));
+      n++;
+    });
+    const own = n > 0 ? unitOf(sum) : null;
+    if (own) return own;
+  }
+  return invariableNormal(bodies) ?? Z_NORMAL;
+}
+
+/** Plane of a Roche ring: the pair's orbital plane, else z = 0. */
+export const rocheNormal = (bodies: readonly Body[], primary: number, satellite: number): Vec3 =>
+  pairNormal(bodies, primary, satellite) ?? Z_NORMAL;
+
 /** Labelling rule text (worker-v1.4), shown verbatim in the legend. */
 export const LABELS = {
   hz: "Kopparapu et al. 2014 conservative habitable zone (estimate)",
   roche: "Fluid Roche limit (approximation)",
   rigid: "rigid limit fainter, dotted",
+  rocheHidden: "inside the enlarged marker; switch to true scale to see it",
   lagrange: "L1\u2013L5, circular restricted three-body approximation at the current separation",
   unstable: "not stable for this mass ratio",
 } as const;
@@ -163,8 +278,10 @@ export type PlateFrame = {
  * A pool of annulus meshes for habitable zones and Roche rings. Meshes live in their own scene,
  * rendered before the bodies, so every band sits behind planets, trails and guides.
  */
+const LOCAL_Z = new Vector3(0, 0, 1);
 export function createRings(add: (m: Ring) => void) {
   const pool: Ring[] = [];
+  const along = new Vector3();
   let used = 0;
 
   function ring(
@@ -173,6 +290,7 @@ export function createRings(add: (m: Ring) => void) {
     innerM: number,
     outerM: number,
     s: Style,
+    normal: Vec3,
   ) {
     if (!(outerM > 0) || !Number.isFinite(outerM) || !(innerM >= 0)) return;
     let m = pool[used];
@@ -192,6 +310,8 @@ export function createRings(add: (m: Ring) => void) {
       (centre[2] - f.sz - f.cz) / f.extent,
     );
     m.scale.set(scale, scale, 1);
+    // The plane geometry lies in local z = 0; turn its normal onto the overlay's plane normal.
+    m.quaternion.setFromUnitVectors(LOCAL_Z, along.set(normal[0], normal[1], normal[2]));
     const u = m.material.uniforms as Record<string, { value: unknown }>;
     (u.uScale as { value: number }).value = scale;
     (u.uPx as { value: number }).value = f.px;
@@ -217,13 +337,15 @@ export function createRings(add: (m: Ring) => void) {
       if (f) {
         for (const z of shown.hz) {
           const star = bodies[z.star];
-          if (star) ring(f, star.positionM, z.innerM, z.outerM, styles.hz);
+          if (star)
+            ring(f, star.positionM, z.innerM, z.outerM, styles.hz, hzNormal(bodies, z.star));
         }
         for (const r of shown.roche) {
           const p = bodies[r.primary];
           if (!p) continue;
-          ring(f, p.positionM, 0, r.rigidM, styles.rigid);
-          ring(f, p.positionM, 0, r.fluidM, styles.fluid);
+          const normal = rocheNormal(bodies, r.primary, r.satellite);
+          ring(f, p.positionM, 0, r.rigidM, styles.rigid, normal);
+          ring(f, p.positionM, 0, r.fluidM, styles.fluid, normal);
         }
       }
       for (let k = used; k < pool.length; k++) (pool[k] as Ring).visible = false;

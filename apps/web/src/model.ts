@@ -101,10 +101,9 @@ export type ViewportProps = {
   trueScale: boolean;
   guides: boolean;
   placement?: Placement;
-  /** Science overlay toggles (TASK-0038/0039). When given, the Viewport shows these. */
-  overlays?: OverlayToggles;
-  /** Called when the learner changes an overlay toggle in the Viewport. */
-  onOverlaysChange?: (overlays: OverlayToggles) => void;
+  /** Controlled overlay toggles; when absent the Viewport keeps its own (HZ on). */
+  overlays?: { hz: boolean; roche: boolean; lagrange: boolean };
+  onOverlaysChange?: (overlays: { hz: boolean; roche: boolean; lagrange: boolean }) => void;
 };
 /** Which worker-v1.4 overlays are shown; saved as scenario-v2 `view.overlays`. */
 export type OverlayToggles = Readonly<{ hz: boolean; roche: boolean; lagrange: boolean }>;

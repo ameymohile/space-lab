@@ -14,6 +14,7 @@ import {
   distanceText,
   LABELS,
   type OverlayLayers,
+  overlayControl,
   overlaysOf,
   visibleOverlays,
 } from "./overlays";
@@ -96,8 +97,15 @@ export function Viewport(props: ViewportProps) {
   const [status, setStatus] = useState<Status>("ok");
   const [generation, setGeneration] = useState(0);
   const [trails, setTrails] = useState(true);
-  const [overlayLayers, setOverlayLayers] = useState<OverlayLayers>(DEFAULT_OVERLAYS);
+  const [ownOverlays, setOwnOverlays] = useState<OverlayLayers>(DEFAULT_OVERLAYS);
+  const { layers: overlayLayers, toggle } = overlayControl(
+    props.overlays,
+    ownOverlays,
+    setOwnOverlays,
+    props.onOverlaysChange,
+  );
   const [merged, setMerged] = useState(false);
+  const [rocheHidden, setRocheHidden] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   // Placement cursor (view state only): set by hover, press-and-drag or the keyboard.
   const [cursor, setCursor] = useState<Cursor | null>(null);
@@ -156,13 +164,8 @@ export function Viewport(props: ViewportProps) {
     if (bad(here) && !bad(there)) setFlipped((v) => !v);
   }, [props, camera, trails, overlayLayers, aim, cursor]);
 
-  // Entering placement starts the cursor half a view radius from the host (or at the view
-  // centre) and focuses the placement panel for the keyboard; leaving it clears the cursor.
-  useEffect(() => {
-    if (!active) {
-      setCursor(null);
-      return;
-    }
+  // The starting cursor: half a view radius from the host, or the view centre without one.
+  function startCursor(): Cursor {
     const { props: p, camera: c } = latest.current;
     const host = p.placement?.host;
     const h = host !== null && host !== undefined ? p.snapshot.bodies[host] : undefined;
@@ -171,7 +174,20 @@ export function Viewport(props: ViewportProps) {
     const at: Vec3 = h?.positionM.every(Number.isFinite)
       ? [h.positionM[0] + r, h.positionM[1], 0]
       : [centre[0], centre[1], 0];
-    setCursor({ at, along: 0, out: 0 });
+    return { at, along: 0, out: 0 };
+  }
+  const start = useRef(startCursor);
+  start.current = startCursor;
+
+  // Entering placement sets the starting cursor and focuses the placement panel before the
+  // first paint (a layout effect), so Escape and the arrows work from the first frame; leaving
+  // it clears the cursor.
+  useLayoutEffect(() => {
+    if (!active) {
+      setCursor(null);
+      return;
+    }
+    setCursor(start.current());
     setSaid("");
     setFlipped(false);
     setDetails(false);
@@ -179,7 +195,7 @@ export function Viewport(props: ViewportProps) {
   }, [active]);
 
   // Escape also cancels while focus is on nothing in particular (after a click on the plate).
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!active) return;
     function onEscape(e: globalThis.KeyboardEvent) {
       if (e.key !== "Escape" || document.activeElement !== document.body) return;
@@ -203,7 +219,9 @@ export function Viewport(props: ViewportProps) {
   place.current = commit;
 
   function keys(e: KeyboardEvent<HTMLElement>) {
-    if (!placement || !cursor) return;
+    if (!placement) return;
+    // Never ignore a key for want of a cursor: fall back to the starting one.
+    const current = cursor ?? start.current();
     const onButton = e.target instanceof HTMLButtonElement;
     if (e.key === "Escape") {
       e.preventDefault();
@@ -213,7 +231,7 @@ export function Viewport(props: ViewportProps) {
     }
     if (e.key === "Enter" && !onButton) {
       e.preventDefault();
-      commit(placement, cursor, "");
+      commit(placement, current, "");
       return;
     }
     const dir = (
@@ -227,15 +245,15 @@ export function Viewport(props: ViewportProps) {
     const bodies = props.snapshot.bodies;
     let next: Cursor;
     if (e.shiftKey) {
-      const s = solve(bodies, placement, cursor);
+      const s = solve(bodies, placement, current);
       // Velocity step: a tenth of the circular speed (outside the snap band), or a tenth of
       // the drag scale without a host. Up/Down: prograde; Right/Left: outward/inward.
       const k = s.vc > 0 ? 0.1 * s.vc : s.scale / 10;
-      next = { ...cursor, along: s.along + dir[1] * k, out: s.out + dir[0] * k };
+      next = { ...current, along: s.along + dir[1] * k, out: s.out + dir[0] * k };
     } else {
       // Cursor step: 5 % of the view radius, so it scales with zoom.
       const d = 0.05 * (camera.span ?? extentOf(bodies));
-      next = { ...cursor, at: [cursor.at[0] + dir[0] * d, cursor.at[1] + dir[1] * d, 0] };
+      next = { ...current, at: [current.at[0] + dir[0] * d, current.at[1] + dir[1] * d, 0] };
     }
     const s = solve(bodies, placement, next);
     setCursor(next);
@@ -333,7 +351,7 @@ export function Viewport(props: ViewportProps) {
       redraw();
     }
     try {
-      plate.current = createPlate(view, names, setMerged);
+      plate.current = createPlate(view, names, setMerged, setRocheHidden);
       resize();
     } catch (error) {
       console.error("Could not initialize the orbital view", error);
@@ -414,7 +432,6 @@ export function Viewport(props: ViewportProps) {
   const shown = visibleOverlays(overlaysOf(snapshot), selected, overlayLayers);
   const nameOf = (i: number) => snapshot.bodies[i]?.name ?? `Body ${i + 1}`;
   const selectedName = snapshot.bodies[selected]?.name ?? "the selected body";
-  const toggle = (key: keyof OverlayLayers) => setOverlayLayers((o) => ({ ...o, [key]: !o[key] }));
   return (
     <div
       className={`orbit-plate${active ? " placing" : ""}${active && flipped && !compact ? " place-left" : ""}`}
@@ -509,6 +526,7 @@ export function Viewport(props: ViewportProps) {
                     )
                     .join("; ")}`
                 : `: none for ${selectedName} (select a planet or moon)`}
+              {shown.roche.length > 0 && rocheHidden && !trueScale ? `; ${LABELS.rocheHidden}` : ""}
             </span>
           </li>
         )}

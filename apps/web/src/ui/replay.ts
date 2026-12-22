@@ -6,7 +6,7 @@
 import type { Snapshot, Vec3 } from "../model";
 import type { Scenario, ScenarioEdit } from "../persistence/scenario";
 import type { BuilderOption, Preset } from "../sim/protocol";
-import type { EditOpts, EditResult } from "./useSim";
+import type { EditOpts, EditResult, Sim } from "./useSim";
 
 export type ReplayOps = {
   presets: readonly Preset[];
@@ -86,7 +86,31 @@ function indexOf(ops: ReplayOps, name: string): number {
 const refuse = (message: string): EditResult => ({ ok: false, code: "invalid", message });
 const missing = (name: string) => refuse(`${name} is not in the system at this step.`);
 
-async function runEdit(ops: ReplayOps, edit: ScenarioEdit): Promise<EditResult> {
+/** The replay operations of the live simulation (library loads, undo and redo). */
+export function replayOps(sim: Sim): ReplayOps {
+  return {
+    presets: sim.state.presets,
+    templates: sim.state.templates,
+    starKinds: sim.state.starKinds,
+    latestSnapshot: sim.latestSnapshot,
+    loadPreset: sim.loadPreset,
+    setMass: sim.setMass,
+    addPlanet: sim.addPlanet,
+    removeBody: sim.removeBody,
+    addStar: sim.addStar,
+    addCompanion: sim.addCompanion,
+    addBody: sim.addBody,
+    setState: sim.setState,
+    setStarAge: sim.setStarAge,
+    replaceStar: sim.replaceStar,
+  };
+}
+
+/**
+ * Sends one recipe edit, quietly, with names resolved against the newest snapshot (TASK-0074
+ * redo). Like every edit it rebuilds the run at t = 0.
+ */
+export async function runEdit(ops: ReplayOps, edit: ScenarioEdit): Promise<EditResult> {
   const quiet: EditOpts = { quiet: true };
   switch (edit.type) {
     case "addPlanet":

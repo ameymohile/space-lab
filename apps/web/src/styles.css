@@ -2053,3 +2053,29 @@ details[open] > summary::before {
   }
 }
 /* ---------- end TASK-0061 ---------- */
+
+/* ---------- TASK-0074 undo and redo ---------- */
+.undo-bar {
+  margin: 0.75rem 0;
+}
+
+.undo-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.undo-btn {
+  min-height: 44px;
+}
+
+.undo-btn[aria-disabled="true"] {
+  color: var(--text-2);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+
+.undo-note {
+  margin: 0.25rem 0 0;
+}
+/* ---------- end TASK-0074 ---------- */

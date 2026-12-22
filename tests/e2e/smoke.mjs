@@ -31,6 +31,7 @@ import { runTidyTests } from "./tidy.mjs";
 import { runTourTests } from "./tour.mjs";
 import { runUiPerfTests } from "./ui-perf.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
+import { runUndoTests } from "./undo.mjs";
 import { runWormholeTests } from "./wormhole.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -247,6 +248,7 @@ try {
   if (ready) await runTourTests({ browser, url, step, axeSource }); // TASK-0061 first-visit tour
   if (ready) await runUiPerfTests({ browser, url, step }); // TASK-0062 render cost, scroll, focus
   if (ready) await runReviewAppFixTests({ browser, url, step }); // CODEX-APP-M1c #1, #2, #4
+  if (ready) await runUndoTests({ browser, url, step, axeSource }); // TASK-0074 undo and redo
 } finally {
   await browser.close();
   await server.close();

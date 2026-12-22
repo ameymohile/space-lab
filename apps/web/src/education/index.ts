@@ -2,6 +2,7 @@ import { bodies } from "./bodies";
 import { model } from "./model";
 import { orbits } from "./orbits";
 import { planets } from "./planets";
+import { relativity } from "./relativity";
 import { simulation } from "./simulation";
 import { stars } from "./stars";
 import { thermal } from "./thermal";
@@ -18,6 +19,7 @@ export const entries: readonly Entry[] = [
   ...planets,
   ...thermal,
   ...simulation,
+  ...relativity,
 ];
 
 export function getEntry(id: string): Entry | undefined {

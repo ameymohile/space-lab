@@ -1,0 +1,415 @@
+/* TASK-0042 relativity page. Tokens and base controls come from styles.css. */
+.rel-page {
+  min-height: 100vh;
+  overflow-wrap: anywhere;
+}
+
+.rel-masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s2) var(--s4);
+  padding: var(--s2) var(--s4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+
+.rel-masthead h1 {
+  font: 600 1rem / 1.5 var(--serif);
+  letter-spacing: 0.04em;
+}
+
+.rel-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rel-nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  color: var(--text);
+  font-size: 0.875rem;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.rel-nav a[aria-current="page"] {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration-thickness: 2px;
+}
+
+.rel-toc {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: var(--s1) var(--s4);
+  background: var(--surface);
+  border-bottom: 1px solid var(--edge);
+}
+
+.rel-main {
+  display: grid;
+  gap: var(--s6);
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: var(--s6) var(--s4) 64px;
+}
+
+.rel-intro {
+  max-width: 70ch;
+  color: var(--text-2);
+}
+
+.rel-state {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.rel-section {
+  display: grid;
+  gap: var(--s4);
+  padding: var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  /* The sticky section links must never cover a focused heading or control (WCAG 2.4.11). */
+  scroll-margin-top: 56px;
+}
+
+.rel-section h2 {
+  font: 400 1.5rem / 1.2 var(--serif);
+  scroll-margin-top: 56px;
+}
+
+.rel-learn-body h3 {
+  margin: var(--s2) 0 0;
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+.rel-section :focus-visible,
+.rel-page :focus-visible {
+  scroll-margin-top: 64px;
+}
+
+.rel-model {
+  max-width: 75ch;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.rel-model .tag,
+.rel-caption .tag {
+  margin-right: var(--s1);
+}
+
+/* Lensing: the view takes the space; controls and readouts beside it (below when narrow). */
+.rel-lens {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 22rem;
+  gap: var(--s4);
+  align-items: start;
+}
+
+.rel-lens-view {
+  display: grid;
+  gap: var(--s2);
+}
+
+.rel-canvas {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  min-height: 240px;
+  background: #000;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.rel-canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.rel-canvas-state {
+  position: absolute;
+  inset: auto var(--s2) var(--s2) var(--s2);
+  padding: var(--s2);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  font-size: 0.875rem;
+}
+
+.rel-caption {
+  font-size: 0.875rem;
+  color: var(--text-2);
+}
+
+.rel-split {
+  display: grid;
+  grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
+  gap: var(--s6);
+  align-items: start;
+}
+
+.rel-controls {
+  display: grid;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.rel-field {
+  display: grid;
+  gap: var(--s1);
+}
+
+.rel-field legend,
+.rel-field-title {
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+
+.rel-field-row {
+  display: grid;
+  gap: var(--s2);
+}
+
+.rel-range {
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.rel-exact .field {
+  max-width: 14rem;
+}
+
+.rel-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+.rel-facts .fact dd {
+  font-size: 1rem;
+}
+
+.rel-error {
+  padding: var(--s2);
+  border: 1px solid var(--error);
+  border-radius: 4px;
+  color: var(--error);
+  font-size: 0.875rem;
+}
+
+.rel-verdict {
+  padding: var(--s2) var(--s4);
+  border-left: 3px solid var(--accent);
+  background: var(--ink);
+  font: 400 1.125rem / 1.4 var(--serif);
+}
+
+.rel-verdict .tag {
+  font-family: var(--sans);
+}
+
+/* Clock chart: shape and dash patterns carry meaning as well as colour. */
+.rel-chart {
+  display: grid;
+  gap: var(--s2);
+  margin: 0;
+  min-width: 0;
+}
+
+.rel-chart > svg {
+  width: 100%;
+  height: auto;
+  background: var(--ink);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.rel-axis text {
+  fill: var(--text-2);
+  font: 12px var(--sans);
+}
+
+.rel-grid {
+  stroke: #1f2a3a;
+  stroke-width: 1;
+}
+
+.rel-guide {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+  stroke-dasharray: 2 4;
+}
+
+.rel-now {
+  stroke: var(--focus);
+  stroke-width: 1;
+}
+
+.rel-line-static,
+.rel-line-orbit,
+.rel-line-unstable {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.rel-line-static {
+  stroke: var(--text);
+}
+
+.rel-line-orbit {
+  stroke: var(--accent);
+  stroke-dasharray: 10 5;
+}
+
+.rel-line-unstable {
+  stroke: var(--accent);
+  stroke-dasharray: 2 4;
+}
+
+.rel-dot-static {
+  fill: var(--text);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.rel-dot-orbit {
+  fill: var(--accent);
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.rel-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0 0 var(--s1);
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.rel-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.rel-table summary,
+.rel-learn summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+  font-size: 0.875rem;
+}
+
+.rel-table table,
+.rel-compare {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.rel-table th,
+.rel-table td,
+.rel-compare th,
+.rel-compare td {
+  padding: var(--s1) var(--s2);
+  border-bottom: 1px solid #1f2a3a;
+  text-align: left;
+  vertical-align: top;
+}
+
+.rel-table thead th,
+.rel-compare thead th {
+  color: var(--text-2);
+  font-weight: 500;
+  border-bottom-color: var(--edge);
+}
+
+.rel-compare caption {
+  margin-bottom: var(--s2);
+  text-align: left;
+  font: 400 1.125rem / 1.3 var(--serif);
+}
+
+.rel-learn-body {
+  display: grid;
+  gap: var(--s2);
+  max-width: 75ch;
+  padding: var(--s2) 0 0;
+  font-size: 0.875rem;
+}
+
+.rel-learn-body ul {
+  margin: 0;
+  padding-left: var(--s4);
+}
+
+.rel-learn-body a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.rel-equations {
+  display: grid;
+  gap: var(--s2);
+  list-style: none;
+  padding-left: 0;
+}
+
+.rel-equations li {
+  display: grid;
+  gap: 2px;
+}
+
+@media (max-width: 900px) {
+  .rel-lens,
+  .rel-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* The chart scales with its width: keep axis text legible on phones; the guide names move to
+   the hint above and the table below. */
+@media (max-width: 600px) {
+  .rel-axis text {
+    font-size: 22px;
+  }
+
+  .rel-axis .rel-guide-name {
+    display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .rel-range,
+  .rel-nav a,
+  .rel-table summary,
+  .rel-learn summary {
+    min-height: 44px;
+  }
+}

@@ -18,7 +18,9 @@ export type BuilderEdit =
   | { type: "addCompanion"; kind: number; host: string; separationM: number }
   /** `massKg: null` uses the template default. */
   | { type: "addBody"; template: number; host: string; orbitM: number; massKg: number | null }
-  | { type: "setState"; name: string; positionM: Vec3; velocityMS: Vec3 };
+  | { type: "setState"; name: string; positionM: Vec3; velocityMS: Vec3 }
+  /** worker-v1.5: the age in s of a builder main-sequence star (TASK-0038). */
+  | { type: "setStarAge"; name: string; ageS: number };
 
 export type ScenarioEdit = Edit | BuilderEdit;
 
@@ -165,6 +167,13 @@ function record(value: unknown, allowed: readonly string[], where: string) {
 function positive(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
     fail(`${label} must be a positive, finite number.`);
+  }
+  return value;
+}
+
+function nonNegative(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    fail(`${label} must be a finite number of 0 or more.`);
   }
   return value;
 }
@@ -327,10 +336,17 @@ function readEdit(value: unknown, staged: Staged, step: number, source: number):
       const velocityMS = vector(edit.velocityMS, `${where}: the velocity in m/s`);
       return { type, name, positionM, velocityMS };
     }
+    case "setStarAge": {
+      // worker-v1.5. Only builder stars can be aged; the adapter checks kind, t_MS and range.
+      const edit = record(value, ["type", "name", "ageS"], where);
+      const name = presentBody(edit.name, staged, where);
+      if (!staged.stars.has(name)) fail(`${where} ages a body that is not a builder star.`);
+      return { type, name, ageS: nonNegative(edit.ageS, `${where}: the age in seconds`) };
+    }
     default:
       fail(
         `${where} has an unknown type. Use setMass, addPlanet, removeBody, addStar, ` +
-          "addCompanion, addBody or setState.",
+          "addCompanion, addBody, setState or setStarAge.",
       );
   }
 }

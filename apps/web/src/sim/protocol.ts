@@ -65,7 +65,15 @@ export type Command =
       orbitM: number;
       massKg: number | null;
     }
-  | { type: "setState"; id: number; index: number; positionM: Vec3; velocityMS: Vec3 };
+  | { type: "setState"; id: number; index: number; positionM: Vec3; velocityMS: Vec3 }
+  /** worker-v1.5: sets a generated main-sequence star's age in s (wasm-v1.7 lab_set_star_age). */
+  | { type: "setStarAge"; id: number; index: number; ageS: number };
+
+/**
+ * worker-v1.5 `lab_star_age_clamped` after a committed mass edit or merging step: an aged star's
+ * age was clamped to its new main-sequence lifetime, or reset to 0 outside the model's mass range.
+ */
+export type AgeClamped = "clamped" | "reset";
 
 export type FailureCode = "invalid" | "encounter" | "numerical" | "notReady" | "load";
 
@@ -81,9 +89,9 @@ export type WorkerEvent =
   /** Sent after init, every accepted edit, and at most ~30 Hz while running. */
   | { type: "snapshot"; snapshot: Snapshot; running: boolean; rate: Rate }
   /** Bodies merged on contact. Sent before the snapshot in which the merge first appears. */
-  | { type: "merged"; merges: readonly Merge[] }
+  | { type: "merged"; merges: readonly Merge[]; ageClamped?: AgeClamped }
   /** Edit outcome. On rejection the previous run continues unchanged. */
-  | { type: "edit"; id: number; ok: true }
+  | { type: "edit"; id: number; ok: true; ageClamped?: AgeClamped }
   | { type: "edit"; id: number; ok: false; code: FailureCode; message: string }
   /**
    * The run stopped itself (encounter/numerical) at the last valid snapshot, loading failed, or

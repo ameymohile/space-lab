@@ -1,4 +1,4 @@
-// Library: save, list, load, duplicate, rename, delete, export and import scenario-v1 recipes,
+// Library: save, list, load, duplicate, rename, delete, export and import scenario-v2 recipes,
 // plus autosave and "Restore last session" (TASK-0023). Storage and parsing live in
 // ../persistence; this file only drives them. Replay goes through the worker (./replay.ts).
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
@@ -8,6 +8,7 @@ import {
   MAX_EDITS,
   MAX_NAME_CHARS,
   parseScenario,
+  recipeFromHistory,
   type Scenario,
   type ScenarioView,
 } from "../persistence/scenario";
@@ -19,7 +20,7 @@ import {
 } from "../persistence/store";
 import { ConfirmDialog } from "./bits";
 import { describeEdit, replay, replaySteps } from "./replay";
-import type { Sim } from "./useSim";
+import { recipeEditCount, type Sim } from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
 const STATUS_ID = "library-status";
@@ -138,7 +139,7 @@ export function useLibrary(deps: LibraryDeps) {
   const current = useCallback(
     (name: string): { ok: true; value: Scenario } | { ok: false; message: string } => {
       const { recipe: r } = depsRef.current.sim.state;
-      if (r.edits.length > MAX_EDITS) {
+      if (recipeEditCount(r) > MAX_EDITS) {
         return {
           ok: false,
           message: `This run has more than ${MAX_EDITS} changes, the most a scenario can hold. Reset to save again.`,
@@ -147,17 +148,17 @@ export function useLibrary(deps: LibraryDeps) {
       const view = { ...depsRef.current.view() };
       const bodies = depsRef.current.sim.latestSnapshot()?.bodies ?? [];
       if (view.selected && !bodies.some((b) => b.name === view.selected)) delete view.selected;
-      const parsed = parseScenario({
-        schema: "space-lab/scenario",
-        version: 1,
-        name,
-        createdAt: new Date().toISOString(),
-        appVersion: APP_VERSION,
-        preset: r.preset,
-        edits: r.edits,
-        view,
-      });
-      return parsed;
+      // TASK-0038: the edit log (builder edits, star ages, preset loads) becomes a v2 recipe.
+      return recipeFromHistory(
+        {
+          name,
+          createdAt: new Date().toISOString(),
+          appVersion: APP_VERSION,
+          preset: r.preset,
+          view,
+        },
+        r.history,
+      );
     },
     [],
   );
@@ -184,11 +185,18 @@ export function useLibrary(deps: LibraryDeps) {
         scenario,
         {
           presets: d.sim.state.presets,
+          templates: d.sim.state.templates,
+          starKinds: d.sim.state.starKinds,
           latestSnapshot: d.sim.latestSnapshot,
           loadPreset: d.sim.loadPreset,
           setMass: d.sim.setMass,
           addPlanet: d.sim.addPlanet,
           removeBody: d.sim.removeBody,
+          addStar: d.sim.addStar,
+          addCompanion: d.sim.addCompanion,
+          addBody: d.sim.addBody,
+          setState: d.sim.setState,
+          setStarAge: d.sim.setStarAge,
         },
         (step) => {
           if (live.current) setProgress({ name: scenario.name, step, steps });

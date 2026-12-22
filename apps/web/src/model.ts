@@ -1,8 +1,17 @@
 // Shared snapshot and rendering contract (owner: orchestrator). See docs/contracts/.
 // All values are SI copies made by the worker. Nothing here is authoritative state.
 export type BodyKind = "star" | "planet" | "moon" | "small" | "blackHole";
-/** wasm-v1.5 `lab_derived` field 8: observed values, or a zero-age main-sequence relation. */
-export type StellarProvenance = "observed" | "zeroAgeFit";
+/**
+ * wasm-v1.5 `lab_derived` field 8: observed values, a zero-age main-sequence relation, or
+ * (worker-v1.5, field 8 = 2) the Hurley et al. 2000 main-sequence evolution at the star's age.
+ */
+export type StellarProvenance = "observed" | "zeroAgeFit" | "evolved";
+/** worker-v1.5 `lab_end_state` 1-4: the likely remnant of a single star (approximation). */
+export type EndState =
+  | "whiteDwarf"
+  | "whiteDwarfOrNeutronStar"
+  | "neutronStar"
+  | "neutronStarOrBlackHole";
 export type Vec3 = readonly [number, number, number];
 export type Body = Readonly<{
   name: string;
@@ -19,6 +28,10 @@ export type Body = Readonly<{
   teffK: number | null; // stars only: effective temperature
   luminosityW: number | null; // stars only
   stellarProvenance: StellarProvenance | null; // stars only: where teffK and luminosityW come from
+  // worker-v1.5 star age (wasm-v1.7), SI seconds.
+  ageS: number | null; // lab_body field 13: generated main-sequence stars only (0 when new)
+  msLifetimeS: number | null; // lab_body field 14: t_MS at the current mass; null outside 0.1-100 Msun
+  endState: EndState | null; // lab_end_state; null when not applicable
   derived: DerivedValues;
 }>;
 /**
@@ -88,4 +101,10 @@ export type ViewportProps = {
   trueScale: boolean;
   guides: boolean;
   placement?: Placement;
+  /** Science overlay toggles (TASK-0038/0039). When given, the Viewport shows these. */
+  overlays?: OverlayToggles;
+  /** Called when the learner changes an overlay toggle in the Viewport. */
+  onOverlaysChange?: (overlays: OverlayToggles) => void;
 };
+/** Which worker-v1.4 overlays are shown; saved as scenario-v2 `view.overlays`. */
+export type OverlayToggles = Readonly<{ hz: boolean; roche: boolean; lagrange: boolean }>;

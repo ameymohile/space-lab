@@ -308,6 +308,19 @@ pub fn template_default(template: u32) -> Option<(f64, f64)> {
     archetype(template).map(|a| (a.mass_kg, a.radius_m))
 }
 
+/// Contract `lab_star_kind_limit(kind, which)`: 0 min, 1 max mass in kg.
+pub fn star_kind_limit(kind: u32, which: u32) -> f64 {
+    if kind as usize >= STAR_KINDS.len() {
+        return f64::NAN;
+    }
+    let (min, max) = star_range(kind);
+    match which {
+        0 => min,
+        1 => max,
+        _ => f64::NAN,
+    }
+}
+
 /// Contract `lab_template_limit(template, which)`: 0 min, 1 max mass in kg.
 pub fn template_limit(template: u32, which: u32) -> f64 {
     let (min, max) = template_range(template).unwrap_or((f64::NAN, f64::NAN));
@@ -542,14 +555,39 @@ impl Entry {
             (_, Origin::Nova) => self.radius_m = nova_radius_m(mass_kg),
             (true, Origin::Template(t)) => self.radius_m = template_radius(t, mass_kg),
             (true, Origin::Star(k)) => {
-                let (radius, luminosity, teff) = star_model(k, mass_kg)?;
+                let (radius, _, _) = star_model(k, mass_kg)?;
                 self.radius_m = radius;
-                self.light = luminosity.is_finite().then_some((luminosity, teff));
             }
             // Catalog radii are observations and stay fixed.
             (false, _) => {}
         }
+        self.refresh_light();
         Ok(())
+    }
+
+    /// True when a star's L and T_eff come from the zero-age relation: the
+    /// ZAMS kinds, and the present-day Sun once its mass differs from the
+    /// observed one (wasm-v1.5).
+    fn zero_age_light(&self) -> bool {
+        match self.origin {
+            Origin::Star(0..=3) => true,
+            Origin::Star(PRESENT_SUN) => Some(self.mass_kg) != self.catalog_mass_kg,
+            _ => false,
+        }
+    }
+
+    /// Recompute L and T_eff for the current mass (stars only). Outside the
+    /// Tout domain (0.1–100 M☉) a zero-age star has no L or T_eff (NaN).
+    fn refresh_light(&mut self) {
+        self.light = match self.origin {
+            Origin::Star(BLACK_HOLE) | Origin::Nova | Origin::Template(_) => None,
+            Origin::Star(_) if self.zero_age_light() => {
+                astro_models::zero_age_star(self.mass_kg, PRESET_Z)
+                    .ok()
+                    .map(|star| (star.luminosity_w.value, star.effective_temperature_k.value))
+            }
+            Origin::Star(_) => Some((astro_models::SOLAR_LUMINOSITY_W, SUN_TEFF_K)),
+        };
     }
 }
 
@@ -1037,7 +1075,11 @@ impl Lab {
             // Survivors carry the merged mass and radius into later rebuilds.
             let bodies = self.sim.as_ref().map_or(&[][..], |s| s.system.bodies());
             for (entry, body) in self.entries.iter_mut().zip(bodies) {
-                entry.mass_kg = body.mass_kg;
+                if entry.mass_kg != body.mass_kg {
+                    entry.mass_kg = body.mass_kg;
+                    // A surviving star's L and T_eff follow its new mass (v1.5).
+                    entry.refresh_light();
+                }
                 entry.radius_m = body.radius_m;
             }
         }
@@ -1166,8 +1208,8 @@ impl Lab {
         let body = &states[index];
         let star = matches!(entry.origin.kind(), Kind::Star | Kind::BlackHole);
         match field {
-            0 => host_of(&states, index).map_or(f64::NAN, |h| h as f64),
-            1..=3 => host_of(&states, index)
+            0 => hill_host(&states, index).map_or(f64::NAN, |h| h as f64),
+            1..=3 => hill_host(&states, index)
                 .and_then(|h| orbit(body, &states[h]))
                 .map_or(f64::NAN, |(a, e, p)| [a, e, p][(field - 1) as usize]),
             4 if !star => self
@@ -1176,6 +1218,11 @@ impl Lab {
             5 if !star => self.habitable_status(&states, index).unwrap_or(f64::NAN),
             6 => entry.light.map_or(f64::NAN, |(l, _)| l),
             7 => entry.light.map_or(f64::NAN, |(_, t)| t),
+            // Classification of fields 6 and 7: 0 observed (IAU nominal),
+            // 1 empirical fit (Tout et al. 1996 zero-age relation).
+            8 => entry
+                .light
+                .map_or(f64::NAN, |_| f64::from(u8::from(entry.zero_age_light()))),
             _ => f64::NAN,
         }
     }
@@ -1262,26 +1309,42 @@ impl Lab {
     }
 }
 
-/// The body exerting the largest acceleration on `index`; `None` for the
-/// dominant (most massive, lowest index on ties) body or a lone body.
-fn host_of(states: &[Body], index: usize) -> Option<usize> {
-    let dominant = (0..states.len()).reduce(|a, b| {
-        if states[b].mass_kg > states[a].mass_kg {
-            b
-        } else {
-            a
-        }
-    })?;
-    if dominant == index {
+/// wasm-v1.5 host rule. Bodies are taken in decreasing mass (lower index
+/// first on ties); the first is dominant, with no host and an unbounded Hill
+/// sphere. Each other body's host is the least massive earlier body whose Hill
+/// sphere r_H = d (m / 3M)^(1/3), with d its current distance from its own
+/// host of mass M, contains it. The dominant body always qualifies.
+fn hill_host(states: &[Body], index: usize) -> Option<usize> {
+    if index >= states.len() {
         return None;
     }
-    let pull = |j: usize| {
-        let r = norm(difference(states[j].position_m, states[index].position_m));
-        states[j].mass_kg / (r * r)
-    };
-    (0..states.len())
-        .filter(|&j| j != index)
-        .max_by(|&a, &b| pull(a).total_cmp(&pull(b)))
+    let mut order: Vec<usize> = (0..states.len()).collect();
+    order.sort_by(|&a, &b| {
+        states[b]
+            .mass_kg
+            .total_cmp(&states[a].mass_kg)
+            .then(a.cmp(&b))
+    });
+    let distance =
+        |a: usize, b: usize| norm(difference(states[a].position_m, states[b].position_m));
+    let mut host = vec![None; states.len()];
+    let mut hill = vec![f64::INFINITY; states.len()];
+    for (rank, &i) in order.iter().enumerate().skip(1) {
+        // Earlier entries are at least as massive; scanning from the latest
+        // finds the least massive container first.
+        let h = order[..rank]
+            .iter()
+            .rev()
+            .copied()
+            .find(|&j| distance(i, j) < hill[j])
+            .unwrap_or(order[0]);
+        host[i] = Some(h);
+        hill[i] = distance(i, h) * (states[i].mass_kg / (3.0 * states[h].mass_kg)).cbrt();
+        if i == index {
+            break;
+        }
+    }
+    host[index]
 }
 
 /// Osculating two-body (a, e, P) of `body` relative to `host` with

@@ -50,6 +50,18 @@ The Tout fits give zero-age main-sequence (ZAMS) values. At 1 M☉ and Z = 0.02 
 
 The numeric regression values in `stellar_fits_use_metallicity_and_cover_both_mass_limits` come from an independent Python evaluation of the formulae with coefficients parsed straight from `zdata.h`. They agree to rounding.
 
+## Adapter diagnostics (`lab_derived`, wasm-v1.3/v1.5, TASK-0021)
+Display-only values the Wasm adapter computes from the current state with these relations. Sources and tests: docs/DATA_SOURCES.md "Builder (wasm-v1.3, TASK-0021)".
+
+| Field | Relation | Class |
+|---|---|---|
+| 0 host | Hill-sphere rule: least massive more-massive body whose Hill sphere d (m/3M)^(1/3) about its own host contains the body; else the most massive body | Approximation |
+| 1–3 a, e, P | Osculating two-body elements about the host, μ = G(m + M); NaN when unbound | EstablishedTheory (other bodies ignored) |
+| 4 T_eq | T⁴ = Σ T_j⁴ over luminous stars, each from `equilibrium_temperature_k` with f = 1/4 and the body's Bond albedo (default 0.3) | Approximation |
+| 5 HZ status | `habitable_zone` of the most luminous star: −1 inside, 0 within, 1 outside; NaN outside 2600–7200 K | EmpiricalFit |
+| 6, 7 L, T_eff | Zero-age kinds: `zero_age_star` at the current mass (Z = 0.02). Present-day Sun: IAU 2015 B3 nominal values at its observed mass, otherwise `zero_age_star` | EmpiricalFit, or observed nominal values |
+| 8 | Class of fields 6 and 7: 0 observed, 1 EmpiricalFit | n/a |
+
 ## References
 - Tout C. A., Pols O. R., Eggleton P. P., Han Z., 1996, MNRAS 281, 257.
 - Hurley J. R., Pols O. R., Tout C. A., 2000, MNRAS 315, 543 (arXiv:astro-ph/0001295).

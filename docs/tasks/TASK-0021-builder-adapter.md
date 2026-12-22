@@ -1,5 +1,5 @@
 # TASK-0021 Builder and derived observables in the adapter (wasm-v1.3)
-v1.3 and v1.4 implemented (awaiting review). Owner: Claude "builder". Branch task/0021-builder, worktree .tools/0021-builder, base 3c4c993.
+v1.3, v1.4 and v1.5 implemented (awaiting review). Owner: Claude "builder". Branch task/0021-builder, worktree .tools/0021-builder, base 3c4c993.
 **Contract:** docs/contracts/wasm-v1.md v1.3 (binding; propose clarifications in your report). **Allowed:** crates/simulation-wasm/**, docs/DATA_SOURCES.md (template data), the root Cargo.toml only if needed, this file. Don't edit crates/simulation-core or crates/astro-models (consume them; request changes).
 ## Acceptance
 - [x] Every v1.3 export, with native tests: an empty preset isn't runnable; two stars make it runnable; a binary is bound with a correct period (Kepler); a planet around each star of a binary; template defaults and limits; derived values for Earth in preset 1 (a ≈ 1 au, e ≈ 0.017, period ≈ 365.25 d, T_eq ≈ 255 K with A = 0.306, HZ status 0); Venus too hot; a black-hole kind; atomic failures; the 16-body cap; previous presets and tests unchanged.
@@ -34,3 +34,8 @@ v1.3 and v1.4 implemented (awaiting review). Owner: Claude "builder". Branch tas
 - New exports: `lab_merge_count`, `lab_merge`, `lab_merge_name_ptr/len`, `lab_last_substeps`, `lab_last_min_substep_s`.
 - Tests: new `tests/encounters.rs` (5): near miss resolved by substeps without a merge; head-on pair merges and is reported; budget stops at 8334 steps with 16 bodies and returns OK; one body left gives NOT_READY; presets 0 and 1 bit-identical to plain `step`. The unit test `step_stops_at_first_failure_and_keeps_prior_steps` now uses an unresolvable 1 km flyby of 1 kg bodies, because a head-on pair merges under v1.4.
 - Note: preset 1 (11 bodies) reaches the budget at 18 182 steps, so a 20 000-step call returns fewer steps there.
+
+## Result (v1.5, 2026-12-22)
+- Merged task/0001-lab. `lab_derived` field 0 uses the Hill-sphere rule (Moon → Earth: a = 384 469 km, e = 0.0629, P = 27.29 d). New export `lab_star_kind_limit`. A star whose mass changes (merge or edit) recomputes L and T_eff with `zero_age_star`; the present-day Sun keeps observed values only at its observed mass. Added `lab_derived` field 8 (0 observed, 1 empirical fit) so the classification can be shown. ASTRO_MODELS.md has the derived-field classifications (authorized edit).
+- Tests: Moon host test replaces the v1.3 "Moon's host is the Sun" assertion; encounters gained star-kind limits, merged zero-age star L, and a present-day Sun that grows and is edited back.
+- Interpretation: the Hill radius uses the current distance from the body's own host, not its osculating a; v1.5 L/T_eff recomputation also applies to mass edits, not only merges, so the rule doesn't depend on how the mass changed.

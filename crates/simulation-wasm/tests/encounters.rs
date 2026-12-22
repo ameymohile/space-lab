@@ -153,3 +153,81 @@ fn abi_encounter_exports() {
     assert_eq!(lab_step(1), 4);
     assert_eq!(lab_merge_count(), 0);
 }
+
+// ---- wasm-v1.5 ----
+
+fn rel(a: f64, b: f64) -> f64 {
+    ((a - b) / b).abs()
+}
+
+#[test]
+fn star_kind_limits() {
+    let sun = astro_models::SOLAR_MASS_KG;
+    // [0.1, 10] × the default, clipped to the Tout domain 0.1–100 M☉ for 0–3.
+    let expected = [
+        (0.1, 2.0),  // red dwarf 0.2 M☉: 0.02 clipped up to 0.1
+        (0.1, 10.0), // Sun-like
+        (0.14, 14.0),
+        (0.8, 80.0), // B-type 8 M☉
+    ];
+    for (kind, (min, max)) in expected.iter().enumerate() {
+        let kind = kind as u32;
+        assert!(
+            rel(lab_star_kind_limit(kind, 0), min * sun) < 1e-15,
+            "{kind}"
+        );
+        assert!(
+            rel(lab_star_kind_limit(kind, 1), max * sun) < 1e-15,
+            "{kind}"
+        );
+    }
+    let catalog_sun = Lab::new().unwrap().body_field(0, 9);
+    assert_eq!(lab_star_kind_limit(PRESENT_SUN, 0), 0.1 * catalog_sun);
+    assert_eq!(lab_star_kind_limit(PRESENT_SUN, 1), 10.0 * catalog_sun);
+    assert!(rel(lab_star_kind_limit(5, 0), sun) < 1e-15);
+    assert!(rel(lab_star_kind_limit(5, 1), 100.0 * sun) < 1e-15);
+    assert!(lab_star_kind_limit(6, 0).is_nan() && lab_star_kind_limit(0, 2).is_nan());
+    // The limits are the ones set_mass enforces.
+    let mut lab = empty();
+    lab.add_star(0, 0.0, 0.0, 0.0, 0.0).unwrap();
+    assert_eq!(
+        lab.set_mass(0, lab_star_kind_limit(0, 1) * 1.001),
+        Err(Status::Invalid)
+    );
+    assert_eq!(lab.set_mass(0, lab_star_kind_limit(0, 1)), Ok(()));
+}
+
+#[test]
+fn a_merged_zero_age_star_takes_the_relation_at_its_new_mass() {
+    let mut lab = head_on();
+    let m = lab.body_field(0, 0);
+    lab.step(1000).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    let star = astro_models::zero_age_star(2.0 * m, 0.02).unwrap();
+    assert_eq!(lab.body_field(0, 0), 2.0 * m);
+    assert_eq!(lab.derived(0, 6), star.luminosity_w.value);
+    assert_eq!(lab.derived(0, 7), star.effective_temperature_k.value);
+    assert_eq!(lab.derived(0, 8), 1.0, "empirical fit");
+}
+
+#[test]
+fn a_present_day_sun_that_grows_switches_to_the_zero_age_relation() {
+    let mut lab = empty();
+    lab.add_star(PRESENT_SUN, -1.0e11, 0.0, 1.0e5, 0.0).unwrap();
+    lab.add_star(0, 1.0e11, 0.0, -1.0e5, 0.0).unwrap();
+    assert_eq!(lab.derived(0, 6), astro_models::SOLAR_LUMINOSITY_W);
+    assert_eq!(lab.derived(0, 8), 0.0, "observed");
+    lab.step(1000).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    assert_eq!(lab.merge_name(0), Some("Star 2"));
+    let mass = lab.body_field(0, 0);
+    let star = astro_models::zero_age_star(mass, 0.02).unwrap();
+    assert_eq!(lab.derived(0, 6), star.luminosity_w.value);
+    assert_eq!(lab.derived(0, 8), 1.0);
+    // A mass edit back to the observed mass restores the observed values.
+    let observed = lab.body_field(0, 9);
+    lab.set_mass(0, observed).unwrap();
+    assert_eq!(lab.derived(0, 6), astro_models::SOLAR_LUMINOSITY_W);
+    assert_eq!(lab.derived(0, 7), lab::SUN_TEFF_K);
+    assert_eq!(lab.derived(0, 8), 0.0);
+}

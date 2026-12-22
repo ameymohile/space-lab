@@ -1,5 +1,6 @@
 // Shared snapshot and rendering contract (owner: orchestrator). See docs/contracts/.
 // All values are SI copies made by the worker. Nothing here is authoritative state.
+export type BodyKind = "star" | "planet" | "moon" | "small" | "blackHole";
 export type Vec3 = readonly [number, number, number];
 export type Body = Readonly<{
   name: string;
@@ -10,6 +11,10 @@ export type Body = Readonly<{
   orbitM: number; // starting distance from Sun, for reference guides
   catalogMassKg: number | null; // seed value from docs/DATA_SOURCES.md; null for generated bodies
   generated: boolean; // true for user-added bodies (e.g. Nova)
+  // wasm-v1.3 builder fields; optional until the worker fills them (TASK-0007 follow-up).
+  kind?: BodyKind;
+  teffK?: number | null; // stars only: effective temperature
+  luminosityW?: number | null; // stars only
 }>;
 export type Snapshot = Readonly<{
   bodies: readonly Body[];

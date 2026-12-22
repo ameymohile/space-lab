@@ -105,3 +105,6 @@ Every rejection is a `StoreError` with a sentence and a `code`:
 
 Writes resolve only after the transaction commits, and each operation opens and closes its
 own connection. There is no automatic fallback and no remote sync.
+
+## Replay failure (decision 2026-12-22, from TASK-0023)
+This supersedes "preserve the previous experiment on failure" for replay. A replay stops at the first rejected step and keeps the valid run produced by the steps before it. The UI states which step failed and how many were applied. Users can reload the previous scenario from the Library. Parsing and validation failures still leave the current run untouched.

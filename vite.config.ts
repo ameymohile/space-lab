@@ -16,6 +16,14 @@ export default defineConfig({
     outDir: fromRoot("./dist"),
     emptyOutDir: true,
     target: "es2022",
+    // three in its own chunk (TASK-0051, docs/PERFORMANCE.md): parsed in parallel with the app
+    // chunk and cacheable across app releases. Measured: median first-snapshot time 4 to 12 ms
+    // lower on localhost (20 loads each); transfer +0.5 KB.
+    rolldownOptions: {
+      output: {
+        codeSplitting: { groups: [{ name: "three", test: /node_modules[\\/]three[\\/]/ }] },
+      },
+    },
   },
   define: { __APP_VERSION__: JSON.stringify(appVersion) },
   worker: { format: "es" },

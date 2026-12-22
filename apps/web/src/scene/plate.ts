@@ -99,6 +99,13 @@ const MIN_MARKER = 3;
 const ARC = 256;
 // Parsed once: Color.set(string) runs a regex, which allocates, so draws only copy these.
 const amber = new Color("#ffc36b");
+/**
+ * Drawing-buffer budget in device pixels (TASK-0051, docs/PERFORMANCE.md). The plate's pixel
+ * ratio is the smallest of the device's, 2, 4096 / longest side and sqrt(budget / CSS area), so a
+ * full-screen plate on a 1440p display at DPR 2 draws about 4.2 Mpx (x4 MSAA) instead of 9.2 Mpx.
+ * Typical windows (a 1440x900 window at DPR 2 gives a plate of about 2.2 Mpx) are unaffected.
+ */
+const PIXEL_BUDGET = 2 ** 22;
 const guideBlue = new Color("#99b4da");
 
 type Guide = {
@@ -315,7 +322,12 @@ export function createPlate(
     const h = canvas.clientHeight;
     if (!w || !h) return;
     frame++;
-    const density = Math.min(window.devicePixelRatio || 1, 2, 4096 / Math.max(w, h));
+    const density = Math.min(
+      window.devicePixelRatio || 1,
+      2,
+      4096 / Math.max(w, h),
+      Math.sqrt(PIXEL_BUDGET / (w * h)),
+    );
     if (w !== width || h !== height || ratio !== density) {
       width = w;
       height = h;
@@ -611,8 +623,10 @@ export function createPlate(
       models.clear();
       rings.dispose();
       field.dispose();
-      // dispose() keeps the context alive so a StrictMode remount can reuse the canvas.
+      // dispose() keeps the context alive so a StrictMode remount can reuse the canvas; a canvas
+      // that has left the document releases its context at once instead of waiting for GC.
       renderer.dispose();
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

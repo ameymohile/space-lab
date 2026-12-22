@@ -159,6 +159,9 @@ export function createSpeedRenderer(canvas: HTMLCanvasElement): SpeedRenderer {
       geometry.dispose();
       material.dispose();
       renderer.dispose();
+      // Unmounted (the canvas left the document): release the WebGL context now rather than at
+      // GC, so route changes do not pile up live contexts. A StrictMode remount keeps it.
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

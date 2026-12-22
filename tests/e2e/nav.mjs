@@ -1,18 +1,25 @@
 // TASK-0052: one navigation across the experiences. Called from smoke.mjs with its browser,
 // URL, step() and the axe source. Every page reaches every other by keyboard, aria-current marks
 // the current page, focus lands on the new page's h1, and the change is announced once.
-const LABS = {
-  solar: { label: "Solar system lab", hash: "#/", h1: /^Space Lab/ },
-  relativity: { label: "Black hole lab", hash: "#/relativity", h1: /Black hole up close/ },
-  stellar: { label: "Life of a star", hash: "#/stars-life", h1: /Life of a star/ },
-  stars: { label: "Nearby stars", hash: "#/stars", h1: /Nearby stars/ },
-  galaxies: { label: "Galaxy collisions", hash: "#/galaxies", h1: /Galaxy collisions/ },
-  wormhole: {
-    label: "Wormholes (hypothetical)",
-    hash: "#/wormhole",
-    h1: /Wormholes \(hypothetical\)/,
-  },
+// Labels, hashes and order come from routes.ts (TASK-0063), the table main.tsx and LabsNav use;
+// only each page's h1 is kept here, and a lab without one fails the import.
+import "./ts-hooks.mjs";
+
+const routes = await import("../../apps/web/src/routes.ts");
+const H1 = {
+  solar: /^Space Lab/,
+  relativity: /Black hole up close/,
+  stellar: /Life of a star/,
+  stars: /Nearby stars/,
+  galaxies: /Galaxy collisions/,
+  wormhole: /Wormholes \(hypothetical\)/,
 };
+const LABS = Object.fromEntries(
+  routes.LABS.map(({ id, label, hash }) => {
+    if (!H1[id]) throw new Error(`nav.mjs: no h1 pattern for lab "${id}"`);
+    return [id, { label, hash, h1: H1[id] }];
+  }),
+);
 // Visits every ordered pair of labs exactly once: an Eulerian circuit of the complete directed
 // graph (Hierholzer), starting and ending at the solar lab. Adding a lab extends it automatically.
 function eulerTour(keys) {
@@ -87,6 +94,24 @@ export async function runNavTests({ browser, url, step, axeSource }) {
     assert(status.trim() === `${lab.label} page`, `announcement on ${id}: "${status}"`);
     assert(page.url().endsWith(lab.hash), `url ${page.url()}`);
   };
+
+  await step("TASK-0063: routes.ts matches each hash to one lab", async () => {
+    const cases = {
+      "": "solar",
+      "#/": "solar",
+      "#/relativity": "relativity",
+      "#/relativity/lensing": "relativity",
+      "#/stars-life": "stellar",
+      "#/stars": "stars",
+      "#/stars/": "stars",
+      "#/starsx": "solar",
+      "#/galaxies": "galaxies",
+      "#/wormhole": "wormhole",
+    };
+    for (const [hash, id] of Object.entries(cases))
+      assert(routes.labFor(hash) === id, `${hash} -> ${routes.labFor(hash)}, expected ${id}`);
+    for (const lab of routes.LABS) assert(routes.labFor(lab.hash) === lab.id, `${lab.hash}`);
+  });
 
   await step(
     "TASK-0052: every lab reaches every other by keyboard; focus on h1; aria-current; axe",

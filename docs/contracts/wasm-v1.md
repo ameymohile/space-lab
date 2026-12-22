@@ -172,3 +172,4 @@ These do not touch Lab state. Invalid input gives NaN, and the values come from 
 - `astro_ms(mass_kg, z, age_s, field) -> f64`: main_sequence_star. Fields: 0 L (W), 1 R (m), 2 T_eff (K), 3 τ = t/t_MS, 4 t_MS (s), 5 classification (0 EmpiricalFit, 1 Approximation). Past t_MS gives NaN for fields 0–3, while field 4 still returns t_MS.
 - `astro_end_state(mass_kg) -> u32`: 0 = invalid, 1–4 as lab_end_state.
 - `astro_end_range(edge) -> f64`: the literature envelope edges in M☉ (0: WD/NS lower 7, 1: WD/NS upper 10, 2: BH lower 15, 3: BH upper 25), so the UI never hard-codes them.
+- v1.10 clarification (TASK-0047): `lab_set_step_s` returns ENCOUNTER and keeps the old h if the current state cannot start a step of the requested length; INVALID only for h outside 60 s to 30 d.

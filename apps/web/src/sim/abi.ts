@@ -82,6 +82,10 @@ export type LabExports = Readonly<{
   lab_end_state: (index: number) => number;
   // wasm-v1.9 replace a star
   lab_replace_star: (index: number, kind: number) => number;
+  // wasm-v1.10 fast time
+  lab_set_step_s: (hS: number) => number;
+  lab_step_s: () => number;
+  lab_last_work: () => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -135,6 +139,9 @@ const FUNCTION_EXPORTS = [
   "lab_star_age_clamped",
   "lab_end_state",
   "lab_replace_star",
+  "lab_set_step_s",
+  "lab_step_s",
+  "lab_last_work",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -159,7 +166,8 @@ export type Operation =
   | "setState"
   | "setStarAge"
   | "replaceStar"
-  | "step";
+  | "step"
+  | "setStepS";
 
 export type Outcome = { ok: true } | { ok: false; code: FailureCode; message: string };
 
@@ -185,6 +193,7 @@ const INVALID_MESSAGES: Record<Operation, string> = {
   replaceStar:
     "That star cannot be replaced. Only a star can be swapped, and its mass must be within the new star type's limits. The run is unchanged.",
   step: "The simulation refused the step request. Pause and reset to start again.",
+  setStepS: "That step size is outside 60 seconds to 30 days. The run is unchanged.",
 };
 
 /** Maps an ABI status to a protocol outcome with a sentence the UI can show directly. */
@@ -317,6 +326,17 @@ export type Lab = Readonly<{
   step: (count: number) => { outcome: Outcome; taken: number; merges: Merge[] };
   /** True when at least two bodies exist and a system is built (`lab_runnable`). */
   runnable: () => boolean;
+  /**
+   * wasm-v1.10: sets the external step h (60 s to 30 d) for later steps without resetting the run.
+   * ENCOUNTER when the current state cannot start an interval of that length.
+   */
+  setStepS: (hS: number) => Outcome;
+  /** wasm-v1.10: the current external step h in s. */
+  stepS: () => number;
+  /** Elapsed simulated time in s (`lab_elapsed_s`), for the achieved-rate meter. */
+  elapsedS: () => number;
+  /** wasm-v1.10: trial pair evaluations used by the most recent step call (upper bound). */
+  lastWork: () => number;
   addStar: (kind: number, positionM: Vec3, velocityMS: Vec3) => Outcome;
   addCompanion: (kind: number, host: number, separationM: number) => Outcome;
   /** `massKg` null uses the template default. */
@@ -649,6 +669,13 @@ export function createLab(x: LabExports): Lab {
       };
     },
     runnable: () => x.lab_runnable() === 1,
+    setStepS: (hS) => {
+      if (!Number.isFinite(hS)) return outcome(Status.invalid, "setStepS");
+      return outcome(x.lab_set_step_s(hS), "setStepS");
+    },
+    stepS: () => x.lab_step_s(),
+    elapsedS: () => x.lab_elapsed_s(),
+    lastWork: () => x.lab_last_work(),
     addStar: (kind, positionM, velocityMS) => {
       if (!isIndex(kind)) return outcome(Status.invalid, "addStar");
       if (!vec3(positionM) || !vec3(velocityMS)) return notFinite;
@@ -733,6 +760,10 @@ export function createLab(x: LabExports): Lab {
         epochJdTdb: epoch(),
         runnable,
         overlays: { hz: [], roche: [], lagrange: [] },
+        // worker-v1.7: the worker fills the achieved rate and its limit for running snapshots.
+        stepS: x.lab_step_s(),
+        achievedDaysPerS: null,
+        limit: null,
       };
       // Overlays are read only for a valid state, so every index and mass they use is sound.
       if (!isValidSnapshot(base)) return null;
@@ -765,6 +796,8 @@ export function isValidSnapshot(s: Snapshot): boolean {
     n <= MAX_BODIES &&
     finite(s.elapsedS) &&
     s.elapsedS >= 0 &&
+    finite(s.stepS) &&
+    s.stepS > 0 &&
     (s.runnable ? finite(s.energyDrift) : finiteOrNaN(s.energyDrift)) &&
     finiteOrNaN(s.momentumDrift) &&
     finiteOrNaN(s.angularDrift) &&
@@ -801,16 +834,20 @@ export function isValidSnapshot(s: Snapshot): boolean {
 
 /** Wall-clock tick period of the running loop, in ms. */
 export const TICK_MS = 33;
-/** Hard ceiling on steps per tick so the worker stays responsive (worker-v1). */
-export const TICK_STEP_CEILING = 2000;
 /**
- * Wall-clock budget for the steps-taken loop within one tick (worker-v1.3). When the engine's work
- * budget makes each call return early, the worker keeps calling until the planned steps are done
- * or this much time has passed; the rest is dropped and the run falls behind wall clock.
+ * Hard wall-clock budget for the steps-taken loop within one tick (worker-v1.3). The worker keeps
+ * calling lab_step in chunks of at most maxStepsPerCall until the planned steps are done or this
+ * much time has passed; the rest is dropped and the run falls behind wall clock. worker-v1.7 picks
+ * h so the planned steps should cost about FRAME_BUDGET_MS (pace.ts), well inside this.
  */
 export const TICK_BUDGET_MS = 25;
 /** Longest wall-clock gap one tick may account for. Longer gaps (a throttled tab) are dropped. */
 export const MAX_TICK_GAP_MS = 250;
+/**
+ * Sanity ceiling on the steps one tick plans (worker-v1.7 replaces the old 2000-step cap with the
+ * time budget). 1 Myr/s at h = 30 d over the 250 ms gap clamp is about 3.0e6 steps.
+ */
+export const TICK_STEP_CEILING = 5_000_000;
 
 /**
  * Adds the steps due at `daysPerS` over `elapsedMs` of wall clock to `carry`. The gap is clamped
@@ -825,19 +862,17 @@ export function accrue(carry: number, daysPerS: number, stepS: number, elapsedMs
 
 /**
  * Plans one tick of the running loop. Steps are always `stepS` long: a slow tick only lowers how
- * many steps run, never their size. The fractional remainder carries into the next tick. If the
- * cap bites, the whole-step backlog is dropped and the run falls behind wall clock instead of
- * catching up later.
+ * many steps run, never their size. The fractional remainder carries into the next tick. Steps the
+ * tick cannot finish within its time budget are dropped by the caller (the run falls behind wall
+ * clock instead of catching up later).
  */
 export function planTick(
   carry: number,
   daysPerS: number,
   stepS: number,
   elapsedMs: number,
-  maxStepsPerCall: number,
 ): { steps: number; carry: number } {
-  const cap = Math.max(0, Math.floor(Math.min(maxStepsPerCall, TICK_STEP_CEILING)));
   const due = accrue(carry, daysPerS, stepS, elapsedMs);
   const whole = Math.floor(due);
-  return { steps: Math.min(whole, cap), carry: due - whole };
+  return { steps: Math.min(whole, TICK_STEP_CEILING), carry: due - whole };
 }

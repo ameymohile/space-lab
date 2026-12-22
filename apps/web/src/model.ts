@@ -54,7 +54,16 @@ export type Snapshot = Readonly<{
   epochJdTdb: number | null; // TDB Julian date at t = 0 for epoch presets; null for idealized ones
   runnable: boolean; // at least two bodies and a built system (wasm-v1.3); play is refused otherwise
   overlays: Overlays; // worker-v1.4 science overlays; empty arrays when nothing applies
+  // worker-v1.7 fast time (wasm-v1.10).
+  stepS: number; // the external integration step h in s used for the latest steps (3600 by default)
+  achievedDaysPerS: number | null; // simulated days per wall second, 1 s moving average; null when paused or still measuring
+  limit: RateLimit | null; // why the achieved rate falls short of the requested one; null when it does not
 }>;
+/**
+ * worker-v1.7: "budget" means compute-limited (the worker's per-frame time budget is spent even at
+ * the largest allowed step); "encounter" means h was lowered for a close pass.
+ */
+export type RateLimit = "budget" | "encounter";
 /**
  * worker-v1.4 science overlays (wasm-v1.6), computed in the worker for every snapshot it posts.
  * Approximations for display only, never fed back. Entries with any NaN are dropped. Indices

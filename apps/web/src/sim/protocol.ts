@@ -1,8 +1,13 @@
 // Worker message contract v1 (owner: orchestrator). See docs/contracts/worker-v1.md.
 import type { Snapshot, Vec3 } from "../model";
 
-/** Simulated days per real second offered by the UI (Hick-Hyman: keep the set small). */
-export const RATES_DAYS_PER_S = [1, 5, 20, 60] as const;
+/**
+ * Simulated days per real second offered by the UI (worker-v1.7): 1, 5, 20 and 60 days, then
+ * 1 year (365.25 days) to 1 million years per second in decades.
+ */
+export const RATES_DAYS_PER_S = [
+  1, 5, 20, 60, 365.25, 3652.5, 36525, 365250, 3652500, 36525000, 365250000,
+] as const;
 export type Rate = (typeof RATES_DAYS_PER_S)[number];
 
 export type Limits = Readonly<{

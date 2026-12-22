@@ -8,6 +8,7 @@ import { test } from "node:test";
 const { createRuntime } = await import("../../apps/web/src/sim/worker.ts");
 const { planTick, TICK_MS, TICK_STEP_CEILING, MAX_TICK_GAP_MS, createLab, asLabExports } =
   await import("../../apps/web/src/sim/abi.ts");
+const pace = await import("../../apps/web/src/sim/pace.ts");
 
 const STEP_S = 3600;
 const EARTH = 5.972e24;
@@ -56,6 +57,10 @@ function mockLab({
   budget = Infinity,
   mergeAt = Infinity,
   onStep = () => {},
+  // worker-v1.7: a predicate (total, h) => true that fails the step with ENCOUNTER, and the
+  // substeps core would take per interval of h.
+  encounterIf = () => false,
+  substepsAt = () => 1,
 } = {}) {
   const memory = new WebAssembly.Memory({ initial: 1 });
   const names = new Map();
@@ -74,6 +79,10 @@ function mockLab({
   let total = 0;
   let taken = 0;
   let merges = [];
+  /** wasm-v1.10: external step h, and the work of the last step call. */
+  let h = STEP_S;
+  let work = 0;
+  const setSteps = [];
   /** wasm-v1.7 lab_star_age_clamped: set by every committed edit or step. */
   let clamped = 0;
   const YEAR = 365.25 * 86_400;
@@ -102,6 +111,7 @@ function mockLab({
       b.builder ? copy(b) : seedBody([b.name, b.mass, b.radius, b.orbit], b.catalog),
     );
     elapsed = 0;
+    h = STEP_S;
     if (knobs.corruptAfterRebuild) knobs.energy = Number.NaN;
     return 0;
   };
@@ -184,13 +194,17 @@ function mockLab({
       taken = 0;
       merges = [];
       clamped = 0;
+      work = 0;
       if (!bodies) return 4;
       if (count > maxStepsPerCall) return 1;
       if (!runnable()) return 4;
       for (let k = 0; k < count && taken < budget && runnable(); k++) {
         if (total >= encounterAfter) return 2;
-        for (const b of bodies) for (let d = 0; d < 3; d++) b.pos[d] += b.vel[d] * STEP_S;
-        elapsed += STEP_S;
+        if (encounterIf(total, h)) return 2;
+        for (const b of bodies) for (let d = 0; d < 3; d++) b.pos[d] += b.vel[d] * h;
+        const n = bodies.length;
+        work += ((n * (n - 1)) / 2) * (4 * substepsAt(h) - 2);
+        elapsed += h;
         total += 1;
         taken += 1;
         if (total === mergeAt) {
@@ -199,7 +213,7 @@ function mockLab({
           merges.push({ survivor: 0, time: elapsed, name: gone.name, slot: bodies.length });
           clamped = knobs.mergeClamp;
         }
-        onStep();
+        onStep(h);
       }
       return 0;
     },
@@ -338,8 +352,18 @@ function mockLab({
     },
     lab_merge_name_ptr: (i) => (merges[i] ? intern(merges[i].name)[0] : 0),
     lab_merge_name_len: (i) => (merges[i] ? intern(merges[i].name)[1] : 0),
-    lab_last_substeps: () => (taken > 0 ? 1 : 0),
-    lab_last_min_substep_s: () => (taken > 0 ? STEP_S : Number.NaN),
+    lab_last_substeps: () => (taken > 0 ? substepsAt(h) : 0),
+    lab_last_min_substep_s: () => (taken > 0 ? h / substepsAt(h) : Number.NaN),
+    // wasm-v1.10 fast time
+    lab_set_step_s: (value) => {
+      setSteps.push(value);
+      if (!bodies) return 4;
+      if (!(value >= 60 && value <= 2_592_000)) return 1;
+      h = value;
+      return 0;
+    },
+    lab_step_s: () => h,
+    lab_last_work: () => work,
     // wasm-v1.6 (placeholder values; only pairing, dropping and the cap matter here)
     lab_template_default: (t) => TEMPLATES[t]?.[1] ?? Number.NaN,
     lab_star_kind_default: (k) => STARS[k]?.[1] ?? Number.NaN,
@@ -401,7 +425,7 @@ function mockLab({
       return h && b && b.mass / (h.mass + b.mass) < 0.03852 ? 1 : 0;
     },
   };
-  return { exports, calls, knobs };
+  return { exports, calls, knobs, setSteps };
 }
 
 /** Builds a runtime with a fake clock, a recorded event list and a manual interval. */
@@ -498,27 +522,30 @@ test("a higher rate takes more steps, never longer ones", async () => {
   assert.equal(h.last("snapshot").rate, 60);
 });
 
-test("each tick is capped and the backlog is dropped, not caught up", async () => {
+test("v1.7: steps are called in chunks of maxStepsPerCall; a stalled tab's gap is clamped", async () => {
   const h = harness({ maxStepsPerCall: 10 });
   await h.runtime.handle({ type: "init" });
   await h.runtime.handle({ type: "setRate", daysPerS: 60 });
   await h.runtime.handle({ type: "play" });
-  h.run(5);
-  assert.deepEqual(h.lab.calls.step, [10, 10, 10, 10, 10]);
-  // A stalled tab: one huge gap still runs at most the cap.
+  h.run(1); // 47.52 due
+  assert.deepEqual(h.lab.calls.step, [10, 10, 10, 10, 7]);
+  // A stalled tab: one huge gap accounts for at most MAX_TICK_GAP_MS (360 steps), not 60 s.
+  const before = h.lab.calls.step.length;
   h.run(1, 60_000);
-  assert.equal(h.lab.calls.step.at(-1), 10);
+  const sum = h.lab.calls.step.slice(before).reduce((a, b) => a + b, 0);
+  assert.equal(sum, 360);
+  assert.ok(h.lab.calls.step.every((n) => n <= 10));
 });
 
 test("planTick bounds: gap clamp, ceiling, invalid input", () => {
-  assert.deepEqual(planTick(0, 1, 3600, 10_000, 20_000), {
+  assert.deepEqual(planTick(0, 1, 3600, 10_000), {
     steps: Math.floor((86_400 / 3600) * (MAX_TICK_GAP_MS / 1000)),
     carry: 0,
   });
-  assert.equal(planTick(0, 60, 3600, MAX_TICK_GAP_MS, 1e9).steps <= TICK_STEP_CEILING, true);
-  assert.deepEqual(planTick(0, 1, 3600, -5, 20_000), { steps: 0, carry: 0 });
-  assert.deepEqual(planTick(Number.NaN, 1, 3600, 33, 20_000), { steps: 0, carry: 0 });
-  const r = planTick(0.5, 1, 3600, 33, 20_000);
+  assert.equal(planTick(0, 365_250_000, 60, MAX_TICK_GAP_MS).steps, TICK_STEP_CEILING);
+  assert.deepEqual(planTick(0, 1, 3600, -5), { steps: 0, carry: 0 });
+  assert.deepEqual(planTick(Number.NaN, 1, 3600, 33), { steps: 0, carry: 0 });
+  const r = planTick(0.5, 1, 3600, 33);
   assert.equal(r.steps, 1);
   assert.ok(Math.abs(r.carry - 0.292) < 1e-12);
 });
@@ -743,7 +770,9 @@ test("M1a-9: an invalid state while running halts and re-sends the last good sna
   const tail = h.events.slice(-2);
   assert.equal(tail[0].type, "snapshot");
   assert.equal(tail[0].running, false);
-  assert.deepEqual(tail[0].snapshot, good);
+  // worker-v1.7: a stopped clock has no achieved rate; everything else is the last good state.
+  assert.ok(good.achievedDaysPerS > 0);
+  assert.deepEqual(tail[0].snapshot, { ...good, achievedDaysPerS: null, limit: null });
   assert.equal(tail[1].type, "halted");
   assert.equal(tail[1].code, "numerical");
   assert.equal(h.timers.size, 0);
@@ -1839,4 +1868,170 @@ test("v1.6: replaceStar refusals give a readable reason and change nothing", asy
   await h.runtime.handle({ type: "play" });
   await h.runtime.handle({ type: "replaceStar", id: 6, index: 0, kind: 0 });
   assert.equal(h.last("edit").message, "Pause before editing.");
+});
+
+// ---------- worker-v1.7 fast time (TASK-0047) ----------
+
+const DAY = 86_400;
+const YEAR_DAYS = 365.25;
+const H30 = 2_592_000;
+
+/** A harness whose fake clock advances `msPerTrial` per trial force sweep over 10 pairs. */
+function costly(msPerStepAtOneSubstep, options = {}) {
+  let h;
+  const substepsAt = options.substepsAt ?? (() => 1);
+  h = harness({
+    ...options,
+    onStep: (hS) => {
+      h.clock.t += (msPerStepAtOneSubstep * (4 * substepsAt(hS) - 2)) / 2;
+    },
+  });
+  return h;
+}
+
+test("v1.7: rates go from 1 day/s to 1 Myr/s", async () => {
+  const { RATES_DAYS_PER_S } = await import("../../apps/web/src/sim/protocol.ts");
+  assert.deepEqual(
+    [...RATES_DAYS_PER_S],
+    [1, 5, 20, 60, 365.25, 3652.5, 36525, 365250, 3652500, 36525000, 365250000],
+  );
+});
+
+test("v1.7: low rates keep h = 3600 s and the engine is never asked to change it", async () => {
+  const h = costly(0.001);
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  await h.runtime.handle({ type: "play" });
+  h.run(60);
+  assert.deepEqual(h.lab.setSteps, []);
+  const s = h.last("snapshot").snapshot;
+  assert.equal(s.stepS, 3600);
+  assert.ok(Math.abs(s.achievedDaysPerS - 60) < 3, String(s.achievedDaysPerS));
+  assert.equal(s.limit, null);
+});
+
+test("v1.7: a high rate climbs the ladder to the smallest h that fits the frame budget", async () => {
+  // 0.002 ms per plain step. 100 yr/s is 36,525 d/s; per 33 ms frame that is 28,930 steps at
+  // 1 h (58 ms), 4,822 at 6 h (9.6 ms) and 1,205 at 1 d (2.4 ms): 1 d is the smallest that fits.
+  const h = costly(0.002);
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 36_525 });
+  await h.runtime.handle({ type: "play" });
+  h.run(60);
+  const s = h.last("snapshot").snapshot;
+  assert.equal(s.stepS, DAY);
+  assert.ok(Math.abs(s.achievedDaysPerS / 36_525 - 1) < 0.05, String(s.achievedDaysPerS));
+  assert.equal(s.limit, null);
+  assert.ok(Number.isInteger(s.elapsedS / 3600));
+});
+
+test("v1.7: compute-limited at 30 d the snapshot says budget and reports the real rate", async () => {
+  // 0.05 ms per step: 1 Myr/s needs 12.2 M steps/s at 30 d, far beyond the 25 ms tick budget
+  // (about 500 steps per tick). The achieved rate is reported as measured, never as 1 Myr/s.
+  const h = costly(0.05);
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 365_250_000 });
+  await h.runtime.handle({ type: "play" });
+  h.run(90);
+  const s = h.last("snapshot").snapshot;
+  assert.equal(s.stepS, H30);
+  assert.equal(s.limit, "budget");
+  assert.ok(s.achievedDaysPerS > 0 && s.achievedDaysPerS < 0.01 * 365_250_000);
+  assert.ok(!h.events.some((e) => e.type === "halted"));
+});
+
+test("v1.7: an orbit that forces substeps makes large h no cheaper, so h stays small", async () => {
+  // A Moon-like orbit: core accepts at most 36,000 s per substep (10 h). At h = 30 d each step
+  // costs 128 substeps, so per simulated day 6 h steps are as cheap as 30 d ones.
+  const substepsAt = (hS) => pace.substepsAt(hS, 36_000);
+  const h = costly(0.01, { substepsAt });
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 365_250 });
+  await h.runtime.handle({ type: "play" });
+  h.run(120);
+  const s = h.last("snapshot").snapshot;
+  // 1 kyr/s is over budget at every h, so the cheapest h per simulated day wins. 30 d with 128
+  // substeps costs 510 trials per 30 d; 6 h costs 2 trials (or 6 if the guess says 2 substeps)
+  // per quarter day: 6 h is cheaper and more accurate.
+  assert.equal(s.limit, "budget");
+  assert.equal(s.stepS, 21_600);
+  assert.ok(s.achievedDaysPerS < 0.9 * 365_250);
+});
+
+test("v1.7: ENCOUNTER at a large h retries at the next lower h, holds it 10 s, then climbs", async () => {
+  let fail = true;
+  const h = costly(0.002, {
+    encounterIf: (_total, hS) => fail && hS > 86_400,
+  });
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 36_525_000 });
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  assert.ok(!h.events.some((e) => e.type === "halted"), "no halt while a lower h works");
+  let s = h.last("snapshot").snapshot;
+  assert.ok(s.stepS <= 86_400, String(s.stepS));
+  assert.equal(s.limit, "encounter");
+  fail = false;
+  h.run(Math.ceil(10_500 / TICK_MS));
+  s = h.last("snapshot").snapshot;
+  assert.ok(s.stepS > 86_400, `climbs again after the hold: ${s.stepS}`);
+  assert.notEqual(s.limit, "encounter");
+});
+
+test("v1.7: ENCOUNTER at 3600 s still halts at the last valid state", async () => {
+  const h = harness({ encounterIf: (total) => total >= 30 });
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "play" });
+  h.run(100);
+  assert.equal(h.last("halted").code, "encounter");
+  assert.equal(h.last("snapshot").snapshot.elapsedS, 30 * 3600);
+});
+
+test("v1.7: an edit restarts at h = 3600 s and paused snapshots carry no achieved rate", async () => {
+  const h = costly(0.002);
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 36_525 });
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  assert.equal(h.last("snapshot").snapshot.stepS, DAY);
+  await h.runtime.handle({ type: "pause" });
+  const paused = h.last("snapshot").snapshot;
+  assert.equal(paused.achievedDaysPerS, null);
+  assert.equal(paused.limit, null);
+  await h.runtime.handle({ type: "reset", id: 1 });
+  assert.equal(h.last("snapshot").snapshot.stepS, 3600);
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  assert.equal(h.last("snapshot").snapshot.stepS, DAY, "climbs again from the measured speed");
+});
+
+test("v1.7: pace helpers predict substeps and frame cost", () => {
+  assert.equal(pace.substepsAt(3600, Number.POSITIVE_INFINITY), 1);
+  assert.equal(pace.substepsAt(3600, 36_000), 1);
+  assert.equal(pace.substepsAt(H30, 36_000), 128);
+  assert.equal(pace.substepsAt(H30, 1), 4096, "capped at depth 12");
+  // 1 yr/s, 10 pairs, 1e-5 ms per pair evaluation, one 33 ms frame at h = 1 d: 12.05 steps.
+  const cost = pace.frameCostMs(DAY, YEAR_DAYS, 10, 1e-5, Number.POSITIVE_INFINITY, 33);
+  assert.ok(Math.abs(cost - 12.05325 * 20 * 1e-5) < 1e-9, String(cost));
+  const p = pace.createPace();
+  pace.observe(p, {
+    nowMs: 0,
+    ms: 0,
+    work: 0,
+    maxSubsteps: 0,
+    minSubstepS: null,
+    dropped: false,
+    elapsedS: 0,
+  });
+  assert.equal(pace.achievedDaysPerS(p), null, "needs half a second of samples");
+  pace.observe(p, {
+    nowMs: 600,
+    ms: 0,
+    work: 0,
+    maxSubsteps: 0,
+    minSubstepS: null,
+    dropped: false,
+    elapsedS: 0.6 * DAY * 10,
+  });
+  assert.ok(Math.abs(pace.achievedDaysPerS(p) - 10) < 1e-12);
 });

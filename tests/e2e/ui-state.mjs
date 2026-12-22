@@ -179,7 +179,7 @@ export async function runUiStateTests({ browser, url, step }) {
         await page.evaluate(() => {
           window.__delay = () => 250;
         });
-        await page.getByText("60 d/s").click();
+        await page.getByText("60 days/s", { exact: true }).click();
         await page.locator("#play-button").click();
         await page.getByRole("button", { name: /Pause$/ }).waitFor();
         await page.waitForTimeout(400);

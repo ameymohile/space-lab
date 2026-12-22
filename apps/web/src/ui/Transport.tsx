@@ -1,8 +1,19 @@
 import type { Body } from "../model";
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
 import { bodyRow, sunOf } from "./Compare";
-import { daysText, elapsedDays, fixed, runDateJd, tdbCalendar } from "./format";
-import type { Transport as Pending, Phase } from "./useSim";
+import {
+  DAYS_PER_YEAR,
+  daysText,
+  elapsedDays,
+  fixed,
+  rateLimitText,
+  rateLong,
+  rateShort,
+  runDateJd,
+  stepText,
+  tdbCalendar,
+} from "./format";
+import type { Transport as Pending, Phase, RateStatus } from "./useSim";
 
 export const PLAY_BUTTON_ID = "play-button";
 
@@ -25,6 +36,8 @@ type Props = {
   /** The selected body and its system, for the narrow-width summary beside the clock. */
   selected?: Body | undefined;
   bodies?: readonly Body[];
+  /** TASK-0047: achieved rate and its limit from the running clock (worker-v1.7). */
+  rateStatus?: RateStatus | undefined;
 };
 
 const RESET_HINTS = [
@@ -58,6 +71,7 @@ export function Transport({
   resetNeedsConfirm,
   selected,
   bodies = [],
+  rateStatus,
 }: Props) {
   const running = phase === "running";
   const ready = phase === "paused" || phase === "running";
@@ -122,6 +136,7 @@ export function Transport({
               )}
             </span>
             {stale && <span className="sub">Last values received, now stale</span>}
+            <RateAchieved running={running} rate={rate} status={rateStatus} bodies={bodies} />
           </span>
         </p>
       </div>
@@ -132,10 +147,12 @@ export function Transport({
         disabled={!ready}
         aria-describedby={ready ? undefined : "rate-hint"}
       >
-        <legend>Rate, simulated days per real second</legend>
-        <div className="segmented">
+        <legend>Rate, simulated time per real second</legend>
+        {/* TASK-0047: one radio group of 11 rates, in words. Every option stays visible (recognition
+            over recall), one press reaches any rate, arrows step through them in order. */}
+        <div className="rate-options">
           {RATES_DAYS_PER_S.map((r) => (
-            <label key={r} className="seg">
+            <label key={r} className="rate-seg">
               <input
                 type="radio"
                 name="rate"
@@ -143,7 +160,10 @@ export function Transport({
                 checked={elapsedS !== null && rate === r}
                 onChange={() => onRate(r)}
               />
-              <span className="num">{`${r} d/s`}</span>
+              <span className="rate-label num">
+                {rateShort(r)}
+                {r >= DAYS_PER_YEAR && <span className="sr-only"> ({rateLong(r)})</span>}
+              </span>
             </label>
           ))}
         </div>
@@ -210,5 +230,47 @@ function SelectionSummary({ body, bodies }: { body: Body; bodies: readonly Body[
       {/* HCI-M1b N11: these readings are simulated, like the compare table's. */}
       <span className="transport-selection-tag">(simulated)</span>
     </p>
+  );
+}
+
+/**
+ * TASK-0047: "Requested X, achieving Y (reason)" while the running clock falls short, as the last
+ * line of the clock it describes. Not a live region: useSim announces a change once through the
+ * single polite region. The line is always present (a quiet status, or a blank while paused), so
+ * nothing jumps when a shortfall starts.
+ */
+function RateAchieved({
+  running,
+  rate,
+  status,
+  bodies,
+}: {
+  running: boolean;
+  rate: Rate;
+  status: RateStatus | undefined;
+  bodies: readonly Body[];
+}) {
+  if (!running || !status || status.achieved === null) {
+    return (
+      <span className="sub rate-achieved">
+        {running ? "Measuring the achieved rate…" : "\u00a0"}
+      </span>
+    );
+  }
+  const step = status.stepS !== null ? stepText(status.stepS) : null;
+  if (!status.short) {
+    return (
+      <span className="sub rate-achieved">
+        Achieving the requested rate{step ? `, ${step} steps` : ""}.
+      </span>
+    );
+  }
+  const reason = rateLimitText(status.limit, bodies, status.stepS ?? 3600);
+  return (
+    <span className="sub rate-achieved rate-short">
+      Requested <span className="rate-value">{rateShort(rate)}</span>, achieving{" "}
+      <span className="rate-value">{rateShort(status.achieved)}</span>
+      {reason ? `, ${reason}` : ""}.
+    </span>
   );
 }

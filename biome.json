@@ -1,5 +1,8 @@
 {
- "vcs":{"enabled":true,"clientKind":"git","useIgnoreFile":true},
- "formatter":{"indentStyle":"space","lineWidth":100},
- "linter":{"rules":{"recommended":true}}
+  "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
+  "files": {
+    "includes": ["apps/web/**", "scripts/**", "tests/**", "vite.config.ts", "biome.json"]
+  },
+  "formatter": { "indentStyle": "space", "lineWidth": 100 },
+  "linter": { "rules": { "preset": "recommended" } }
 }

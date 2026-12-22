@@ -1,0 +1,25 @@
+# Local file only: this repository is not pushed or published. Mirrors `npm run check`.
+name: check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Rust toolchain with the wasm32 target
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          rustup target add wasm32-unknown-unknown
+      - run: npm ci
+      # Google Chrome is preinstalled on ubuntu-latest; the e2e gate uses it via playwright-core.
+      - run: npm run check

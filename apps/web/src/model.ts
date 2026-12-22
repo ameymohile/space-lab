@@ -8,7 +8,7 @@ export type Body = Readonly<{
   radiusM: number;
   positionM: Vec3;
   velocityMS: Vec3;
-  orbitM: number; // starting distance from Sun, for reference guides
+  orbitM: number; // starting distance from the body's host star (0 for the frame-origin star), for reference guides
   catalogMassKg: number | null; // seed value from docs/DATA_SOURCES.md; null for generated bodies
   generated: boolean; // true for user-added bodies (e.g. Nova)
   // wasm-v1.3 builder fields; optional until the worker fills them (TASK-0007 follow-up).

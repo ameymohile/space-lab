@@ -87,3 +87,4 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
 - `lab_step` stops early once the work budget is spent: at most 2,000,000 trial-force pair evaluations per call. It returns OK with `lab_steps_taken` < count, so the worker stays responsive. Document this.
 - A body count dropping to 1 is reported: `lab_runnable` becomes 0 and further steps return NOT_READY.
 - Snapshot identity: body indices can shift after a merge. The worker must re-read names every snapshot (it already does).
+- **Clarification (v1.3, from TASK-0022):** field 8 (reference orbit) is always the *starting distance from the body's host star*, for builder bodies too. For a moon placed around a planet, it's the moon's initial distance from that planet's star, not from the planet. The frame-origin star gets 0, and a companion star gets its initial distance from the origin star.

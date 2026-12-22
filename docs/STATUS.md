@@ -37,3 +37,4 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 **Decision:** builder star kinds use zero-age relations for generated stars and observed present-day values for the real Sun (kind 4), labelled differently.
 **Running:** 0006 UI remediation then preset UI (Claude), 0020 encounter substeps (Claude), 0021 builder and derived adapter wasm-v1.3 (Claude). Codex returns about 06:08 for the cross-reviews.
 **Queue:** worker/model v1.3; save/load UI; builder UI with scene placement and velocity drag; star rendering by T_eff; merging wired into the adapter after 0020; the all-bodies comparison table (HCI F4); sonification UI; then M3 thermal and stellar evolution.
+**Render follow-ups (from TASK-0022):** in a fully generated system, drop the per-body "generated" diamonds in favour of one legend line. Planets on circumbinary orbits should centre their guide on the binary barycenter. The black-hole disc size in true scale should be the shadow radius.

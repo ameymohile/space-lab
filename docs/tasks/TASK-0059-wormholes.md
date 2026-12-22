@@ -43,11 +43,11 @@ These were checked on Crossref and arXiv by the web-fetch agent on 2026-12-22:
   - Table: r = 1000 m and 5099 m, z = ±2.312 b₀.
   - 0.6c over 2 km: 11.12 µs on static clocks and ×0.8 for the traveller, radial tide 0, lateral tide 1.011e11 m/s² at the throat and ¼ of that at l = b₀.
   - axe: 0 violations. Nav link from the black hole lab works by keyboard. No console errors.
-- Full gate: see the commit message and the orchestrator report. The result of `node scripts/check.mjs --require-browser` is recorded below.
+- `node scripts/check.mjs --require-browser`: 18 passed, 0 failed, 0 skipped before the merge. After merging task/0001-lab (0f3c7e8, galaxy page) and adding the wormhole line to the nav.mjs LABS table: 20 passed, 0 failed, 0 skipped, e2e smoke 87.9 s.
 
 ### Open
 - docs/contracts/wasm-v1.md does not list the `wh_*` exports (the file is not in my allowed list). Please add a stateless "wormhole (TASK-0059)" block, or point at RELATIVITY.md "Wormhole adapter".
 - The RELATIVITY.md "Not modelled" line still says wormholes are out of scope. My new section says it supersedes that line; please trim the line when integrating.
-- LabsNav: TASK-0058 also adds "Galaxy collisions". Both edits append to the `LABS` array and the `LabId` union, so expect a trivial merge conflict. nav.mjs still tours the original four labs.
+- task/0001-lab is merged in. Both sides are kept in main.tsx, LabsNav (galaxies, then wormhole), education/index.ts, smoke.mjs and check.mjs. nav.mjs has one new LABS line, and its tour now covers six labs.
 - The lensing uses distant-observer (thin-lens) geometry. The page labels it qualitative near the throat (it allows l ≥ 3 b₀). A finite-observer trace would need an extra export.
 - There are no adapter tests in crates/simulation-wasm/tests (not in my allowed list). The ABI encodings are covered by the wormhole-unit gate instead.

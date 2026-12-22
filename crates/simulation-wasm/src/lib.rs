@@ -11,6 +11,7 @@
 
 mod horizons;
 pub mod lab;
+pub mod overlays;
 
 pub use lab::{Lab, Preset, Status};
 
@@ -283,6 +284,43 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lab_last_min_substep_s() -> f64 {
         with_lab(f64::NAN, |lab| lab.last_min_substep_s())
+    }
+    // wasm-v1.6 overlays and builder metadata.
+
+    #[no_mangle]
+    pub extern "C" fn lab_template_default(t: u32) -> f64 {
+        lab::template_default_mass(t)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_star_kind_default(k: u32) -> f64 {
+        lab::star_kind_default(k)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_hz_edges(star: u32, edge: u32) -> f64 {
+        with_lab(f64::NAN, |lab| lab.hz_edge(index(star), edge))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_roche_limit(primary: u32, satellite: u32, rigid: u32) -> f64 {
+        with_lab(f64::NAN, |lab| {
+            lab.roche_limit(index(primary), index(satellite), rigid)
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_lagrange(primary: u32, secondary: u32, point: u32, axis: u32) -> f64 {
+        with_lab(f64::NAN, |lab| {
+            lab.lagrange(index(primary), index(secondary), point, axis)
+        })
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_lagrange_stable(primary: u32, secondary: u32) -> u32 {
+        with_lab(0, |lab| {
+            u32::from(lab.lagrange_stable(index(primary), index(secondary)))
+        })
     }
 }
 

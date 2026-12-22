@@ -116,6 +116,20 @@ Display-only values the Wasm adapter computes from the current state with these 
 | 6, 7 L, T_eff | Zero-age kinds: `zero_age_star` at the current mass (Z = 0.02). Present-day Sun: IAU 2015 B3 nominal values at its observed mass, otherwise `zero_age_star` | EmpiricalFit, or observed nominal values |
 | 8 | Class of fields 6 and 7: 0 observed, 1 EmpiricalFit | n/a |
 
+## Adapter overlays (wasm-v1.6, TASK-0032)
+Display-only geometry the Wasm adapter computes from the current snapshot. Nothing here feeds back into the dynamics. Code: `crates/simulation-wasm/src/overlays.rs` and `Lab::{hz_edge, roche_limit, lagrange, lagrange_stable}`. Tests: `crates/simulation-wasm/tests/overlays.rs`.
+
+| Export | Relation | Class |
+|---|---|---|
+| `lab_hz_edges(star, edge)` | `habitable_zone` (Kopparapu et al. 2014) at the star's current L and T_eff, metres from the star. NaN for non-luminous bodies (planets, black holes) and outside 2600–7200 K | EmpiricalFit |
+| `lab_roche_limit(p, s, rigid)` | `roche_limit_fluid_m` (2.44) or `roche_limit_rigid_m` (2^⅓) with both bulk densities from current mass and radius (`bulk_density_kg_m3`). For a black-hole primary R_M ρ_M^⅓ = (3M/4π)^⅓, so the result is still defined | Approximation |
+| `lab_lagrange(p, s, point, axis)` | Circular restricted three-body problem at the pair's **instantaneous** separation d, with μ = m_s/(m_p + m_s). L1–L3: the root of the collinear condition x − (1−μ)(x+μ)/\|x+μ\|³ − μ(x−1+μ)/\|x−1+μ\|³ = 0 on each body-free interval, solved by bisection (the function increases monotonically there, so the root is unique). L4/L5: the equilateral points (½ − μ, ±√3/2) d. The frame: x̂ from primary to secondary, ŷ = ĥ × x̂ with h the relative angular momentum, so L4 leads the secondary. Origin: the pair's barycenter. NaN for bad arguments or a pair with no orbital plane (h = 0) | Approximation: "instantaneous, circular-restricted approximation; not valid for comparable masses or eccentric pairs" (the third body is massless, other bodies are ignored) |
+| `lab_lagrange_stable(p, s)` | Routh (1875) criterion for linear stability of L4/L5: min(m)/(m_p + m_s) < (1 − √(23/27))/2 = 0.0385209, equivalently m₁/m₂ > (25 + 3√69)/2 ≈ 24.96. 1 stable, 0 unstable or bad indices | EstablishedTheory (linear stability of the CR3BP) |
+
+Checks with real output: the Sun's edges at L☉ and 5772 K are 0.950901 and 1.677167 au. The task brief quoted 0.9504 and 1.6760 au, which are √(1/S_eff☉), the values at the fit's reference of 5780 K. The 8 K offset moves the edges out by 0.05% and 0.07%. The Earth–Moon fluid limit is 18 364.9 km and the rigid one 9 482.9 km (catalog GM and mean radii: ρ⊕ = 5513.4, ρ☾ = 3343.9 kg/m³). Sun–Earth L1 in the idealized preset is 1.4916e9 m from Earth, along the Earth→Sun line, against the Hill series d(α − α²/3), α = (μ/3)^⅓, to under 1e-4 and "about 1.5 million km" (Wikipedia). L4 sits 60° ahead to 1e-9°. Sun–Jupiter (μ ≈ 9.5e-4) is stable and an equal-mass binary is not. The μ = ½ collinear root x = 1.198406 was checked against an independent Python bisection.
+
+Verification: the 24.96 ratio is quoted on Wikipedia "Lagrange point" (Stability) and NASA "What is a Lagrange point?" (fetched 2026-12-22). (1 − √(23/27))/2 is the same value in μ form, checked algebraically in a unit test. The Routh 1875 attribution and the collinear equation as written in Murray & Dermott (1999) §3.6 come from the textbook as recalled. Neither web page shows them, and the book was not consulted this session.
+
 ## References
 - Tout C. A., Pols O. R., Eggleton P. P., Han Z., 1996, MNRAS 281, 257.
 - Hurley J. R., Pols O. R., Tout C. A., 2000, MNRAS 315, 543 (arXiv:astro-ph/0001295).
@@ -128,5 +142,8 @@ Display-only values the Wasm adapter computes from the current state with these 
 - Sukhbold T., Ertl T., Woosley S. E., Brown J. M., Janka H.-T., 2016, ApJ 821, 38 (arXiv:1510.04643).
 - Pols O. R., Schröder K.-P., Hurley J. R., Tout C. A., Eggleton P. P., 1998, MNRAS 298, 525 (the tracks fitted by Hurley et al.).
 - Wikipedia, "Roche limit" and "Hill sphere" (accessed 2026-12-22).
+- Wikipedia, "Lagrange point"; NASA Science, "What is a Lagrange point?" (accessed 2026-12-22).
+- Murray C. D., Dermott S. F., 1999, Solar System Dynamics, Cambridge University Press, ch. 3.
+- Routh E. J., 1875, Proc. London Math. Soc. 6, 86.
 - NASA NSSDCA Moon fact sheet (Earth/Moon bulk parameters).
 - NASA NSSDCA Earth fact sheet (black-body temperature 254.0 K at 1361.0 W/m²).

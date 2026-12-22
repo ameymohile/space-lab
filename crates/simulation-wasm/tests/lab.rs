@@ -432,8 +432,10 @@ fn abi_round_trip() {
     assert_ne!(lab_name_ptr(3), 0);
     assert_eq!((lab_name_ptr(5), lab_name_len(5)), (0, 0));
     assert!(lab_body(5, 0).is_nan());
-    // Fields 10 and 11 exist since wasm-v1.3; 12 is the first unknown field.
-    assert!(lab_body(0, 12).is_nan());
+    // Fields 10 and 11 exist since wasm-v1.3 and 12 (builder flag) since
+    // v1.6; 13 is the first unknown field.
+    assert_eq!(lab_body(0, 12), 0.0);
+    assert!(lab_body(0, 13).is_nan());
     assert_eq!(lab_step(20_001), 1);
     assert_eq!(lab_step(24), 0);
     assert_eq!(lab_steps_taken(), 24);

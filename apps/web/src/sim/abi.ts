@@ -1,7 +1,7 @@
 // Typed wrapper over the lab.wasm exports (docs/contracts/wasm-v1.md). Only the worker uses it.
 // Erasable TypeScript only (no enums or parameter properties) so Node can run it directly in tests.
-import type { Body, Snapshot, Vec3 } from "../model";
-import type { FailureCode, Limits, Preset } from "./protocol";
+import type { Body, BodyKind, DerivedValues, Snapshot, StellarProvenance, Vec3 } from "../model";
+import type { BuilderOption, FailureCode, Limits, Merge, Preset } from "./protocol";
 
 /** Status codes returned by mutating exports. */
 export const Status = { ok: 0, invalid: 1, encounter: 2, numerical: 3, notReady: 4 } as const;
@@ -29,6 +29,37 @@ export type LabExports = Readonly<{
   lab_preset_name_len: (id: number) => number;
   lab_load_preset: (id: number) => number;
   lab_epoch_jd_tdb: () => number;
+  // wasm-v1.3 builder and derived observables
+  lab_runnable: () => number;
+  lab_add_star: (kind: number, xM: number, yM: number, vx: number, vy: number) => number;
+  lab_add_companion: (kind: number, host: number, separationM: number) => number;
+  lab_add_body: (template: number, host: number, orbitM: number, massKg: number) => number;
+  lab_set_state: (
+    index: number,
+    x: number,
+    y: number,
+    z: number,
+    vx: number,
+    vy: number,
+    vz: number,
+  ) => number;
+  lab_template_count: () => number;
+  lab_template_name_ptr: (t: number) => number;
+  lab_template_name_len: (t: number) => number;
+  lab_template_limit: (t: number, which: number) => number;
+  lab_star_kind_count: () => number;
+  lab_star_kind_name_ptr: (k: number) => number;
+  lab_star_kind_name_len: (k: number) => number;
+  lab_derived: (index: number, field: number) => number;
+  // wasm-v1.4 encounters
+  lab_merge_count: () => number;
+  lab_merge: (i: number, field: number) => number;
+  lab_merge_name_ptr: (i: number) => number;
+  lab_merge_name_len: (i: number) => number;
+  lab_last_substeps: () => number;
+  lab_last_min_substep_s: () => number;
+  // wasm-v1.5
+  lab_star_kind_limit: (k: number, which: number) => number;
 }>;
 
 const FUNCTION_EXPORTS = [
@@ -52,6 +83,26 @@ const FUNCTION_EXPORTS = [
   "lab_preset_name_len",
   "lab_load_preset",
   "lab_epoch_jd_tdb",
+  "lab_runnable",
+  "lab_add_star",
+  "lab_add_companion",
+  "lab_add_body",
+  "lab_set_state",
+  "lab_template_count",
+  "lab_template_name_ptr",
+  "lab_template_name_len",
+  "lab_template_limit",
+  "lab_star_kind_count",
+  "lab_star_kind_name_ptr",
+  "lab_star_kind_name_len",
+  "lab_derived",
+  "lab_merge_count",
+  "lab_merge",
+  "lab_merge_name_ptr",
+  "lab_merge_name_len",
+  "lab_last_substeps",
+  "lab_last_min_substep_s",
+  "lab_star_kind_limit",
 ] as const;
 
 /** Checks that an instance exposes every v1 export. Throws an Error naming what is missing. */
@@ -64,7 +115,17 @@ export function asLabExports(exports: WebAssembly.Exports): LabExports {
   return exports as unknown as LabExports;
 }
 
-export type Operation = "reset" | "setMass" | "addPlanet" | "removeBody" | "loadPreset" | "step";
+export type Operation =
+  | "reset"
+  | "setMass"
+  | "addPlanet"
+  | "removeBody"
+  | "loadPreset"
+  | "addStar"
+  | "addCompanion"
+  | "addBody"
+  | "setState"
+  | "step";
 
 export type Outcome = { ok: true } | { ok: false; code: FailureCode; message: string };
 
@@ -77,6 +138,14 @@ const INVALID_MESSAGES: Record<Operation, string> = {
   removeBody:
     "That body cannot be removed. The Sun must stay, and at least two bodies must remain. The run is unchanged.",
   loadPreset: "That starting system does not exist. The run is unchanged.",
+  addStar:
+    "That star could not be added. Check the star type, that the position and velocity are numbers, and that the system has fewer than 16 bodies. The run is unchanged.",
+  addCompanion:
+    "That companion star could not be added. The host must be a star you added, the separation must be wider than both stars, and the system must have fewer than 16 bodies. The run is unchanged.",
+  addBody:
+    "That body could not be added. Check that the mass is within the stated range, that the orbit is wider than the host and the body, and that the system has fewer than 16 bodies. The run is unchanged.",
+  setState:
+    "That body's starting position or velocity cannot be changed. Only bodies you added can be moved, and not in the JPL Horizons system. The run is unchanged.",
   step: "The simulation refused the step request. Pause and reset to start again.",
 };
 
@@ -133,7 +202,7 @@ const notFinite: Outcome = {
 
 const isIndex = (n: number): boolean => Number.isInteger(n) && n >= 0 && n <= 0xffff_ffff;
 
-/** Number of `lab_body` fields in v1. */
+/** `lab_body` field numbers (v1, plus 10 kind and 11 template or star-kind id from v1.3). */
 const FIELD = {
   mass: 0,
   radius: 1,
@@ -145,15 +214,64 @@ const FIELD = {
   vz: 7,
   orbit: 8,
   catalogMass: 9,
+  kind: 10,
 } as const;
+
+/** `lab_derived` field numbers (wasm-v1.3, field 8 from v1.5). */
+const DERIVED = {
+  host: 0,
+  semiMajorAxis: 1,
+  eccentricity: 2,
+  period: 3,
+  equilibrium: 4,
+  habitable: 5,
+  luminosity: 6,
+  teff: 7,
+  provenance: 8,
+} as const;
+
+/** `lab_body` field 10, in order. */
+const KINDS: readonly BodyKind[] = ["star", "planet", "moon", "small", "blackHole"];
+/** `lab_derived` field 8, in order. */
+const PROVENANCE: readonly StellarProvenance[] = ["observed", "zeroAgeFit"];
+
+/** Builder bodies are named "<Template> N" or "Star N" (wasm-v1.3); catalog names never end in a digit. */
+const BUILDER_NAME = /\s\d+$/;
+
+/** A non-finite value becomes null (contract: NaN becomes null). */
+const orNull = (v: number): number | null => (Number.isFinite(v) ? v : null);
+
+/** Distance used to probe template defaults at init: 1 au around a Sun-like star. */
+const PROBE_ORBIT_M = 1.495978707e11;
+const PROBE_STAR_KIND = 1;
 
 export type Lab = Readonly<{
   reset: () => Outcome;
   setMass: (index: number, massKg: number) => Outcome;
   addPlanet: (orbitM: number, massKg: number) => Outcome;
   removeBody: (index: number) => Outcome;
-  /** Advances up to `count` fixed steps. Returns the outcome and how many steps committed. */
-  step: (count: number) => { outcome: Outcome; taken: number };
+  /**
+   * Advances up to `count` fixed steps. Returns the outcome, how many steps committed (fewer than
+   * `count` with an OK outcome when the engine's work budget is spent) and the merges of the call,
+   * with names resolved right after it.
+   */
+  step: (count: number) => { outcome: Outcome; taken: number; merges: Merge[] };
+  /** True when at least two bodies exist and a system is built (`lab_runnable`). */
+  runnable: () => boolean;
+  addStar: (kind: number, positionM: Vec3, velocityMS: Vec3) => Outcome;
+  addCompanion: (kind: number, host: number, separationM: number) => Outcome;
+  /** `massKg` null uses the template default. */
+  addBody: (template: number, host: number, orbitM: number, massKg: number | null) => Outcome;
+  setState: (index: number, positionM: Vec3, velocityMS: Vec3) => Outcome;
+  /** Substep statistics of the most recent step call (wasm-v1.4). */
+  substeps: () => { max: number; minS: number | null };
+  /**
+   * Lists templates and star kinds with mass limits and defaults. Defaults have no export of their
+   * own, so this builds each one once in the empty preset found by `listPresets` and reads its
+   * catalog mass (field 9), then reloads preset 0. Call it only at init, after `listPresets`.
+   * Throws a readable Error on any failure.
+   */
+  listBuilder: () => { templates: BuilderOption[]; starKinds: BuilderOption[] };
   /** Builds preset `id` from t = 0 and makes it current. Atomic: INVALID leaves the run as is. */
   loadPreset: (id: number) => Outcome;
   /**
@@ -168,11 +286,13 @@ export type Lab = Readonly<{
   snapshot: () => Snapshot | null;
 }>;
 
-/** Body count bounds of v1: the Sun plus at least one planet, and a small fixed ceiling. */
+/** Fewest bodies a runnable system has (wasm-v1.3: fewer are allowed while building, not run). */
 export const MIN_BODIES = 2;
 export const MAX_BODIES = 16;
 /** Ceiling on presets read at init, so a corrupt count cannot drive an unbounded loop. */
 export const MAX_PRESETS = 16;
+/** Ceiling on templates and star kinds read at init. */
+export const MAX_OPTIONS = 64;
 
 /**
  * Wraps validated exports. Range limits stay in Rust (the single source of truth): this layer
@@ -195,6 +315,8 @@ export function createLab(x: LabExports): Lab {
   };
   /** The current preset. Only this wrapper calls lab_load_preset, so it can track it. */
   let preset = 0;
+  /** A preset that loads with no bodies ("Empty space"), found by listPresets. */
+  let emptyPreset: number | null = null;
 
   const vec = (index: number, first: number): Vec3 => [
     x.lab_body(index, first),
@@ -202,9 +324,27 @@ export function createLab(x: LabExports): Lab {
     x.lab_body(index, first + 2),
   ];
 
+  const derived = (index: number, field: number): number => x.lab_derived(index, field);
+
+  /** Host and habitable status are categorical: out-of-domain values are kept as NaN so the
+   * snapshot fails validation instead of handing the UI a bad index. */
+  const derivedValues = (index: number): DerivedValues => {
+    const host = derived(index, DERIVED.host);
+    const habitable = derived(index, DERIVED.habitable);
+    return {
+      host: Number.isNaN(host) ? null : host,
+      semiMajorAxisM: orNull(derived(index, DERIVED.semiMajorAxis)),
+      eccentricity: orNull(derived(index, DERIVED.eccentricity)),
+      periodS: orNull(derived(index, DERIVED.period)),
+      equilibriumK: orNull(derived(index, DERIVED.equilibrium)),
+      habitable: Number.isNaN(habitable) ? null : (habitable as -1 | 0 | 1),
+    };
+  };
+
   const body = (index: number): Body => {
     const bodyName = name(index);
     const catalog = x.lab_body(index, FIELD.catalogMass);
+    const provenance = derived(index, DERIVED.provenance);
     return {
       name: bodyName,
       massKg: x.lab_body(index, FIELD.mass),
@@ -213,8 +353,62 @@ export function createLab(x: LabExports): Lab {
       velocityMS: vec(index, FIELD.vx),
       orbitM: x.lab_body(index, FIELD.orbit),
       catalogMassKg: Number.isNaN(catalog) ? null : catalog,
-      generated: bodyName === "Nova" || Number.isNaN(catalog),
+      generated: bodyName === "Nova" || Number.isNaN(catalog) || BUILDER_NAME.test(bodyName),
+      // An unknown kind stays undefined at runtime so validation rejects the snapshot.
+      kind: KINDS[x.lab_body(index, FIELD.kind)] as BodyKind,
+      teffK: orNull(derived(index, DERIVED.teff)),
+      luminosityW: orNull(derived(index, DERIVED.luminosity)),
+      stellarProvenance: Number.isNaN(provenance)
+        ? null
+        : (PROVENANCE[provenance] as StellarProvenance),
+      derived: derivedValues(index),
     };
+  };
+
+  const merges = (): Merge[] => {
+    const count = x.lab_merge_count();
+    if (!Number.isInteger(count) || count < 0 || count > MAX_BODIES) return [];
+    const list: Merge[] = [];
+    for (let i = 0; i < count; i++) {
+      const survivor = x.lab_merge(i, 0);
+      list.push({
+        survivor: (isIndex(survivor) && name(survivor)) || "An unnamed body",
+        absorbed: text(x.lab_merge_name_ptr(i), x.lab_merge_name_len(i)) || "An unnamed body",
+        timeS: x.lab_merge(i, 1),
+      });
+    }
+    return list;
+  };
+
+  const vec3 = (v: Vec3): boolean => v.length === 3 && v.every(Number.isFinite);
+
+  /** Reads `count` named options, failing loudly on a corrupt count or bad limits. */
+  const options = (
+    what: string,
+    count: number,
+    read: (id: number) => { name: string; minKg: number; maxKg: number; defaultKg: number },
+  ): BuilderOption[] => {
+    if (!Number.isInteger(count) || count < 1 || count > MAX_OPTIONS) {
+      throw new Error(`The simulation engine reported ${count} ${what}s.`);
+    }
+    const list: BuilderOption[] = [];
+    for (let id = 0; id < count; id++) {
+      const o = read(id);
+      const ok =
+        [o.minKg, o.maxKg, o.defaultKg].every((v) => Number.isFinite(v) && v > 0) &&
+        o.minKg <= o.defaultKg &&
+        o.defaultKg <= o.maxKg;
+      if (!ok) throw new Error(`The simulation engine reported invalid masses for ${what} ${id}.`);
+      list.push({ id, ...o, name: o.name || `${what} ${id}` });
+    }
+    return list;
+  };
+
+  /** Loads the empty preset, runs `build`, and returns the catalog mass of body `index`. */
+  const probe = (build: () => number, index: number): number => {
+    if (emptyPreset === null || x.lab_load_preset(emptyPreset) !== Status.ok) return Number.NaN;
+    if (build() !== Status.ok) return Number.NaN;
+    return x.lab_body(index, FIELD.catalogMass);
   };
 
   return {
@@ -249,6 +443,7 @@ export function createLab(x: LabExports): Lab {
         if (jd !== null && !Number.isFinite(jd)) {
           throw new Error(`Starting system ${id} reported an invalid epoch.`);
         }
+        if (x.lab_body_count() === 0 && emptyPreset === null) emptyPreset = id;
         presets.push({
           id,
           name: text(x.lab_preset_name_ptr(id), x.lab_preset_name_len(id)) || `System ${id}`,
@@ -265,11 +460,70 @@ export function createLab(x: LabExports): Lab {
       if (!isIndex(index)) return notInteger;
       return outcome(x.lab_remove_body(index), "removeBody");
     },
-    step: (count) => {
-      if (!isIndex(count)) return { outcome: outcome(Status.invalid, "step"), taken: 0 };
-      const status = x.lab_step(count);
-      return { outcome: outcome(status, "step"), taken: x.lab_steps_taken() >>> 0 };
+    listBuilder: () => {
+      if (emptyPreset === null) {
+        throw new Error("The simulation engine has no empty starting system for the builder.");
+      }
+      const starKinds = options("star type", x.lab_star_kind_count(), (k) => ({
+        name: text(x.lab_star_kind_name_ptr(k), x.lab_star_kind_name_len(k)),
+        minKg: x.lab_star_kind_limit(k, 0),
+        maxKg: x.lab_star_kind_limit(k, 1),
+        defaultKg: probe(() => x.lab_add_star(k, 0, 0, 0, 0), 0),
+      }));
+      const templates = options("body template", x.lab_template_count(), (t) => ({
+        name: text(x.lab_template_name_ptr(t), x.lab_template_name_len(t)),
+        minKg: x.lab_template_limit(t, 0),
+        maxKg: x.lab_template_limit(t, 1),
+        defaultKg: probe(() => {
+          const star = x.lab_add_star(PROBE_STAR_KIND, 0, 0, 0, 0);
+          return star === Status.ok ? x.lab_add_body(t, 0, PROBE_ORBIT_M, Number.NaN) : star;
+        }, 1),
+      }));
+      if (x.lab_load_preset(0) !== Status.ok) {
+        throw new Error("The default starting system could not be rebuilt.");
+      }
+      preset = 0;
+      return { templates, starKinds };
     },
+    step: (count) => {
+      if (!isIndex(count))
+        return { outcome: outcome(Status.invalid, "step"), taken: 0, merges: [] };
+      const status = x.lab_step(count);
+      return {
+        outcome: outcome(status, "step"),
+        taken: x.lab_steps_taken() >>> 0,
+        merges: merges(),
+      };
+    },
+    runnable: () => x.lab_runnable() === 1,
+    addStar: (kind, positionM, velocityMS) => {
+      if (!isIndex(kind)) return outcome(Status.invalid, "addStar");
+      if (!vec3(positionM) || !vec3(velocityMS)) return notFinite;
+      const [px, py] = positionM;
+      const [vx, vy] = velocityMS;
+      return outcome(x.lab_add_star(kind, px, py, vx, vy), "addStar");
+    },
+    addCompanion: (kind, host, separationM) => {
+      if (!isIndex(kind) || !isIndex(host)) return outcome(Status.invalid, "addCompanion");
+      if (!Number.isFinite(separationM)) return notFinite;
+      return outcome(x.lab_add_companion(kind, host, separationM), "addCompanion");
+    },
+    addBody: (template, host, orbitM, massKg) => {
+      if (!isIndex(template) || !isIndex(host)) return outcome(Status.invalid, "addBody");
+      if (!Number.isFinite(orbitM) || (massKg !== null && !Number.isFinite(massKg))) {
+        return notFinite;
+      }
+      return outcome(x.lab_add_body(template, host, orbitM, massKg ?? Number.NaN), "addBody");
+    },
+    setState: (index, positionM, velocityMS) => {
+      if (!isIndex(index)) return notInteger;
+      if (!vec3(positionM) || !vec3(velocityMS)) return notFinite;
+      return outcome(x.lab_set_state(index, ...positionM, ...velocityMS), "setState");
+    },
+    substeps: () => ({
+      max: x.lab_last_substeps() >>> 0,
+      minS: orNull(x.lab_last_min_substep_s()),
+    }),
     limits: () => {
       const l: Limits = {
         massScaleMin: x.lab_limit(0),
@@ -291,38 +545,54 @@ export function createLab(x: LabExports): Lab {
     },
     snapshot: () => {
       const count = x.lab_body_count();
-      if (!Number.isInteger(count) || count < MIN_BODIES || count > MAX_BODIES) return null;
+      const runnable = x.lab_runnable() === 1;
+      if (!Number.isInteger(count) || count < 0 || count > MAX_BODIES) return null;
+      if (runnable && count < MIN_BODIES) return null;
       const bodies: Body[] = [];
       for (let i = 0; i < count; i++) bodies.push(body(i));
       const snapshot: Snapshot = {
         bodies,
         elapsedS: x.lab_elapsed_s(),
         energyDrift: x.lab_energy_drift(),
-        momentumDrift: x.lab_momentum_drift(),
-        angularDrift: x.lab_angular_drift(),
+        // Ratios over a zero baseline (every body starting at rest, or a purely radial approach)
+        // are undefined rather than invalid: shown as NaN. Body states stay strictly checked.
+        momentumDrift: undefinedAsNaN(x.lab_momentum_drift()),
+        angularDrift: undefinedAsNaN(x.lab_angular_drift()),
         preset,
         epochJdTdb: epoch(),
+        runnable,
       };
       return isValidSnapshot(snapshot) ? snapshot : null;
     },
   };
 }
 
+const undefinedAsNaN = (v: number): number => (Number.isFinite(v) ? v : Number.NaN);
+
+const nullOrFinite = (v: number | null): boolean => v === null || Number.isFinite(v);
+const nullOrPositive = (v: number | null): boolean => v === null || (Number.isFinite(v) && v > 0);
+
 /**
- * True when the snapshot is usable: 2–16 bodies, every scientific value and drift finite,
- * masses and radii positive, elapsed time non-negative, and catalog mass null or positive finite.
+ * True when the snapshot is usable: 0–16 bodies (at least 2 when runnable), every state value
+ * finite, masses and radii positive, elapsed time non-negative, catalog mass null or positive
+ * finite, a known kind, and derived values in their domains. Energy drift must be finite while
+ * runnable (NaN is allowed only when not runnable); momentum and angular drift may be NaN (an
+ * undefined ratio) but never infinite.
  */
 export function isValidSnapshot(s: Snapshot): boolean {
   const finite = (n: number): boolean => Number.isFinite(n);
   const positive = (n: number): boolean => Number.isFinite(n) && n > 0;
+  const finiteOrNaN = (n: number): boolean => finite(n) || Number.isNaN(n);
+  const n = s.bodies.length;
   return (
-    s.bodies.length >= MIN_BODIES &&
-    s.bodies.length <= MAX_BODIES &&
+    typeof s.runnable === "boolean" &&
+    n >= (s.runnable ? MIN_BODIES : 0) &&
+    n <= MAX_BODIES &&
     finite(s.elapsedS) &&
     s.elapsedS >= 0 &&
-    finite(s.energyDrift) &&
-    finite(s.momentumDrift) &&
-    finite(s.angularDrift) &&
+    (s.runnable ? finite(s.energyDrift) : finiteOrNaN(s.energyDrift)) &&
+    finiteOrNaN(s.momentumDrift) &&
+    finiteOrNaN(s.angularDrift) &&
     Number.isInteger(s.preset) &&
     s.preset >= 0 &&
     (s.epochJdTdb === null || finite(s.epochJdTdb)) &&
@@ -335,7 +605,18 @@ export function isValidSnapshot(s: Snapshot): boolean {
         b.velocityMS.length === 3 &&
         b.positionM.every(finite) &&
         b.velocityMS.every(finite) &&
-        (b.catalogMassKg === null || positive(b.catalogMassKg)),
+        (b.catalogMassKg === null || positive(b.catalogMassKg)) &&
+        KINDS.includes(b.kind) &&
+        nullOrPositive(b.teffK) &&
+        nullOrPositive(b.luminosityW) &&
+        (b.stellarProvenance === null || PROVENANCE.includes(b.stellarProvenance)) &&
+        (b.derived.host === null ||
+          (Number.isInteger(b.derived.host) && b.derived.host >= 0 && b.derived.host < n)) &&
+        nullOrFinite(b.derived.semiMajorAxisM) &&
+        nullOrFinite(b.derived.eccentricity) &&
+        nullOrFinite(b.derived.periodS) &&
+        nullOrFinite(b.derived.equilibriumK) &&
+        (b.derived.habitable === null || [-1, 0, 1].includes(b.derived.habitable)),
     )
   );
 }
@@ -344,6 +625,12 @@ export function isValidSnapshot(s: Snapshot): boolean {
 export const TICK_MS = 33;
 /** Hard ceiling on steps per tick so the worker stays responsive (worker-v1). */
 export const TICK_STEP_CEILING = 2000;
+/**
+ * Wall-clock budget for the steps-taken loop within one tick (worker-v1.3). When the engine's work
+ * budget makes each call return early, the worker keeps calling until the planned steps are done
+ * or this much time has passed; the rest is dropped and the run falls behind wall clock.
+ */
+export const TICK_BUDGET_MS = 25;
 /** Longest wall-clock gap one tick may account for. Longer gaps (a throttled tab) are dropped. */
 export const MAX_TICK_GAP_MS = 250;
 

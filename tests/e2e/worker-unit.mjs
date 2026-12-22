@@ -21,7 +21,7 @@ const SEED = [
 ];
 
 const EPOCH_2026 = 2461041.5; // 2026-01-01 00:00 TDB
-/** Mock presets: 0 idealized (no epoch), 1 an epoch preset with a different body set. */
+/** Mock presets: 0 idealized (no epoch), 1 an epoch preset with a different body set, 2 empty. */
 const PRESETS = [
   { name: "Inner Solar System (idealized)", epoch: Number.NaN, seed: SEED },
   {
@@ -29,10 +29,34 @@ const PRESETS = [
     epoch: EPOCH_2026,
     seed: [...SEED, ["Jupiter", 1.898e27, 6.9911e7, 5.2 * AU], ["Moon", 7.342e22, 1.7374e6, AU]],
   },
+  { name: "Empty space", epoch: Number.NaN, seed: [] },
 ];
+const EMPTY = 2;
+const SUN = 1.989e30;
+/** Mock templates and star kinds: [name, default kg]. Limits are 0.5x to 2x the default. */
+const TEMPLATES = [
+  ["Earth", EARTH],
+  ["Super-Earth", 3.24 * EARTH],
+];
+const STARS = [
+  ["Sun-like star", SUN],
+  ["Black hole", 10 * SUN],
+];
+const KIND = { star: 0, planet: 1, moon: 2, small: 3, blackHole: 4 };
 
-/** JS stand-in for lab.wasm. Physics is a placeholder; only the ABI behaviour matters here. */
-function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnStep = false } = {}) {
+/**
+ * JS stand-in for lab.wasm. Physics is a placeholder; only the ABI behaviour matters here.
+ * `budget` caps steps per call (returning OK with fewer, like the work budget), `mergeAt` merges
+ * the last body into body 0 at that total step count, `onStep` runs after every committed step.
+ */
+function mockLab({
+  maxStepsPerCall = 20_000,
+  encounterAfter = Infinity,
+  trapOnStep = false,
+  budget = Infinity,
+  mergeAt = Infinity,
+  onStep = () => {},
+} = {}) {
   const memory = new WebAssembly.Memory({ initial: 1 });
   const names = new Map();
   let cursor = 0;
@@ -49,30 +73,49 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
   let elapsed = 0;
   let total = 0;
   let taken = 0;
-  const build = (config) =>
-    config.map(([name, mass, radius, orbit, catalog]) => ({
-      name,
-      mass,
-      radius,
-      orbit,
-      catalog,
-      pos: [orbit, 0, 0],
-      vel: [0, orbit === 0 ? 0 : 30_000, 0],
-    }));
-  const config = () => bodies.map((b) => [b.name, b.mass, b.radius, b.orbit, b.catalog]);
-  const rebuild = (cfg) => {
-    bodies = build(cfg);
+  let merges = [];
+  const seedBody = ([name, mass, radius, orbit], catalog = mass) => ({
+    name,
+    mass,
+    radius,
+    orbit,
+    catalog,
+    kind: orbit === 0 ? KIND.star : name === "Moon" ? KIND.moon : KIND.planet,
+    builder: false,
+    pos: [orbit, 0, 0],
+    vel: [0, orbit === 0 ? 0 : 30_000, 0],
+  });
+  const copy = (b) => ({ ...b, pos: [...b.pos], vel: [...b.vel] });
+  /** Rebuilds from t = 0. Catalog bodies restart from their orbit; builder bodies keep their state. */
+  const rebuild = (list) => {
+    bodies = list.map((b) =>
+      b.builder ? copy(b) : seedBody([b.name, b.mass, b.radius, b.orbit], b.catalog),
+    );
     elapsed = 0;
     if (knobs.corruptAfterRebuild) knobs.energy = Number.NaN;
     return 0;
   };
+  const label = (base) => {
+    for (let n = 1; ; n++)
+      if (!bodies.some((b) => b.name === `${base} ${n}`)) return `${base} ${n}`;
+  };
   const calls = { step: [], body: 0, loadPreset: [] };
   let current = 0;
-  /** Fault injection: override count, energy drift or one catalog mass after the fact. */
-  const knobs = { count: null, energy: null, catalog: null, corruptAfterRebuild: false };
+  /** Fault injection: override count, drifts, one catalog mass, kind or host after the fact. */
+  const knobs = {
+    count: null,
+    energy: null,
+    momentum: null,
+    catalog: null,
+    kind: null,
+    host: null,
+    corruptAfterRebuild: false,
+  };
+  const runnable = () => bodies !== null && bodies.length >= 2;
+  const drift = (knob) => (runnable() ? (knob ?? 0) : Number.NaN);
   const exports = {
     memory,
-    lab_reset: () => rebuild(PRESETS[current].seed.map(([n, m, r, o]) => [n, m, r, o, m])),
+    lab_reset: () => rebuild(PRESETS[current].seed.map((row) => seedBody(row))),
     lab_preset_count: () => PRESETS.length,
     lab_preset_name_ptr: (id) => (PRESETS[id] ? intern(PRESETS[id].name)[0] : 0),
     lab_preset_name_len: (id) => (PRESETS[id] ? intern(PRESETS[id].name)[1] : 0),
@@ -91,33 +134,39 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
         ? m >= 0.01 * EARTH && m <= 10 * EARTH
         : m >= 0.1 * b.catalog && m <= 10 * b.catalog;
       if (!ok) return 1;
-      const cfg = config();
-      cfg[i][1] = m;
-      return rebuild(cfg);
+      return rebuild(bodies.map((x, k) => (k === i ? { ...x, mass: m } : x)));
     },
     lab_add_planet: (orbit, mass) => {
       if (!bodies) return 4;
       if (bodies.some((b) => b.name === "Nova")) return 1;
       if (orbit < 0.3 * AU || orbit > 2 * AU || mass < 0.01 * EARTH || mass > 10 * EARTH) return 1;
-      return rebuild([...config(), ["Nova", mass, 6e6, orbit, Number.NaN]]);
+      return rebuild([...bodies, seedBody(["Nova", mass, 6e6, orbit], Number.NaN)]);
     },
     lab_remove_body: (i) => {
       if (!bodies) return 4;
       if (i < 1 || i >= bodies.length || bodies.length <= 2) return 1;
-      return rebuild(config().filter((_, k) => k !== i));
+      return rebuild(bodies.filter((_, k) => k !== i));
     },
     lab_step: (count) => {
       calls.step.push(count);
       if (trapOnStep) throw new WebAssembly.RuntimeError("unreachable");
+      taken = 0;
+      merges = [];
       if (!bodies) return 4;
       if (count > maxStepsPerCall) return 1;
-      taken = 0;
-      for (let k = 0; k < count; k++) {
+      if (!runnable()) return 4;
+      for (let k = 0; k < count && taken < budget && runnable(); k++) {
         if (total >= encounterAfter) return 2;
         for (const b of bodies) for (let d = 0; d < 3; d++) b.pos[d] += b.vel[d] * STEP_S;
         elapsed += STEP_S;
         total += 1;
         taken += 1;
+        if (total === mergeAt) {
+          const gone = bodies.pop();
+          bodies[0].mass += gone.mass;
+          merges.push({ survivor: 0, time: elapsed, name: gone.name, slot: bodies.length });
+        }
+        onStep();
       }
       return 0;
     },
@@ -126,19 +175,129 @@ function mockLab({ maxStepsPerCall = 20_000, encounterAfter = Infinity, trapOnSt
     lab_body: (i, f) => {
       calls.body += 1;
       if (f === 9 && knobs.catalog !== null && i === 1) return knobs.catalog;
+      if (f === 10 && knobs.kind !== null && i === 1) return knobs.kind;
       const b = bodies?.[i];
       if (!b) return Number.NaN;
-      return [b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog][f] ?? Number.NaN;
+      return (
+        [b.mass, b.radius, ...b.pos, ...b.vel, b.orbit, b.catalog, b.kind, Number.NaN][f] ??
+        Number.NaN
+      );
     },
     lab_name_ptr: (i) => (bodies?.[i] ? intern(bodies[i].name)[0] : 0),
     lab_name_len: (i) => (bodies?.[i] ? intern(bodies[i].name)[1] : 0),
     lab_elapsed_s: () => elapsed,
-    lab_energy_drift: () => knobs.energy ?? 0,
-    lab_momentum_drift: () => 0,
-    lab_angular_drift: () => 0,
+    lab_energy_drift: () => drift(knobs.energy),
+    lab_momentum_drift: () => drift(knobs.momentum),
+    lab_angular_drift: () => drift(null),
     lab_limit: (k) =>
       [0.1, 10, 0.3 * AU, 2 * AU, 0.01 * EARTH, 10 * EARTH, STEP_S, maxStepsPerCall][k] ??
       Number.NaN,
+    // wasm-v1.3
+    lab_runnable: () => (runnable() ? 1 : 0),
+    lab_add_star: (kind, x, y, vx, vy) => {
+      if (!bodies) return 4;
+      const star = STARS[kind];
+      if (!star || bodies.length >= 16 || ![x, y, vx, vy].every(Number.isFinite)) return 1;
+      const [, mass] = star;
+      return rebuild([
+        ...bodies,
+        {
+          name: label("Star"),
+          mass,
+          radius: 7e8,
+          orbit: Math.hypot(x, y),
+          catalog: mass,
+          kind: kind === 1 ? KIND.blackHole : KIND.star,
+          builder: true,
+          pos: [x, y, 0],
+          vel: [vx, vy, 0],
+        },
+      ]);
+    },
+    lab_add_companion: (kind, host, sep) => {
+      if (!bodies) return 4;
+      const h = bodies[host];
+      if (!h?.builder || h.kind !== KIND.star || !(sep > 0)) return 1;
+      return exports.lab_add_star(kind, h.pos[0] + sep, h.pos[1], h.vel[0], h.vel[1] + 1e4);
+    },
+    lab_add_body: (t, host, orbit, mass) => {
+      if (!bodies) return 4;
+      const template = TEMPLATES[t];
+      const h = bodies[host];
+      if (!template || !h || bodies.length >= 16 || !(orbit > 0)) return 1;
+      const [base, def] = template;
+      const m = Number.isNaN(mass) ? def : mass;
+      if (!(m >= 0.5 * def && m <= 2 * def)) return 1;
+      return rebuild([
+        ...bodies,
+        {
+          name: label(base),
+          mass: m,
+          radius: 6e6,
+          orbit,
+          catalog: def,
+          kind: KIND.planet,
+          builder: true,
+          pos: [h.pos[0] + orbit, h.pos[1], 0],
+          vel: [h.vel[0], h.vel[1] + 30_000, 0],
+        },
+      ]);
+    },
+    lab_set_state: (i, x, y, z, vx, vy, vz) => {
+      if (!bodies) return 4;
+      const b = bodies[i];
+      if (current === 1 || !b?.builder) return 1;
+      return rebuild(
+        bodies.map((o, k) => (k === i ? { ...o, pos: [x, y, z], vel: [vx, vy, vz] } : o)),
+      );
+    },
+    lab_template_count: () => TEMPLATES.length,
+    lab_template_name_ptr: (t) => (TEMPLATES[t] ? intern(TEMPLATES[t][0])[0] : 0),
+    lab_template_name_len: (t) => (TEMPLATES[t] ? intern(TEMPLATES[t][0])[1] : 0),
+    lab_template_limit: (t, w) => (TEMPLATES[t] ? [0.5, 2][w] * TEMPLATES[t][1] : Number.NaN),
+    lab_star_kind_count: () => STARS.length,
+    lab_star_kind_name_ptr: (k) => (STARS[k] ? intern(STARS[k][0])[0] : 0),
+    lab_star_kind_name_len: (k) => (STARS[k] ? intern(STARS[k][0])[1] : 0),
+    lab_star_kind_limit: (k, w) => (STARS[k] ? [0.5, 2][w] * STARS[k][1] : Number.NaN),
+    lab_derived: (i, f) => {
+      const b = bodies?.[i];
+      if (!b) return Number.NaN;
+      const star = b.kind === KIND.star || b.kind === KIND.blackHole;
+      const lit = b.kind === KIND.star;
+      if (f === 0 && knobs.host !== null && i === 1) return knobs.host;
+      switch (f) {
+        case 0:
+          return i === 0 ? Number.NaN : b.kind === KIND.moon ? 3 : 0;
+        case 1:
+          return i === 0 ? Number.NaN : b.orbit;
+        case 2:
+          return i === 0 ? Number.NaN : 0;
+        case 3:
+          return i === 0 ? Number.NaN : 3.15e7;
+        case 4:
+          return star ? Number.NaN : 255;
+        case 5:
+          return star ? Number.NaN : b.orbit > 2 * AU ? 1 : 0;
+        case 6:
+          return lit ? 3.828e26 : Number.NaN;
+        case 7:
+          return lit ? 5772 : Number.NaN;
+        case 8:
+          return lit ? (b.builder ? 1 : 0) : Number.NaN;
+        default:
+          return Number.NaN;
+      }
+    },
+    // wasm-v1.4
+    lab_merge_count: () => merges.length,
+    lab_merge: (i, f) => {
+      const m = merges[i];
+      return m ? ([m.survivor, m.time, m.slot][f] ?? Number.NaN) : Number.NaN;
+    },
+    lab_merge_name_ptr: (i) => (merges[i] ? intern(merges[i].name)[0] : 0),
+    lab_merge_name_len: (i) => (merges[i] ? intern(merges[i].name)[1] : 0),
+    lab_last_substeps: () => (taken > 0 ? 1 : 0),
+    lab_last_min_substep_s: () => (taken > 0 ? STEP_S : Number.NaN),
   };
   return { exports, calls, knobs };
 }
@@ -707,8 +866,11 @@ test("v1.2: ready lists presets with epochs, and the run starts on preset 0", as
   assert.deepEqual(h.events[0].presets, [
     { id: 0, name: "Inner Solar System (idealized)", epochJdTdb: null },
     { id: 1, name: "Solar System (JPL Horizons)", epochJdTdb: EPOCH_2026 },
+    { id: 2, name: "Empty space", epochJdTdb: null },
   ]);
-  assert.deepEqual(h.lab.calls.loadPreset, [0, 1, 0]);
+  const loads = [...h.lab.calls.loadPreset];
+  // Presets 0..2, back to 0; then one empty-preset build per star kind and template; then 0.
+  assert.deepEqual(loads, [0, 1, 2, 0, ...Array(STARS.length + TEMPLATES.length).fill(EMPTY), 0]);
   const s = h.events[1].snapshot;
   assert.equal(s.preset, 0);
   assert.equal(s.epochJdTdb, null);
@@ -717,7 +879,8 @@ test("v1.2: ready lists presets with epochs, and the run starts on preset 0", as
   // A repeated init re-announces the same list without rebuilding.
   await h.runtime.handle({ type: "init" });
   assert.deepEqual(h.last("ready").presets, h.events[0].presets);
-  assert.deepEqual(h.lab.calls.loadPreset, [0, 1, 0]);
+  assert.deepEqual(h.last("ready").templates, h.events[0].templates);
+  assert.deepEqual(h.lab.calls.loadPreset, loads);
 });
 
 test("v1.2: loadPreset is an edit: ok, then a t = 0 snapshot with preset and epoch", async () => {
@@ -813,4 +976,400 @@ test("v1.2: a preset that fails to build at init is a load failure", async () =>
   assert.equal(h.events[0].type, "halted");
   assert.equal(h.events[0].code, "load");
   assert.match(h.events[0].message, /Starting system 1 could not be built/);
+});
+
+// ---- worker-v1.3 builder, derived values, merges (TASK-0027) ---------------------------------
+
+const ZERO = [0, 0, 0];
+/** Init, then load the empty preset and add stars/bodies as given. Returns the harness. */
+async function builder(options = {}, edits = []) {
+  const h = harness(options);
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "loadPreset", id: 100, preset: EMPTY });
+  let id = 101;
+  for (const e of edits) await h.runtime.handle({ id: id++, ...e });
+  return h;
+}
+const STAR = { type: "addStar", kind: 0, positionM: ZERO, velocityMS: ZERO };
+const PLANET = { type: "addBody", template: 0, host: 0, orbitM: AU, massKg: null };
+
+test("v1.3: ready lists templates and star kinds with limits and defaults from the engine", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  const ready = h.events[0];
+  assert.deepEqual(ready.templates, [
+    { id: 0, name: "Earth", minKg: 0.5 * EARTH, maxKg: 2 * EARTH, defaultKg: EARTH },
+    {
+      id: 1,
+      name: "Super-Earth",
+      minKg: 0.5 * 3.24 * EARTH,
+      maxKg: 2 * 3.24 * EARTH,
+      defaultKg: 3.24 * EARTH,
+    },
+  ]);
+  assert.deepEqual(ready.starKinds, [
+    { id: 0, name: "Sun-like star", minKg: 0.5 * SUN, maxKg: 2 * SUN, defaultKg: SUN },
+    { id: 1, name: "Black hole", minKg: 5 * SUN, maxKg: 20 * SUN, defaultKg: 10 * SUN },
+  ]);
+  // Probing leaves the startup preset at t = 0.
+  const s = h.events[1].snapshot;
+  assert.equal(s.preset, 0);
+  assert.equal(s.runnable, true);
+  assert.equal(s.bodies.length, 5);
+});
+
+test("v1.3: an engine with invalid template limits is a load failure", async () => {
+  const lab = mockLab();
+  const broken = { ...lab.exports, lab_template_limit: () => Number.NaN };
+  const h = harness({}, async () => broken);
+  await h.runtime.handle({ type: "init" });
+  assert.deepEqual(
+    h.events.map((e) => [e.type, e.code]),
+    [["halted", "load"]],
+  );
+  assert.match(h.events[0].message, /invalid masses for body template 0/);
+});
+
+test("v1.3: every body carries kind, stellar values and derived values (NaN becomes null)", async () => {
+  const h = harness();
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "loadPreset", id: 1, preset: 1 });
+  const { bodies } = h.last("snapshot").snapshot;
+  const [sun, , , earth] = bodies;
+  assert.equal(sun.kind, "star");
+  assert.equal(sun.teffK, 5772);
+  assert.equal(sun.luminosityW, 3.828e26);
+  assert.equal(sun.stellarProvenance, "observed");
+  assert.deepEqual(sun.derived, {
+    host: null,
+    semiMajorAxisM: null,
+    eccentricity: null,
+    periodS: null,
+    equilibriumK: null,
+    habitable: null,
+  });
+  assert.equal(earth.kind, "planet");
+  assert.equal(earth.teffK, null);
+  assert.equal(earth.luminosityW, null);
+  assert.equal(earth.stellarProvenance, null);
+  assert.deepEqual(earth.derived, {
+    host: 0,
+    semiMajorAxisM: AU,
+    eccentricity: 0,
+    periodS: 3.15e7,
+    equilibriumK: 255,
+    habitable: 0,
+  });
+  const moon = bodies.at(-1);
+  assert.equal(moon.kind, "moon");
+  assert.equal(moon.derived.host, 3);
+});
+
+test("v1.3: an unknown kind or an out-of-range host invalidates the snapshot", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.reset();
+  m.knobs.kind = 9;
+  assert.equal(lab.snapshot(), null);
+  m.knobs.kind = null;
+  for (const host of [5, -1, 0.5, Number.POSITIVE_INFINITY]) {
+    m.knobs.host = host;
+    assert.equal(lab.snapshot(), null, `host ${host}`);
+  }
+  m.knobs.host = null;
+  assert.notEqual(lab.snapshot(), null);
+});
+
+test("v1.3: an undefined momentum ratio is shown as NaN; energy stays strict while runnable", async () => {
+  const m = mockLab();
+  const lab = createLab(asLabExports(m.exports));
+  lab.reset();
+  m.knobs.momentum = Number.POSITIVE_INFINITY; // |P - P0| over a zero baseline
+  const s = lab.snapshot();
+  assert.ok(Number.isNaN(s.momentumDrift));
+  assert.equal(s.runnable, true);
+  m.knobs.energy = Number.NaN;
+  assert.equal(lab.snapshot(), null);
+});
+
+test("v1.3: the empty preset is a valid paused snapshot; play is refused until runnable", async () => {
+  const h = await builder();
+  const s = h.last("snapshot");
+  assert.equal(s.running, false);
+  assert.equal(s.snapshot.preset, EMPTY);
+  assert.equal(s.snapshot.runnable, false);
+  assert.deepEqual(s.snapshot.bodies, []);
+  assert.ok(Number.isNaN(s.snapshot.energyDrift));
+  await h.runtime.handle({ type: "play" });
+  assert.deepEqual(h.events.at(-1), {
+    type: "halted",
+    code: "notReady",
+    message: "Add at least two bodies to run.",
+  });
+  assert.equal(h.timers.size, 0);
+  assert.deepEqual(h.lab.calls.step, []);
+  // One star is still not runnable.
+  await h.runtime.handle({ id: 1, ...STAR });
+  assert.equal(h.last("snapshot").snapshot.runnable, false);
+  await h.runtime.handle({ type: "play" });
+  assert.equal(h.events.at(-1).code, "notReady");
+  // Edits after a refusal are accepted (no halt is latched); a planet makes it runnable.
+  await h.runtime.handle({ id: 2, ...PLANET });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 2, ok: true });
+  assert.equal(h.last("snapshot").snapshot.runnable, true);
+  await h.runtime.handle({ type: "play" });
+  assert.equal(h.timers.size, 1);
+});
+
+test("v1.3: addStar and addCompanion are edits: ok, then a t = 0 snapshot", async () => {
+  const h = await builder();
+  const n = h.events.length;
+  await h.runtime.handle({
+    type: "addStar",
+    id: 1,
+    kind: 0,
+    positionM: [AU, 2 * AU, 99],
+    velocityMS: [1, 2, 99],
+  });
+  assert.deepEqual(
+    h.events.slice(n).map((e) => e.type),
+    ["edit", "snapshot"],
+  );
+  assert.deepEqual(h.events[n], { type: "edit", id: 1, ok: true });
+  const star = h.events[n + 1].snapshot.bodies[0];
+  assert.equal(star.name, "Star 1");
+  assert.equal(star.kind, "star");
+  assert.equal(star.generated, true);
+  assert.equal(star.stellarProvenance, "zeroAgeFit");
+  assert.deepEqual(star.positionM, [AU, 2 * AU, 0], "z is ignored");
+  assert.deepEqual(star.velocityMS, [1, 2, 0]);
+  await h.runtime.handle({ type: "addCompanion", id: 2, kind: 1, host: 0, separationM: 0.1 * AU });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 2, ok: true });
+  const s = h.last("snapshot").snapshot;
+  assert.deepEqual(
+    s.bodies.map((b) => [b.name, b.kind]),
+    [
+      ["Star 1", "star"],
+      ["Star 2", "blackHole"],
+    ],
+  );
+  assert.equal(s.runnable, true);
+  assert.equal(s.elapsedS, 0);
+  // Rejections carry a readable reason and change nothing.
+  for (const [id, cmd, pattern] of [
+    [3, { type: "addStar", kind: 7, positionM: ZERO, velocityMS: ZERO }, /star could not be added/],
+    [
+      4,
+      { type: "addStar", kind: 0, positionM: [Number.NaN, 0, 0], velocityMS: ZERO },
+      /Enter a number/,
+    ],
+    [5, { type: "addCompanion", kind: 0, host: 5, separationM: AU }, /companion star could not/],
+    [
+      6,
+      { type: "addCompanion", kind: 0, host: 0, separationM: Number.POSITIVE_INFINITY },
+      /Enter a number/,
+    ],
+    [7, { type: "addCompanion", kind: 0.5, host: 0, separationM: AU }, /companion star could not/],
+  ]) {
+    const before = h.events.length;
+    await h.runtime.handle({ id, ...cmd });
+    assert.equal(h.events.length, before + 1, `edit ${id}`);
+    assert.equal(h.events.at(-1).ok, false);
+    assert.equal(h.events.at(-1).code, "invalid");
+    assert.match(h.events.at(-1).message, pattern);
+  }
+  assert.equal(h.last("snapshot").snapshot.bodies.length, 2);
+});
+
+test("v1.3: addBody uses the template default for a null mass and enforces its limits", async () => {
+  const h = await builder({}, [STAR]);
+  await h.runtime.handle({ id: 1, ...PLANET });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 1, ok: true });
+  let planet = h.last("snapshot").snapshot.bodies[1];
+  assert.equal(planet.name, "Earth 1");
+  assert.equal(planet.massKg, EARTH);
+  assert.equal(planet.generated, true);
+  await h.runtime.handle({ ...PLANET, id: 2, template: 1, massKg: 4 * EARTH });
+  planet = h.last("snapshot").snapshot.bodies[2];
+  assert.equal(planet.name, "Super-Earth 1");
+  assert.equal(planet.massKg, 4 * EARTH);
+  await h.runtime.handle({ ...PLANET, id: 3, template: 1, massKg: 100 * EARTH });
+  assert.equal(h.last("edit").code, "invalid");
+  assert.match(h.last("edit").message, /mass is within the stated range/);
+  await h.runtime.handle({ ...PLANET, id: 4, massKg: Number.NaN });
+  assert.match(h.last("edit").message, /Enter a number/);
+  await h.runtime.handle({ ...PLANET, id: 5, template: 9 });
+  assert.equal(h.last("edit").code, "invalid");
+  await h.runtime.handle({ ...PLANET, id: 6, host: -1 });
+  assert.equal(h.last("edit").code, "invalid");
+  assert.equal(h.last("snapshot").snapshot.bodies.length, 3);
+});
+
+test("v1.3: setState moves a builder body and restarts at t = 0; catalog bodies refuse", async () => {
+  const h = await builder({}, [STAR, PLANET]);
+  await h.runtime.handle({ type: "play" });
+  h.run(30);
+  await h.runtime.handle({ type: "pause" });
+  await h.runtime.handle({
+    type: "setState",
+    id: 1,
+    index: 1,
+    positionM: [2 * AU, 0, 1e9],
+    velocityMS: [0, 2e4, 5],
+  });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 1, ok: true });
+  const s = h.last("snapshot").snapshot;
+  assert.equal(s.elapsedS, 0);
+  assert.deepEqual(s.bodies[1].positionM, [2 * AU, 0, 1e9]);
+  assert.deepEqual(s.bodies[1].velocityMS, [0, 2e4, 5]);
+  await h.runtime.handle({
+    type: "setState",
+    id: 2,
+    index: 1,
+    positionM: [0, 0],
+    velocityMS: ZERO,
+  });
+  assert.match(h.last("edit").message, /Enter a number/);
+  await h.runtime.handle({
+    type: "setState",
+    id: 3,
+    index: 1.5,
+    positionM: ZERO,
+    velocityMS: ZERO,
+  });
+  assert.match(h.last("edit").message, /does not exist/);
+  await h.runtime.handle({ type: "loadPreset", id: 4, preset: 1 });
+  await h.runtime.handle({ type: "setState", id: 5, index: 3, positionM: ZERO, velocityMS: ZERO });
+  assert.equal(h.last("edit").code, "invalid");
+  assert.match(h.last("edit").message, /Only bodies you added can be moved/);
+});
+
+test("v1.3: every builder edit is refused while running", async () => {
+  const h = await builder({}, [STAR, PLANET]);
+  await h.runtime.handle({ type: "play" });
+  h.run(5);
+  const before = h.last("snapshot").snapshot;
+  for (const [id, cmd] of [
+    [1, STAR],
+    [2, { type: "addCompanion", kind: 0, host: 0, separationM: AU }],
+    [3, PLANET],
+    [4, { type: "setState", index: 1, positionM: ZERO, velocityMS: ZERO }],
+  ]) {
+    await h.runtime.handle({ id, ...cmd });
+    assert.deepEqual(h.last("edit"), {
+      type: "edit",
+      id,
+      ok: false,
+      code: "invalid",
+      message: "Pause before editing.",
+    });
+  }
+  assert.equal(h.last("snapshot").snapshot.bodies.length, before.bodies.length);
+  assert.equal(h.timers.size, 1);
+});
+
+test("v1.3: a merge is announced before the snapshot that first shows it", async () => {
+  const h = await builder({ mergeAt: 3 }, [STAR, PLANET, { ...PLANET, template: 1 }]);
+  await h.runtime.handle({ type: "play" });
+  const n = h.events.length;
+  h.run(5); // 1 day/s: 0.792 steps per tick, so the third step lands on the fourth tick
+  const sent = h.events.slice(n);
+  const at = sent.findIndex((e) => e.type === "merged");
+  assert.ok(at >= 0);
+  assert.deepEqual(sent[at], {
+    type: "merged",
+    merges: [{ survivor: "Star 1", absorbed: "Super-Earth 1", timeS: 3 * STEP_S }],
+  });
+  assert.equal(sent[at + 1].type, "snapshot");
+  assert.equal(sent[at + 1].running, true, "two bodies remain, so the run continues");
+  assert.deepEqual(
+    sent[at + 1].snapshot.bodies.map((b) => b.name),
+    ["Star 1", "Earth 1"],
+  );
+  assert.equal(sent.filter((e) => e.type === "merged").length, 1);
+  const prior = sent.slice(0, at).filter((e) => e.type === "snapshot");
+  assert.ok(prior.every((e) => e.snapshot.bodies.length === 3));
+});
+
+test("v1.3: a merge down to one body stops the run with a notice; play is then refused", async () => {
+  const h = await builder({ mergeAt: 2 }, [STAR, PLANET]);
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  await h.runtime.handle({ type: "play" });
+  const n = h.events.length;
+  h.run(3);
+  const sent = h.events.slice(n);
+  assert.deepEqual(
+    sent.map((e) => e.type),
+    ["merged", "snapshot", "halted"],
+  );
+  assert.equal(sent[0].merges[0].absorbed, "Earth 1");
+  assert.equal(sent[1].running, false);
+  assert.equal(sent[1].snapshot.runnable, false);
+  assert.equal(sent[1].snapshot.bodies.length, 1);
+  assert.equal(sent[2].code, "notReady");
+  assert.match(sent[2].message, /Only one body is left/);
+  assert.equal(h.timers.size, 0);
+  assert.equal(h.lab.calls.step.length, 1, "no step after the system stopped being runnable");
+  await h.runtime.handle({ type: "play" });
+  assert.equal(h.events.at(-1).message, "Add at least two bodies to run.");
+  // An edit makes it runnable again.
+  await h.runtime.handle({ id: 9, ...PLANET });
+  assert.deepEqual(h.last("edit"), { type: "edit", id: 9, ok: true });
+  await h.runtime.handle({ type: "play" });
+  assert.equal(h.timers.size, 1);
+});
+
+test("v1.3: the worker loops lab_step when the engine's work budget returns early", async () => {
+  const h = harness({ budget: 10 });
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  await h.runtime.handle({ type: "play" });
+  h.run(1); // 47 steps due
+  assert.deepEqual(h.lab.calls.step, [47, 37, 27, 17, 7]);
+  assert.equal(h.last("snapshot").snapshot.elapsedS, 47 * STEP_S);
+  assert.equal(h.last("snapshot").running, true);
+  assert.equal(
+    h.events.filter((e) => e.type === "snapshot" && e.running).length,
+    2,
+    "one snapshot for play, one for the tick: derived values are read only when sent",
+  );
+  assert.ok(!h.events.some((e) => e.type === "halted"));
+});
+
+test("v1.3: the steps-taken loop stops at the tick's time budget and drops the rest", async () => {
+  let h;
+  h = harness({ budget: 10, onStep: () => (h.clock.t += 1) }); // 1 ms of wall clock per step
+  await h.runtime.handle({ type: "init" });
+  await h.runtime.handle({ type: "setRate", daysPerS: 60 });
+  await h.runtime.handle({ type: "play" });
+  h.run(1); // 47 due; each call of 10 steps costs 10 ms
+  assert.deepEqual(h.lab.calls.step, [47, 37, 27]);
+  assert.equal(h.last("snapshot").snapshot.elapsedS, 30 * STEP_S);
+  assert.ok(!h.events.some((e) => e.type === "halted"));
+  // The next tick plans from wall clock only (63 ms since the last tick began, plus the 0.52
+  // fractional carry = 91.24); the 17 dropped steps are not carried over.
+  h.run(1);
+  assert.equal(h.lab.calls.step[3], 91);
+});
+
+test("v1.3: a failure inside the loop keeps earlier merges and halts at the last valid state", async () => {
+  const h = await builder({ budget: 2, mergeAt: 1, encounterAfter: 2 }, [
+    STAR,
+    PLANET,
+    { ...PLANET, template: 1 },
+  ]);
+  await h.runtime.handle({ type: "setRate", daysPerS: 5 });
+  await h.runtime.handle({ type: "play" });
+  const n = h.events.length;
+  h.run(1); // 3 steps due: [3 -> 2 taken, one merge], [1 -> encounter before any step]
+  const sent = h.events.slice(n);
+  assert.deepEqual(
+    sent.map((e) => e.type),
+    ["merged", "snapshot", "halted"],
+  );
+  assert.equal(sent[1].running, false);
+  assert.deepEqual(h.lab.calls.step, [3, 1]);
+  assert.equal(sent[1].snapshot.elapsedS, 2 * STEP_S);
+  assert.equal(sent[1].snapshot.bodies.length, 2);
+  assert.equal(sent[2].code, "encounter");
 });

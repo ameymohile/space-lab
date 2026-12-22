@@ -17,6 +17,7 @@ if (!existsSync(wasmPath)) {
 const { asLabExports, createLab, Status, isValidSnapshot } = await import(
   "../../apps/web/src/sim/abi.ts"
 );
+const { createRuntime } = await import("../../apps/web/src/sim/worker.ts");
 
 const load = async () => {
   const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
@@ -38,7 +39,7 @@ test("before reset the lab is NOT_READY", async () => {
 test("step 0 is OK; an invalid count reports zero steps taken (v1.1 #5)", async () => {
   const { lab } = await load();
   lab.reset();
-  assert.deepEqual(lab.step(0), { outcome: { ok: true }, taken: 0 });
+  assert.deepEqual(lab.step(0), { outcome: { ok: true }, taken: 0, merges: [] });
   assert.equal(lab.step(20_001).taken, 0);
 });
 
@@ -213,4 +214,236 @@ test("v1.2: reset restores the current preset", async () => {
   assert.deepEqual(lab.loadPreset(0), { ok: true });
   assert.equal(lab.snapshot().epochJdTdb, null);
   assert.equal(lab.snapshot().bodies.length, 5);
+});
+
+// ---- wasm-v1.3 to v1.5 builder, derived values, merges (worker-v1.3, TASK-0027) ---------------
+
+const AU = 1.495978707e11;
+const DAY = 86_400;
+const EMPTY = 2;
+const near = (actual, expected, rel, what) =>
+  assert.ok(Math.abs(actual / expected - 1) <= rel, `${what}: ${actual} vs ${expected}`);
+
+/** A loaded lab with presets and builder options listed, as the worker does at init. */
+const ready = async () => {
+  const { lab, raw } = await load();
+  lab.reset();
+  const presets = lab.listPresets();
+  const builder = lab.listBuilder();
+  return { lab, raw, presets, builder };
+};
+
+test("v1.3: Empty space is listed; templates and star kinds carry limits and defaults", async () => {
+  const { lab, presets, builder } = await ready();
+  assert.deepEqual(presets[EMPTY], { id: EMPTY, name: "Empty space", epochJdTdb: null });
+  assert.equal(lab.snapshot().preset, 0, "builder probing ends on preset 0");
+  assert.equal(lab.snapshot().bodies.length, 5);
+  assert.equal(builder.templates.length, 18);
+  assert.equal(builder.starKinds.length, 6);
+  for (const o of [...builder.templates, ...builder.starKinds]) {
+    assert.ok(o.minKg > 0 && o.minKg <= o.defaultKg && o.defaultKg <= o.maxKg, o.name);
+  }
+  const earth = builder.templates[2];
+  assert.equal(earth.name, "Earth");
+  assert.equal(earth.defaultKg, lab.snapshot().bodies[3].catalogMassKg);
+  const superEarth = builder.templates[10];
+  assert.equal(superEarth.name, "Super-Earth");
+  near(superEarth.defaultKg, 3.24 * earth.defaultKg, 1e-9, "super-Earth default");
+  const blackHole = builder.starKinds[5];
+  assert.equal(blackHole.name, "Black hole");
+  near(blackHole.defaultKg, 10 * 1.98841e30, 1e-3, "black hole default");
+});
+
+test("v1.3: an empty preset is a valid, non-runnable snapshot and refuses steps", async () => {
+  const { lab } = await ready();
+  assert.deepEqual(lab.loadPreset(EMPTY), { ok: true });
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  assert.equal(s.runnable, false);
+  assert.equal(s.bodies.length, 0);
+  assert.equal(lab.runnable(), false);
+  assert.equal(lab.step(1).outcome.code, "notReady");
+  // One star: still not runnable, but readable.
+  assert.deepEqual(lab.addStar(1, [0, 0, 0], [0, 0, 0]), { ok: true });
+  const one = lab.snapshot();
+  assert.equal(one.runnable, false);
+  assert.equal(one.bodies[0].kind, "star");
+  assert.equal(one.bodies[0].name, "Star 1");
+  assert.equal(one.bodies[0].generated, true);
+});
+
+test("v1.3: a Sun-like star plus a super-Earth is runnable with plausible derived values", async () => {
+  const { lab } = await ready();
+  lab.loadPreset(EMPTY);
+  assert.deepEqual(lab.addStar(1, [0, 0, 0], [0, 0, 0]), { ok: true });
+  assert.deepEqual(lab.addBody(10, 0, AU, null), { ok: true });
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  assert.equal(s.runnable, true);
+  const [star, planet] = s.bodies;
+  assert.equal(star.kind, "star");
+  assert.ok(star.teffK > 5000 && star.teffK < 6500, `T_eff ${star.teffK}`);
+  assert.ok(star.luminosityW > 1e26, `L ${star.luminosityW}`);
+  assert.equal(star.stellarProvenance, "zeroAgeFit");
+  assert.equal(star.derived.host, null);
+  assert.equal(star.derived.equilibriumK, null);
+  assert.equal(planet.kind, "planet");
+  assert.equal(planet.name, "Super-Earth 1");
+  assert.equal(planet.generated, true);
+  assert.equal(planet.teffK, null);
+  assert.equal(planet.stellarProvenance, null);
+  assert.equal(planet.derived.host, 0);
+  near(planet.derived.semiMajorAxisM, AU, 1e-6, "a");
+  assert.ok(planet.derived.eccentricity < 1e-6, `e ${planet.derived.eccentricity}`);
+  assert.ok(planet.derived.periodS > 300 * DAY && planet.derived.periodS < 450 * DAY);
+  assert.ok(planet.derived.equilibriumK > 200 && planet.derived.equilibriumK < 320);
+  assert.ok([-1, 0, 1].includes(planet.derived.habitable));
+  assert.deepEqual(lab.step(24).outcome, { ok: true });
+});
+
+test("v1.3: derived values for Earth and the Moon in the Horizons preset are plausible", async () => {
+  const { lab } = await ready();
+  lab.loadPreset(1);
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  const [sun, , , earth] = s.bodies;
+  const moon = s.bodies[9];
+  assert.equal(sun.kind, "star");
+  assert.equal(sun.stellarProvenance, "observed");
+  assert.equal(sun.teffK, 5772);
+  assert.equal(sun.luminosityW, 3.828e26);
+  assert.equal(earth.kind, "planet");
+  assert.equal(earth.generated, false);
+  assert.equal(earth.derived.host, 0);
+  near(earth.derived.semiMajorAxisM, AU, 0.02, "Earth a");
+  assert.ok(earth.derived.eccentricity < 0.03, `Earth e ${earth.derived.eccentricity}`);
+  near(earth.derived.periodS, 365.256 * DAY, 0.02, "Earth period");
+  assert.ok(earth.derived.equilibriumK > 245 && earth.derived.equilibriumK < 265);
+  assert.equal(earth.derived.habitable, 0);
+  assert.equal(moon.name, "Moon");
+  assert.equal(moon.kind, "moon");
+  assert.equal(moon.derived.host, 3, "wasm-v1.5 Hill rule: the Moon orbits Earth");
+  near(moon.derived.periodS, 27.3 * DAY, 0.05, "Moon sidereal period");
+});
+
+test("v1.4: the work budget makes a call return early; looping completes the request", async () => {
+  const { lab } = await ready();
+  lab.loadPreset(1);
+  const first = lab.step(20_000);
+  assert.deepEqual(first.outcome, { ok: true });
+  assert.ok(first.taken > 0 && first.taken < 20_000, `taken ${first.taken}`);
+  let total = first.taken;
+  for (let calls = 0; total < 40_000 && calls < 10; calls++) {
+    const r = lab.step(40_000 - total > 20_000 ? 20_000 : 40_000 - total);
+    assert.deepEqual(r.outcome, { ok: true });
+    total += r.taken;
+  }
+  assert.equal(total, 40_000);
+  assert.equal(lab.snapshot().elapsedS, 40_000 * 3600);
+});
+
+/** Two Sun-like stars 0.2 au apart, closing at 200 km/s, offset by 1e8 m (well inside contact). */
+const headOn = (lab) => {
+  lab.loadPreset(EMPTY);
+  assert.deepEqual(lab.addStar(1, [-0.1 * AU, 0, 0], [1e5, 0, 0]), { ok: true });
+  assert.deepEqual(lab.addStar(1, [0.1 * AU, 1e8, 0], [-1e5, 0, 0]), { ok: true });
+};
+
+test("v1.4: a head-on builder pair merges into one non-runnable body", async () => {
+  const { lab } = await ready();
+  headOn(lab);
+  assert.equal(lab.snapshot().runnable, true);
+  const r = lab.step(200);
+  assert.deepEqual(r.outcome, { ok: true });
+  assert.equal(r.merges.length, 1);
+  const [m] = r.merges;
+  assert.deepEqual(new Set([m.survivor, m.absorbed]), new Set(["Star 1", "Star 2"]));
+  assert.ok(m.timeS > 0 && m.timeS <= r.taken * 3600, `merge time ${m.timeS}`);
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  assert.equal(s.runnable, false);
+  assert.deepEqual(
+    s.bodies.map((b) => b.name),
+    [m.survivor],
+  );
+  assert.equal(lab.step(1).outcome.code, "notReady");
+});
+
+test("worker-v1.3 on the real engine: merged event, then a paused snapshot and a notice", async () => {
+  const events = [];
+  const clock = { t: 0 };
+  let timer = null;
+  const runtime = createRuntime({
+    load: async () => (await WebAssembly.instantiate(readFileSync(wasmPath), {})).instance.exports,
+    post: (e) => events.push(structuredClone(e)),
+    now: () => clock.t,
+    setInterval: (fn) => (timer = fn),
+    clearInterval: () => (timer = null),
+  });
+  await runtime.handle({ type: "init" });
+  const ready = events[0];
+  assert.equal(ready.type, "ready");
+  assert.equal(ready.templates.length, 18);
+  assert.equal(ready.starKinds.length, 6);
+  await runtime.handle({ type: "loadPreset", id: 1, preset: EMPTY });
+  await runtime.handle({ type: "play" });
+  assert.deepEqual(events.at(-1), {
+    type: "halted",
+    code: "notReady",
+    message: "Add at least two bodies to run.",
+  });
+  await runtime.handle({
+    type: "addStar",
+    id: 2,
+    kind: 1,
+    positionM: [-0.1 * AU, 0, 0],
+    velocityMS: [1e5, 0, 0],
+  });
+  await runtime.handle({
+    type: "addStar",
+    id: 3,
+    kind: 1,
+    positionM: [0.1 * AU, 1e8, 0],
+    velocityMS: [-1e5, 0, 0],
+  });
+  assert.deepEqual(
+    events
+      .filter((e) => e.type === "edit")
+      .slice(-2)
+      .map((e) => e.ok),
+    [true, true],
+  );
+  assert.equal(events.at(-1).snapshot.runnable, true);
+  await runtime.handle({ type: "setRate", daysPerS: 20 });
+  await runtime.handle({ type: "play" });
+  for (let i = 0; i < 100 && timer; i++) {
+    clock.t += 33;
+    timer();
+  }
+  const types = events.map((e) => e.type);
+  const at = types.indexOf("merged");
+  assert.ok(at > 0, "a merged event was sent");
+  assert.equal(events[at].merges.length, 1);
+  assert.equal(types[at + 1], "snapshot");
+  assert.equal(events[at + 1].running, false);
+  assert.equal(events[at + 1].snapshot.bodies.length, 1);
+  assert.equal(events[at + 1].snapshot.runnable, false);
+  assert.equal(events[at + 2].type, "halted");
+  assert.equal(events[at + 2].code, "notReady");
+  assert.equal(timer, null);
+  // setState on a builder body, then the run is runnable again after adding a body.
+  await runtime.handle({ type: "addBody", id: 4, template: 2, host: 0, orbitM: AU, massKg: null });
+  assert.equal(events.at(-1).snapshot.runnable, true);
+  await runtime.handle({
+    type: "setState",
+    id: 5,
+    index: 1,
+    positionM: [1.1 * AU, 0, 0],
+    velocityMS: [0, 2.9e4, 0],
+  });
+  const edit = events.filter((e) => e.type === "edit").at(-1);
+  assert.deepEqual(edit, { type: "edit", id: 5, ok: true });
+  const moved = events.at(-1).snapshot;
+  assert.equal(moved.elapsedS, 0);
+  assert.equal(moved.bodies[1].velocityMS[1] > 0, true);
 });

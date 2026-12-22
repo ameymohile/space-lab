@@ -1,0 +1,4 @@
+# TASK-0054 Codex cross-review: worker, persistence and UI (overnight work)
+Assigned at 06:08. Owner: Codex "codex-app". Branch review/0054-codex-app, worktree .tools/0054-codex-app. Read-only for product code; write docs/reviews/CODEX-APP-M1c.md and this file only.
+## Scope
+apps/web/src/sim/**, persistence/**, ui/**, App.tsx and main.tsx, against docs/contracts/worker-v1.md (v1.1–v1.7), scenario-v2.md, wasm-v1.md and relativity-ui-v1.md. Look for contract drift, validation gaps (snapshot checks, scenario parsing), race conditions between edits, replay, experiments and the builder, IndexedDB failure handling, accessibility regressions visible in code (focus management, live regions), and dead or duplicated code. Claude reviewer TASK-0050 covers state races in parallel, so prioritise contract conformance and validation; overlapping is fine. Run `node scripts/check.mjs --require-browser` and report the real result. Rank findings with file:line and a fix.

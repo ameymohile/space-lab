@@ -376,3 +376,154 @@ fn a_black_hole_survivor_keeps_its_schwarzschild_radius() {
     lab.add_star(SUN_LIKE, 1.0e13, 0.0, 0.0, 0.0).unwrap();
     assert_eq!(lab.body_field(0, 1), r_s);
 }
+
+const BLUE_B: u32 = 3;
+
+fn schwarzschild(mass_kg: f64) -> f64 {
+    let c = 299_792_458.0_f64;
+    2.0 * simulation_core::G * mass_kg / (c * c)
+}
+
+/// TASK-0068: a 10 M☉ black hole meets a 20 M☉ ZAMS star head on. The black
+/// hole survives (it cannot be absorbed by a star), keeps r_s at 30 M☉ and
+/// no starlight, and carries the pair's momentum. Before TASK-0068 the
+/// heavier star survived as a star.
+#[test]
+fn a_black_hole_survives_a_merge_with_a_heavier_star() {
+    let sun = astro_models::SOLAR_MASS_KG;
+    let mut lab = empty();
+    lab.add_star(BLUE_B, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.set_mass(0, 20.0 * sun).unwrap();
+    let r_star = lab.body_field(0, 1);
+    lab.add_star(BLACK_HOLE, r_star + 5.0e8, 0.0, -1.0e6, 0.0)
+        .unwrap();
+    let bh_name = lab.name(1).unwrap();
+    let total = lab.body_field(0, 0) + lab.body_field(1, 0);
+    let p: Vec<f64> = (0..3)
+        .map(|k| {
+            lab.bodies()
+                .iter()
+                .map(|b| b.mass_kg * b.velocity_m_s[k])
+                .sum()
+        })
+        .collect();
+    let p_scale = 10.0 * sun * 1.0e6;
+    lab.step(1).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    assert_eq!(lab.body_count(), 1);
+    assert_eq!(lab.merge_field(0, 0), 0.0);
+    assert_eq!(lab.name(0), Some(bh_name), "survivor is the black hole");
+    assert_eq!(lab.body_field(0, 10), 4.0, "kind black hole");
+    assert_eq!(lab.body_field(0, 11), 5.0);
+    assert_eq!(lab.body_field(0, 0), total);
+    let r_s = schwarzschild(total);
+    eprintln!("20 M_sun star + 10 M_sun BH: r_s = {r_s} m");
+    assert_eq!(lab.body_field(0, 1), r_s);
+    assert_eq!(lab.bodies()[0].radius_m, r_s, "core system radius");
+    assert!(lab.derived(0, 6).is_nan(), "black-hole L stays NaN");
+    assert!(lab.body_field(0, 13).is_nan(), "no age");
+    let after = lab.bodies()[0];
+    for k in 0..3 {
+        let dp = after.mass_kg * after.velocity_m_s[k] - p[k];
+        assert!(dp.abs() / p_scale < 1e-12, "axis {k}: {dp}");
+    }
+}
+
+/// TASK-0068: a black hole swallows a Sun-like star while a second one sits
+/// 9e8 m out, within the volume-sum radius plus its own (≈ 1.24e9 m) of the
+/// merged centre but far outside r_s plus its own. Core now gives the black
+/// hole r_s inside the merge, so the second star survives the same step.
+/// Before TASK-0068 core still saw the volume-sum radius and merged it too.
+/// The 60 s step also checks that `set_step_s` keeps the compact flag.
+#[test]
+fn a_second_merge_in_the_same_step_sees_the_black_holes_schwarzschild_radius() {
+    let mut lab = empty();
+    lab.add_star(BLACK_HOLE, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.add_star(SUN_LIKE, -7.0e8, 0.0, 2.0e6, 0.0).unwrap();
+    lab.add_star(SUN_LIKE, 9.0e8, 0.0, 0.0, 0.0).unwrap();
+    lab.set_step_s(60.0).unwrap();
+    let r_star = lab.body_field(2, 1);
+    let bystander = lab.name(2).unwrap();
+    let total = lab.body_field(0, 0) + lab.body_field(1, 0);
+    lab.step(1).unwrap();
+    assert_eq!(lab.merge_count(), 1, "only the infalling star merges");
+    assert_eq!(lab.body_count(), 2);
+    assert_eq!(lab.merge_field(0, 0), 0.0);
+    assert_eq!(lab.body_field(0, 10), 4.0);
+    assert_eq!(lab.body_field(0, 0), total);
+    assert_eq!(lab.body_field(0, 1), schwarzschild(total));
+    assert_eq!(lab.name(1), Some(bystander));
+    assert_eq!(lab.body_field(1, 1), r_star);
+    let gap = separation(&lab) - r_star - schwarzschild(total);
+    eprintln!("bystander gap after the step: {gap} m");
+    assert!(gap > 0.0);
+}
+
+/// CODEX-SECOND-M1c M1 probe: preset 2, a black hole, an infalling Sun-like
+/// star and Earth set on a fast inward path. Before TASK-0068, one 120 s
+/// interval swallowed the star and then Earth with the volume-sum radius
+/// (two merges) while two 60 s intervals over the same 120 s left Earth
+/// 4.96e8 m out. Core now sets r_s inside the merge, so both give one merge.
+#[test]
+fn black_hole_merges_do_not_depend_on_the_outer_interval() {
+    let mut outcomes = Vec::new();
+    for h in [60.0, 120.0] {
+        let mut lab = Lab::from_preset(lab::PRESETS[2]).unwrap();
+        lab.add_star(BLACK_HOLE, 0.0, 0.0, 0.0, 0.0).unwrap();
+        lab.add_star(SUN_LIKE, 6.19e8, 0.0, -1.0e5, 0.0).unwrap();
+        lab.add_body(EARTH_T, 0, 1.0e11, f64::NAN).unwrap();
+        lab.set_state(2, [-7.6e8, 0.0, 0.0], [2.0e6, 0.0, 0.0])
+            .unwrap();
+        lab.set_step_s(h).unwrap();
+        lab.step((120.0 / h) as u32).unwrap();
+        let mass = lab.body_field(0, 0);
+        let gap = lab.body_field(0, 2) - lab.body_field(1, 2);
+        eprintln!(
+            "h = {h} s: elapsed {} s, merges {}, bodies {}, r = {} m, x0 - x1 = {gap} m",
+            lab.elapsed_s(),
+            lab.merge_count(),
+            lab.body_count(),
+            lab.body_field(0, 1)
+        );
+        assert_eq!(lab.elapsed_s(), 120.0);
+        assert_eq!(lab.body_count(), 2, "h = {h}: Earth survives");
+        assert_eq!(lab.body_field(0, 10), 4.0);
+        assert_eq!(lab.body_field(0, 1), schwarzschild(mass));
+        outcomes.push(gap);
+    }
+    // Same physics, different outer step: Earth ends at the same place (it
+    // passes ≈ 5e8 m from the hole) to 1e-9, not swallowed in one case.
+    assert!(
+        (outcomes[0] / outcomes[1] - 1.0).abs() < 1e-9,
+        "{outcomes:?}"
+    );
+}
+
+/// CODEX-SECOND-M1c M2 probe: a comet hitting a 10 M☉ hole adds less than
+/// half an ulp of mass, so the f64 mass is unchanged. Before TASK-0068 the
+/// adapter skipped its radius reset (it only ran on a mass change) and the
+/// radius grew by the volume sum, 29532.50 -> 29586.14 m. Core now applies
+/// r_s on every compact merge; the live and the rebuilt radius both stay.
+#[test]
+fn a_merge_below_half_an_ulp_of_mass_keeps_the_black_holes_radius() {
+    let mut lab = Lab::from_preset(lab::PRESETS[2]).unwrap();
+    lab.add_star(BLACK_HOLE, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.add_body(17, 0, 1.0e11, f64::NAN).unwrap();
+    lab.set_state(1, [5.0e7, 0.0, 0.0], [-6.0e7, 0.0, 0.0])
+        .unwrap();
+    // A distant planet keeps the lab runnable and lets us rebuild.
+    lab.add_body(EARTH_T, 0, 5.0 * AU, f64::NAN).unwrap();
+    let mass = lab.body_field(0, 0);
+    let radius = lab.body_field(0, 1);
+    assert_eq!(radius, schwarzschild(mass));
+    lab.step(1).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    assert_eq!(lab.body_field(0, 0), mass, "mass increment rounds away");
+    eprintln!("comet merge: radius {radius} -> {} m", lab.body_field(0, 1));
+    assert_eq!(lab.body_field(0, 1), radius, "config radius");
+    assert_eq!(lab.bodies()[0].radius_m, radius, "core system radius");
+    // Rebuilt from the stored config (a builder edit) it is still r_s.
+    lab.add_star(SUN_LIKE, 1.0e13, 0.0, 0.0, 0.0).unwrap();
+    assert_eq!(lab.body_field(0, 1), radius);
+    assert_eq!(lab.bodies()[0].radius_m, radius);
+}

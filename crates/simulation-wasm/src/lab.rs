@@ -4,7 +4,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{horizons, overlays};
-use simulation_core::{Body, Error, System, G};
+use simulation_core::{Body, Error, System, C_M_S, G};
 use std::f64::consts::PI;
 
 /// Result codes shared with the ABI layer (wasm-v1 "Status codes").
@@ -200,8 +200,6 @@ const PRESENT_SUN: u32 = 4;
 const BLACK_HOLE: u32 = 5;
 /// IAU 2015 Resolution B3 nominal solar effective temperature in K.
 pub const SUN_TEFF_K: f64 = 5772.0;
-/// Speed of light in m/s (exact, SI).
-const C_M_S: f64 = 299_792_458.0;
 /// Metallicity of the astro-models ZAMS presets.
 const PRESET_Z: f64 = 0.02;
 
@@ -386,9 +384,23 @@ fn star_model(kind: u32, mass_kg: f64, age_s: f64) -> Result<(f64, f64, f64), St
     }
 }
 
-/// Schwarzschild radius 2GM/c² in m.
+/// Schwarzschild radius 2GM/c² in m. Core's compact merge rule uses the same
+/// expression, so a black hole's radius is identical whichever side set it.
 fn schwarzschild_radius(mass_kg: f64) -> f64 {
     2.0 * G * mass_kg / (C_M_S * C_M_S)
+}
+
+/// Core system for index-aligned `bodies` and `entries`, with every black
+/// hole marked compact: it survives any merge with a non-compact body and
+/// keeps r_s at the merged mass inside core (TASK-0068).
+fn compact_system(bodies: Vec<Body>, entries: &[Entry], step_s: f64) -> Result<System, Status> {
+    let mut system = System::with_substeps(bodies, step_s)?;
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.origin.kind() == Kind::BlackHole {
+            system.set_compact(index, true)?;
+        }
+    }
+    Ok(system)
 }
 
 /// Default mass of a star kind in kg.
@@ -863,7 +875,7 @@ impl Lab {
             }
         }
 
-        let system = System::with_substeps(bodies, STEP_S)?;
+        let system = compact_system(bodies, entries, STEP_S)?;
         let momentum_scale: f64 = system
             .bodies()
             .iter()
@@ -924,9 +936,10 @@ impl Lab {
         }
         if let Some(sim) = self.sim.as_mut() {
             if sim.system.bodies().len() >= 2 {
-                // The core system holds only bodies and h, so this keeps the
-                // state bit for bit and changes nothing else.
-                sim.system = System::with_substeps(sim.system.bodies().to_vec(), h_s)?;
+                // The core system holds only bodies, compact flags and h, so
+                // this keeps the state bit for bit and changes nothing else.
+                let bodies = sim.system.bodies().to_vec();
+                sim.system = compact_system(bodies, &self.entries, h_s)?;
             }
         }
         self.step_s = h_s;
@@ -1322,7 +1335,9 @@ impl Lab {
                 self.record_merge(event.survivor, event.absorbed);
             }
             // Survivors carry the merged mass and radius into later rebuilds.
-            let sim = self.sim.as_mut().ok_or(Status::NotReady)?;
+            // Core already gives a black-hole survivor r_s = 2GM/c² at the
+            // merged mass (TASK-0068), so the radius is copied as is.
+            let sim = self.sim.as_ref().ok_or(Status::NotReady)?;
             for (index, entry) in self.entries.iter_mut().enumerate() {
                 let Some(&body) = sim.system.bodies().get(index) else {
                     break;
@@ -1333,14 +1348,8 @@ impl Lab {
                     self.age_outcome = self.age_outcome.max(entry.retune_age());
                     // A surviving star's L and T_eff follow its new mass (v1.5).
                     entry.refresh_light();
-                    // A black hole keeps r_s = 2GM/c² at its new mass, not
-                    // core's volume sum, in the config and the core system.
-                    if entry.origin == Origin::Star(BLACK_HOLE) {
-                        let r_s = schwarzschild_radius(body.mass_kg);
-                        sim.system.set_radius(index, r_s)?;
-                    }
                 }
-                entry.radius_m = sim.system.bodies()[index].radius_m;
+                entry.radius_m = body.radius_m;
             }
         }
         Ok(())

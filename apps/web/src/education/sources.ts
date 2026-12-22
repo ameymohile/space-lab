@@ -41,3 +41,155 @@ export const elliptical: Source = {
   publisher: "Bryan Weber, Orbital Mechanics & Astrodynamics",
   url: "https://orbital-mechanics.space/the-orbit-equation/elliptical-orbits/",
 };
+
+export const sunFactSheet: Source = {
+  title: "Sun Fact Sheet",
+  publisher: "NASA Space Science Data Coordinated Archive",
+  url: "https://nssdc.gsfc.nasa.gov/planetary/factsheet/sunfact.html",
+};
+
+export const earthFactSheet: Source = {
+  title: "Earth Fact Sheet",
+  publisher: "NASA Space Science Data Coordinated Archive",
+  url: "https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html",
+};
+
+export const starTypes: Source = {
+  title: "Types of Stars",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/universe/stars/types/",
+};
+
+export const spectralClasses: Source = {
+  title: "Astronomy 2e, 17.3 The Spectra of Stars (and Brown Dwarfs)",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/17-3-the-spectra-of-stars-and-brown-dwarfs",
+};
+
+export const stellarLifetimes: Source = {
+  title: "Astronomy 2e, 22.1 Evolution from the Main Sequence to Red Giants",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/22-1-evolution-from-the-main-sequence-to-red-giants",
+};
+
+export const stellarMasses: Source = {
+  title: "Astronomy 2e, 18.2 Measuring Stellar Masses",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/18-2-measuring-stellar-masses",
+};
+
+export const blackbody: Source = {
+  title: "Astronomy 2e, 5.2 The Electromagnetic Spectrum",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/5-2-the-electromagnetic-spectrum",
+};
+
+export const blackHoles: Source = {
+  title: "Astronomy 2e, 24.5 Black Holes",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/astronomy-2e/pages/24-5-black-holes",
+};
+
+export const tout1996: Source = {
+  title: "Tout et al. (1996), Zero-age main-sequence radii and luminosities, MNRAS 281, 257",
+  publisher: "Monthly Notices of the Royal Astronomical Society (DOI)",
+  url: "https://doi.org/10.1093/mnras/281.1.257",
+};
+
+export const kopparapu2014: Source = {
+  title: "Kopparapu et al. (2014), Habitable zones around main-sequence stars, ApJL 787, L29",
+  publisher: "arXiv:1404.5292",
+  url: "https://arxiv.org/abs/1404.5292",
+};
+
+export const habitableZone: Source = {
+  title: "The Habitable Zone",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/exoplanets/habitable-zone/",
+};
+
+export const planetTypes: Source = {
+  title: "Exoplanet Types",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/exoplanets/planet-types/",
+};
+
+export const gasGiants: Source = {
+  title: "Gas Giant",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/exoplanets/gas-giant/",
+};
+
+export const chenKipping2017: Source = {
+  title:
+    "Chen & Kipping (2017), Probabilistic forecasting of the masses and radii of other worlds, ApJ 834, 17",
+  publisher: "arXiv:1603.08614",
+  url: "https://arxiv.org/abs/1603.08614",
+};
+
+export const fulton2017: Source = {
+  title:
+    "Fulton et al. (2017), The California-Kepler Survey. III. A Gap in the Radius Distribution of Small Planets",
+  publisher: "arXiv:1703.10375",
+  url: "https://arxiv.org/abs/1703.10375",
+};
+
+export const uranusFacts: Source = {
+  title: "Uranus Facts",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/uranus/facts/",
+};
+
+export const oceanWorlds: Source = {
+  title: "Ocean Worlds",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/solar-system/ocean-worlds/",
+};
+
+export const asteroidFacts: Source = {
+  title: "Asteroids: Facts",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/solar-system/asteroids/facts/",
+};
+
+export const ceresFacts: Source = {
+  title: "Ceres: Facts",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/dwarf-planets/ceres/facts/",
+};
+
+export const cometFacts: Source = {
+  title: "Comets: Facts",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/solar-system/comets/facts/",
+};
+
+export const halley: Source = {
+  title: "1P/Halley",
+  publisher: "NASA Science",
+  url: "https://science.nasa.gov/solar-system/comets/1p-halley/",
+};
+
+export const inelastic: Source = {
+  title: "University Physics Volume 1, 9.4 Types of Collisions",
+  publisher: "OpenStax",
+  url: "https://openstax.org/books/university-physics-volume-1/pages/9-4-types-of-collisions",
+};
+
+export const horizonsManual: Source = {
+  title: "Horizons System Manual",
+  publisher: "NASA/JPL Solar System Dynamics",
+  url: "https://ssd.jpl.nasa.gov/horizons/manual.html",
+};
+
+export const symplectic: Source = {
+  title: "Symplectic Methods for ODEs",
+  publisher: "University of Illinois Urbana-Champaign",
+  url: "https://heath.cs.illinois.edu/iem/ode/symplectic/",
+};
+
+export const factSheetNotes: Source = {
+  title: "Planetary Fact Sheet Notes",
+  publisher: "NASA Space Science Data Coordinated Archive",
+  url: "https://nssdc.gsfc.nasa.gov/planetary/factsheet/fact_notes.html",
+};

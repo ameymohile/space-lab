@@ -14,7 +14,7 @@ if (!existsSync(wasmPath)) {
   process.exit(0);
 }
 
-const { asLabExports, createLab, Status, isFiniteSnapshot } = await import(
+const { asLabExports, createLab, Status, isValidSnapshot } = await import(
   "../../apps/web/src/sim/abi.ts"
 );
 
@@ -58,7 +58,7 @@ test("reset gives the default system at t = 0", async () => {
   const { lab } = await load();
   lab.reset();
   const s = lab.snapshot();
-  assert.ok(isFiniteSnapshot(s));
+  assert.ok(isValidSnapshot(s));
   assert.equal(s.elapsedS, 0);
   assert.deepEqual(
     s.bodies.map((b) => b.name),

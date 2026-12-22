@@ -144,8 +144,14 @@ export type Lab = Readonly<{
   /** Advances up to `count` fixed steps. Returns the outcome and how many steps committed. */
   step: (count: number) => { outcome: Outcome; taken: number };
   limits: () => Limits;
-  snapshot: () => Snapshot;
+  /** A fresh snapshot, or null if the body count or any value is invalid (nothing is allocated
+   * for an out-of-range count). */
+  snapshot: () => Snapshot | null;
 }>;
+
+/** Body count bounds of v1: the Sun plus at least one planet, and a small fixed ceiling. */
+export const MIN_BODIES = 2;
+export const MAX_BODIES = 16;
 
 /**
  * Wraps validated exports. Range limits stay in Rust (the single source of truth): this layer
@@ -223,33 +229,47 @@ export function createLab(x: LabExports): Lab {
       return l;
     },
     snapshot: () => {
-      const count = x.lab_body_count() >>> 0;
+      const count = x.lab_body_count();
+      if (!Number.isInteger(count) || count < MIN_BODIES || count > MAX_BODIES) return null;
       const bodies: Body[] = [];
       for (let i = 0; i < count; i++) bodies.push(body(i));
-      return {
+      const snapshot: Snapshot = {
         bodies,
         elapsedS: x.lab_elapsed_s(),
         energyDrift: x.lab_energy_drift(),
         momentumDrift: x.lab_momentum_drift(),
         angularDrift: x.lab_angular_drift(),
       };
+      return isValidSnapshot(snapshot) ? snapshot : null;
     },
   };
 }
 
-/** True when every scientific value in the snapshot is finite (catalog mass may be null). */
-export function isFiniteSnapshot(s: Snapshot): boolean {
+/**
+ * True when the snapshot is usable: 2–16 bodies, every scientific value and drift finite,
+ * masses and radii positive, elapsed time non-negative, and catalog mass null or positive finite.
+ */
+export function isValidSnapshot(s: Snapshot): boolean {
   const finite = (n: number): boolean => Number.isFinite(n);
+  const positive = (n: number): boolean => Number.isFinite(n) && n > 0;
   return (
-    s.bodies.length > 0 &&
+    s.bodies.length >= MIN_BODIES &&
+    s.bodies.length <= MAX_BODIES &&
     finite(s.elapsedS) &&
+    s.elapsedS >= 0 &&
+    finite(s.energyDrift) &&
+    finite(s.momentumDrift) &&
+    finite(s.angularDrift) &&
     s.bodies.every(
       (b) =>
-        finite(b.massKg) &&
-        finite(b.radiusM) &&
+        positive(b.massKg) &&
+        positive(b.radiusM) &&
         finite(b.orbitM) &&
+        b.positionM.length === 3 &&
+        b.velocityMS.length === 3 &&
         b.positionM.every(finite) &&
-        b.velocityMS.every(finite),
+        b.velocityMS.every(finite) &&
+        (b.catalogMassKg === null || positive(b.catalogMassKg)),
     )
   );
 }
@@ -260,6 +280,17 @@ export const TICK_MS = 33;
 export const TICK_STEP_CEILING = 2000;
 /** Longest wall-clock gap one tick may account for. Longer gaps (a throttled tab) are dropped. */
 export const MAX_TICK_GAP_MS = 250;
+
+/**
+ * Adds the steps due at `daysPerS` over `elapsedMs` of wall clock to `carry`. The gap is clamped
+ * to [0, MAX_TICK_GAP_MS]. Used on its own when the rate changes mid-tick, so the old rate applies
+ * up to the command time and the new one only after it.
+ */
+export function accrue(carry: number, daysPerS: number, stepS: number, elapsedMs: number): number {
+  const dtS = Math.min(Math.max(elapsedMs, 0), MAX_TICK_GAP_MS) / 1000;
+  const due = carry + ((daysPerS * 86_400) / stepS) * dtS;
+  return Number.isFinite(due) && due >= 0 ? due : 0;
+}
 
 /**
  * Plans one tick of the running loop. Steps are always `stepS` long: a slow tick only lowers how
@@ -275,9 +306,7 @@ export function planTick(
   maxStepsPerCall: number,
 ): { steps: number; carry: number } {
   const cap = Math.max(0, Math.floor(Math.min(maxStepsPerCall, TICK_STEP_CEILING)));
-  const dtS = Math.min(Math.max(elapsedMs, 0), MAX_TICK_GAP_MS) / 1000;
-  const due = carry + ((daysPerS * 86_400) / stepS) * dtS;
-  if (!Number.isFinite(due) || due < 0) return { steps: 0, carry: 0 };
+  const due = accrue(carry, daysPerS, stepS, elapsedMs);
   const whole = Math.floor(due);
   return { steps: Math.min(whole, cap), carry: due - whole };
 }

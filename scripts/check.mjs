@@ -62,12 +62,21 @@ const command = (cmd, args) => () => {
 const cargo = (args) => () =>
   hasCargo ? command("cargo", args)() : { status: "FAIL", detail: noCargo };
 /** Node test scripts print "SKIPPED: reason" and exit 0 when a prerequisite is absent. */
-const nodeTest = (file) => () => {
-  const r = run(process.execPath, [file]);
-  const skip = /^SKIPPED: (.*)$/m.exec(r.output);
-  if (r.ok && skip) return { status: "SKIPPED", detail: skip[1] };
-  return { status: r.ok ? "PASS" : "FAIL", detail: r.ok ? "" : tail(r.output, 40) };
-};
+const nodeTest =
+  (file, args = []) =>
+  () => {
+    const r = run(process.execPath, [file, ...args]);
+    const skip = /^SKIPPED: (.*)$/m.exec(r.output);
+    if (r.ok && skip) return { status: "SKIPPED", detail: skip[1] };
+    return { status: r.ok ? "PASS" : "FAIL", detail: r.ok ? "" : tail(r.output, 40) };
+  };
+
+// CI and milestone integration must exercise the browser: a missing Chrome or dist/ then FAILS
+// instead of skipping. Enabled by --require-browser, CI=true, or SPACE_LAB_REQUIRE_BROWSER=1.
+const requireBrowser =
+  process.argv.includes("--require-browser") ||
+  process.env.CI === "true" ||
+  process.env.SPACE_LAB_REQUIRE_BROWSER === "1";
 
 const gates = [
   { id: "fmt", name: "cargo fmt --check", fn: cargo(["fmt", "--all", "--check"]) },
@@ -113,7 +122,7 @@ const gates = [
     id: "e2e",
     name: "e2e smoke (Chrome)",
     after: ["build-wasm", "vite-build"],
-    fn: nodeTest("tests/e2e/smoke.mjs"),
+    fn: nodeTest("tests/e2e/smoke.mjs", requireBrowser ? ["--require-browser"] : []),
   },
 ];
 
@@ -134,6 +143,9 @@ if (only) {
 
 console.log(`Space Lab checks in ${repo}`);
 console.log(tools ? `Rust toolchain: ${tools}` : "Rust toolchain: cargo on PATH");
+console.log(
+  `Browser run: ${requireBrowser ? "required" : "optional (SKIP if Chrome or dist/ is missing)"}`,
+);
 const results = new Map();
 for (const gate of gates) {
   if (only && !only.includes(gate.id)) continue;

@@ -1,6 +1,11 @@
 // Browser smoke test against the production build (dist/) served by `vite preview`, in installed
 // Google Chrome via playwright-core. Written against roles and labels, not CSS classes.
-// Prints "SKIPPED: ..." and exits 0 if dist/ or Chrome is missing. Run: node tests/e2e/smoke.mjs
+// Run: node tests/e2e/smoke.mjs [--require-browser]
+//
+// Prerequisites: dist/ and an installed Chrome. If one is missing the test prints
+// "SKIPPED: ..." and exits 0, unless --require-browser (or SPACE_LAB_REQUIRE_BROWSER=1) is set,
+// in which case a missing prerequisite FAILS. A Chrome that is installed but fails to launch is
+// always a FAIL, never a skip. CHROME_PATH overrides the Chrome executable.
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -9,10 +14,39 @@ const root = fileURLToPath(new URL("../../", import.meta.url));
 const distIndex = fileURLToPath(new URL("../../dist/index.html", import.meta.url));
 const PLAY_MS = 1000;
 const STILL_MS = 700;
+const requireBrowser =
+  process.argv.includes("--require-browser") || process.env.SPACE_LAB_REQUIRE_BROWSER === "1";
 
-if (!existsSync(distIndex)) {
-  console.log("SKIPPED: dist/index.html not found. Run npm run build first.");
+/** A prerequisite is absent: SKIP normally, FAIL when the browser run is required. */
+const unavailable = (reason) => {
+  if (requireBrowser) {
+    console.log(`FAIL prerequisite (browser run required): ${reason}`);
+    process.exit(1);
+  }
+  console.log(`SKIPPED: ${reason}`);
   process.exit(0);
+};
+
+/** Where Chrome's stable channel installs, per platform (the same places Playwright looks). */
+function chromeExecutable() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const local = process.env.LOCALAPPDATA ?? "";
+  const candidates = {
+    darwin: ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"],
+    linux: ["/opt/google/chrome/chrome"],
+    win32: [
+      `${process.env.PROGRAMFILES ?? "C:\\Program Files"}\\Google\\Chrome\\Application\\chrome.exe`,
+      `${process.env["PROGRAMFILES(X86)"] ?? "C:\\Program Files (x86)"}\\Google\\Chrome\\Application\\chrome.exe`,
+      `${local}\\Google\\Chrome\\Application\\chrome.exe`,
+    ],
+  }[process.platform];
+  return candidates?.find((path) => existsSync(path)) ?? null;
+}
+
+if (!existsSync(distIndex)) unavailable("dist/index.html not found. Run npm run build first.");
+const chromePath = chromeExecutable();
+if (chromePath === null || !existsSync(chromePath)) {
+  unavailable(`Google Chrome is not installed (looked for ${chromePath ?? "the stable channel"}).`);
 }
 
 const { chromium } = await import("playwright-core");
@@ -24,10 +58,12 @@ const axeSource = readFileSync(
 
 let browser;
 try {
-  browser = await chromium.launch({ channel: "chrome", headless: true });
+  browser = await chromium.launch({ executablePath: chromePath, headless: true });
 } catch (err) {
-  console.log(`SKIPPED: Google Chrome could not be launched (${String(err).split("\n")[0]}).`);
-  process.exit(0);
+  // Chrome is installed, so this is a regression, not a missing prerequisite.
+  console.log(`FAIL launch Google Chrome at ${chromePath}: ${String(err).split("\n")[0]}`);
+  console.log("e2e smoke: FAIL (launch)");
+  process.exit(1);
 }
 
 const server = await preview({

@@ -8,3 +8,7 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 - Edits (`reset`, `setMass`, `addPlanet`, `removeBody`) map 1:1 to ABI calls. They are only accepted while paused. While running the reply is `{ ok:false, code:"invalid" }` with "Pause before editing". On success: `edit ok`, then a fresh snapshot at t = 0. On failure: `edit` with the code. The run is unchanged.
 - Snapshots are fresh plain objects (structured clone). The renderer and UI never write back.
 - Message strings are plain English sentences meant to be shown directly in the UI.
+
+## v1.1 decisions (2026-12-22)
+- `pause` stops the timer and immediately sends one snapshot with `running: false`.
+- A halted run counts as paused, so edits are accepted. A successful edit clears the halt and sends a fresh t = 0 snapshot.

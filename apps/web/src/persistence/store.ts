@@ -1,6 +1,6 @@
 // Local scenario storage. The IndexedDB factory is injected so the logic runs against a fake in
 // node (tests/e2e/persistence-unit.mjs). Rows are untrusted on read and validated both ways.
-import { quote, requireScenario, type Scenario, ScenarioError } from "./scenario";
+import { type NameRule, quote, requireScenario, type Scenario, ScenarioError } from "./scenario";
 
 export type SavedScenario = { id: number; scenario: Scenario };
 /**
@@ -62,9 +62,10 @@ function savedId(id: unknown): number {
   return id;
 }
 
-function validated(scenario: unknown): Scenario {
+/** Writes use the current name rule, reads of stored rows the older one (scenario-v1 M2). */
+function validated(scenario: unknown, rule: NameRule = "current"): Scenario {
   try {
-    return requireScenario(scenario);
+    return requireScenario(scenario, rule);
   } catch (error) {
     if (error instanceof ScenarioError) throw new StoreError("invalid", error.message);
     throw error;
@@ -87,7 +88,7 @@ function describeKey(key: unknown): string {
 function readRow(row: unknown): Scenario {
   const scenario =
     row !== null && typeof row === "object" ? (row as { scenario?: unknown }).scenario : undefined;
-  return validated(scenario);
+  return validated(scenario, "stored");
 }
 
 export function createIndexedDbStore(

@@ -96,6 +96,63 @@ export async function runLibraryTests({ browser, url, step }) {
     edits: [{ type: "removeBody", name: "Mercury" }],
   };
 
+  await step(
+    "library (CLAUDE-0093 L3): Reset and Load dialogs say Undo brings changes back, only when it can",
+    async () => {
+      const { context, page, errors } = await open();
+      const UNDO_NOTE = "Undo can bring your changes back afterwards, at day 0.";
+      const dialogText = async (opener, title) => {
+        await opener();
+        const dialog = page.getByRole("dialog", { name: title });
+        await dialog.waitFor();
+        const text = (await dialog.innerText()).replace(/\s+/g, " ");
+        await dialog.getByRole("button", { name: "Cancel" }).click();
+        await dialog.waitFor({ state: "hidden" });
+        return text;
+      };
+      const reset = () => button(page, "Reset to the starting system…").first().click();
+      const loadEmpty = () => button(page, "Load Empty space…").click();
+      const loadSaved = () =>
+        rows(page)
+          .first()
+          .getByRole("button", { name: /^Load / })
+          .click();
+      try {
+        await page.goto(url);
+        await ready(page);
+        await makeEdits(page);
+        await page.getByLabel(/Scenario name/).fill("Undo note");
+        await button(page, "Save current experiment").click();
+        await rows(page).filter({ hasText: "Undo note" }).waitFor();
+        const withEdits = [
+          await dialogText(reset, "Reset to the starting system?"),
+          await dialogText(loadEmpty, /^Load Empty space/),
+          await dialogText(loadSaved, "Load “Undo note”?"),
+        ];
+        for (const text of withEdits) {
+          assert(text.includes(UNDO_NOTE), `no Undo note: ${text}`);
+          assert(!/added planet and removed bodies/.test(text), `stale edit list: ${text}`);
+        }
+        // With no changes (only elapsed time) there is nothing for Undo to bring back.
+        await reset();
+        await button(page, "Reset and restart").click();
+        await page.locator("#body-Mercury").waitFor();
+        await page.locator("#play-button").click();
+        await page.waitForTimeout(400);
+        await page.locator("#play-button").click();
+        await page.locator("#play-button", { hasText: /play/i }).waitFor();
+        const noEdits = [
+          await dialogText(loadEmpty, /^Load Empty space/),
+          await dialogText(loadSaved, "Load “Undo note”?"),
+        ];
+        for (const text of noEdits) assert(!/Undo can/.test(text), `Undo promised: ${text}`);
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
   await step("library: save, reload, restore last session (replayed in order)", async () => {
     const { context, page, errors } = await open();
     try {

@@ -52,6 +52,14 @@ export type Scenario = {
 
 export type Result = { ok: true; value: Scenario } | { ok: false; message: string };
 
+/**
+ * Which name rule a read applies (scenario-v1 amendment, "Revision (stored rows)"). "current":
+ * the displayed-name safety rule, for imported files and every write. "stored": the rule in force
+ * before the amendment, for rows already in IndexedDB (and exporting such a row as a backup), so
+ * an older save with, e.g., an RLM in a Hebrew name still loads, exports and can be renamed.
+ */
+export type NameRule = "current" | "stored";
+
 export const SCENARIO_SCHEMA = "space-lab/scenario";
 export const SCENARIO_VERSION = 2;
 export const MAX_SCENARIO_BYTES = 64 * 1024;
@@ -132,6 +140,7 @@ const BAD_TEXT = /[\p{Cc}\p{Cs}]/u;
 // scenario-v1 "displayed-name safety" (SECURITY-0087 L1): bidirectional controls and line or
 // paragraph separators can reorder or break the sentences a name is shown in.
 const BIDI_OR_BREAK = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\p{Zl}\p{Zp}]/u;
+const BIDI_OR_BREAK_ALL = new RegExp(BIDI_OR_BREAK.source, "gu");
 // A name of only whitespace and format characters (U+200B, U+2060, tag characters) shows as
 // blank. Hangul fillers (U+3164, Lo) are letters to Unicode and stay outside the contract rule.
 const BLANK_TEXT = /^[\s\p{Cf}]*$/u;
@@ -168,6 +177,25 @@ function unsafeName(value: string): string | null {
   if (BLANK_TEXT.test(value)) return "has no visible characters";
   return null;
 }
+
+/**
+ * Why a scenario name breaks the current displayed-name safety rule, as a sentence that says how
+ * to fix it, or null. A stored row read under the older rule can still fail this (M2).
+ */
+export function nameRuleIssue(name: string): string | null {
+  const unsafe = unsafeName(name);
+  return unsafe ? `The scenario name ${unsafe}. ${NEW_NAME}` : null;
+}
+
+/**
+ * The name without bidirectional controls and line or paragraph separators: a suggested new name
+ * for an older save, and safe text for aria-label strings. Other characters are kept.
+ */
+export function withoutDirectionControls(name: string): string {
+  return name.replace(BIDI_OR_BREAK_ALL, "");
+}
+
+const NEW_NAME = "Choose a new name to save it.";
 
 function isPlainObject(value: unknown): value is object {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -260,6 +288,8 @@ type Staged = {
   stars: Set<string>;
   /** The preset's catalog Sun (index 0), which cannot be removed; null under Empty space. */
   primary: string | null;
+  /** The name rule of this read. */
+  rule: NameRule;
 };
 
 function presentBody(value: unknown, staged: Staged, where: string): string {
@@ -267,7 +297,7 @@ function presentBody(value: unknown, staged: Staged, where: string): string {
   if (value.length > 2 * MAX_BODY_NAME_CHARS || [...value].length > MAX_BODY_NAME_CHARS) {
     fail(`${where} names a body with more than ${MAX_BODY_NAME_CHARS} characters.`);
   }
-  const unsafe = unsafeName(value);
+  const unsafe = staged.rule === "current" ? unsafeName(value) : null;
   if (unsafe) fail(`${where} names a body that ${unsafe}.`);
   if (!staged.bodies.has(value)) {
     fail(`${where} names ${quote(value)}, which is not in the system then.`);
@@ -444,14 +474,16 @@ function readView(value: unknown, staged: Staged, source: number): ScenarioView 
   return view;
 }
 
-function readName(value: unknown): string {
+function readName(value: unknown, rule: NameRule): string {
   const message = `Give the scenario a name of 1 to ${MAX_NAME_CHARS} characters.`;
   // Cheap bound first: a code point is at most two UTF-16 units.
   if (typeof value !== "string" || value.length > 2 * MAX_NAME_CHARS) fail(message);
   if (!value.trim() || [...value].length > MAX_NAME_CHARS) fail(message);
   if (BAD_TEXT.test(value)) fail("The scenario name contains control or invalid characters.");
-  const unsafe = unsafeName(value);
-  if (unsafe) fail(`The scenario name ${unsafe}.`);
+  if (rule === "current") {
+    const issue = nameRuleIssue(value);
+    if (issue) fail(issue);
+  }
   return value;
 }
 
@@ -489,8 +521,11 @@ export function migrate(value: object, version: number): object {
   return fail("The scenario version is missing or invalid.");
 }
 
-/** Validate an untrusted value. Throws ScenarioError. The result shares no references. */
-export function requireScenario(value: unknown): Scenario {
+/**
+ * Validate an untrusted value. Throws ScenarioError. The result shares no references. `rule`
+ * "stored" is only for rows already in IndexedDB; see NameRule.
+ */
+export function requireScenario(value: unknown, rule: NameRule = "current"): Scenario {
   if (!isPlainObject(value)) fail("This is not a Space Lab scenario.");
   if (ownData(value, "schema").value !== SCENARIO_SCHEMA) {
     fail("This is not a Space Lab scenario.");
@@ -500,7 +535,7 @@ export function requireScenario(value: unknown): Scenario {
   for (const key of HEADER_KEYS) {
     if (!(key in data)) fail(`The scenario is missing its ${key} field.`);
   }
-  const name = readName(data.name);
+  const name = readName(data.name, rule);
   if (!isTimestamp(data.createdAt)) {
     fail("The creation date must be a UTC time such as 2026-01-01T00:00:00.000Z.");
   }
@@ -523,6 +558,7 @@ export function requireScenario(value: unknown): Scenario {
     builder: new Set<string>(),
     stars: new Set<string>(),
     primary: preset === EMPTY_PRESET ? null : "Sun",
+    rule,
   };
   const scenario: Scenario = {
     schema: SCENARIO_SCHEMA,
@@ -583,9 +619,9 @@ export function recipeFromHistory(header: RecipeHeader, history: readonly Histor
 }
 
 /** Validate an untrusted value without throwing. */
-export function parseScenario(value: unknown): Result {
+export function parseScenario(value: unknown, rule: NameRule = "current"): Result {
   try {
-    return { ok: true, value: requireScenario(value) };
+    return { ok: true, value: requireScenario(value, rule) };
   } catch (error) {
     // Never surface engine messages (e.g. stack overflow) as if they were user guidance.
     const message = error instanceof ScenarioError ? error.message : "The scenario is invalid.";
@@ -608,13 +644,16 @@ export function parseScenarioJson(text: string): Result {
   return parseScenario(value);
 }
 
-/** Compact JSON for a validated recipe. Throws ScenarioError if the recipe is invalid. */
-export function serializeScenario(scenario: Scenario): string {
-  return JSON.stringify(requireScenario(scenario));
+/**
+ * Compact JSON for a validated recipe. Throws ScenarioError if the recipe is invalid. Pass
+ * "stored" only to export a row read from IndexedDB as it is stored (a backup of older work).
+ */
+export function serializeScenario(scenario: Scenario, rule: NameRule = "current"): string {
+  return JSON.stringify(requireScenario(scenario, rule));
 }
 
-export function exportScenario(scenario: Scenario): Blob {
-  return new Blob([serializeScenario(scenario)], { type: "application/json" });
+export function exportScenario(scenario: Scenario, rule: NameRule = "current"): Blob {
+  return new Blob([serializeScenario(scenario, rule)], { type: "application/json" });
 }
 
 /** Read an untrusted file. The size cap applies before any byte is read. */

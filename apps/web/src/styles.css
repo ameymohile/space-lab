@@ -147,10 +147,11 @@ p {
   gap: var(--s2);
 }
 
-.mode-labels li + li::before {
-  content: "·";
-  color: var(--text-2);
-  margin: 0 var(--s2);
+/* HCI-M1b N9: separators are a border, not a text "·" that can wrap onto its own line. */
+.mode-labels li + li {
+  margin-left: var(--s2);
+  padding-left: var(--s2);
+  border-left: 1px solid var(--edge);
 }
 
 .mode-labels .mode-name {
@@ -171,6 +172,9 @@ p {
 .viewport-frame {
   position: relative;
   flex: 1 1 auto;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
   min-height: 320px;
   background: var(--ink);
 }
@@ -724,8 +728,7 @@ input[type="radio"] {
 
   .viewport-frame {
     flex: none;
-    height: 60vh;
-    min-height: 320px;
+    min-height: max(320px, 60vh);
   }
 
   .inspector {
@@ -1248,35 +1251,12 @@ input[type="radio"] {
   }
 }
 
-/* F6: when the plate is narrow for its text (narrow screens or enlarged text), the legend
-   moves out of the view into a band above it instead of covering bodies. Container em units
-   follow the frame's computed font size, so 200 % text triggers this as well. */
+/* F6: the frame is a size container; scene.css (TASK-0040) lays the plate out in flow when it is
+   narrow for its text, in container em units, so 200 % text triggers it as well. */
 .viewport-frame {
   container: plate-frame / inline-size;
 }
 
-@container plate-frame (max-width: 48em) {
-  .orbit-plate {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .orbit-plate > div[aria-hidden="true"] {
-    position: relative;
-    flex: 1 1 auto;
-    min-height: 0;
-    order: 2;
-  }
-
-  .orbit-plate > .plate-legend {
-    position: static;
-    order: 1;
-    flex: none;
-    max-width: none;
-    border-width: 0 0 1px;
-    border-radius: 0;
-  }
-}
 /* ---------- end TASK-0024 ---------- */
 
 /* ---------- TASK-0031: derived values and merge notice ---------- */
@@ -1524,6 +1504,36 @@ details[open] > summary::before {
 @media (pointer: coarse) {
   .learn-more summary,
   .section-index a {
+    min-height: 44px;
+  }
+}
+/* N9: the folded provenance labels at narrow widths, beside "Sandbox" until opened. */
+.mode-more {
+  flex: 0 1 auto;
+  font-size: 0.875rem;
+}
+
+.mode-more[open] {
+  flex-basis: 100%;
+}
+
+.narrow-presets {
+  padding: var(--s4);
+  background: var(--surface);
+  border-top: 1px solid var(--edge);
+}
+
+.mode-more summary {
+  min-height: 24px;
+  color: var(--text-2);
+}
+
+.mode-more .mode-labels {
+  padding: var(--s1) 0;
+}
+
+@media (pointer: coarse) {
+  .mode-more summary {
     min-height: 44px;
   }
 }

@@ -250,10 +250,32 @@ export async function runHciUiTests({ browser, url, step }) {
   });
 
   await step(
-    "HCI-M1b N11: compare caption tags mass as input; transport summary as simulated",
+    "HCI-M1b N9 + N11: 320 px shows the orbit first; mass tagged as input, summary as simulated",
     async () => {
-      const { context, page } = await open({ width: 320, height: 640 }, { hasTouch: true });
+      const { context, page } = await open(
+        { width: 320, height: 640 },
+        { hasTouch: true, isMobile: true },
+      );
       try {
+        // N9: the orbit view starts on the first screen; labels fold; no text separators.
+        const top = await page.evaluate(
+          () => document.querySelector(".viewport-frame").getBoundingClientRect().top,
+        );
+        assert(top < 300, `orbit view starts at y=${top} at 320×640`);
+        const labels = page.getByText("Model labels", { exact: true });
+        await labels.click();
+        await page.getByText(/^Idealized circular orbits/).waitFor();
+        const dots = await page.evaluate(() =>
+          [...document.querySelectorAll(".mode-labels li")].some((li) =>
+            getComputedStyle(li, "::before").content.includes("·"),
+          ),
+        );
+        assert(!dots, "text separators in the mode labels");
+        assert(await page.getByText("Visual exaggeration").first().isVisible(), "size tag hidden");
+        const presets = await page.locator(".narrow-presets").boundingBox();
+        const play = await page.locator("#play-button").boundingBox();
+        assert(presets && play && presets.y > play.y, "starting systems not after the transport");
+        console.log(`  320×640: orbit view top y=${Math.round(top)}`);
         await page.getByText("Compare all bodies", { exact: true }).click();
         const caption = await page.locator(".compare-table caption").innerText();
         assert(/Mass is the starting input/.test(caption), `caption: ${caption}`);

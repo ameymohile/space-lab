@@ -41,3 +41,10 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
   ```
   Pairs are (derived.host, body) for every body with a non-null host. Roche limits: only pairs where the satellite is not a star/black hole. Lagrange: only pairs whose secondary-to-primary mass ratio is ≤ 0.1, and at most 8 pairs (largest secondaries first) to bound the cost. Entries with any NaN are dropped, never sent.
 - Labelling rule (renderer): every overlay is drawn as an approximation with an accessible legend. HZ "Kopparapu et al. 2014 conservative habitable zone (estimate)"; Roche "Fluid Roche limit (approximation)", rigid as a fainter ring; Lagrange "L1–L5, circular restricted three-body approximation at the current separation"; unstable L4/L5 (Routh) drawn hollow and announced as "not stable for this mass ratio".
+
+## v1.5 star age (accepted 2026-12-22; TASK-0038)
+- Request `{ type: "setStarAge", id, index, ageS }` → the usual `edit` result (a rebuild from t = 0, like every edit; wasm-v1.7 `lab_set_star_age`). INVALID gives a readable reason: "Only generated main-sequence stars can be aged", "Older than this star's main-sequence lifetime (N Gyr)", and so on.
+- Body gains `ageS: number | null` (field 13), `msLifetimeS: number | null` (field 14), and `endState: "whiteDwarf" | "whiteDwarfOrNeutronStar" | "neutronStar" | "neutronStarOrBlackHole" | null` (lab_end_state 1–4; 0 → null).
+- An `edit` result after setMass or a step with merges carries `ageClamped?: "clamped" | "reset"` from lab_star_age_clamped (omitted when 0), which the UI announces.
+- Stellar provenance gains "evolved" (derived field 8 = 2).
+- Scenario v2 gains the edit `{ type: "setStarAge", name, ageS }` (TASK-0038 extends the codec).

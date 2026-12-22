@@ -7,7 +7,7 @@
 // - a fatal `halted`/`load` makes the retained snapshot stale, settles pending edits and ignores
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import type { RateLimit, Snapshot, Vec3 } from "../model";
+import type { Body, RateLimit, Snapshot, Vec3 } from "../model";
 import type { HistoryEntry } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type {
@@ -21,7 +21,14 @@ import type {
   Rate,
   WorkerEvent,
 } from "../sim/protocol";
-import { DAYS_PER_YEAR, daysText, elapsedDays, rateLimitText, rateLong } from "./format";
+import {
+  DAYS_PER_YEAR,
+  daysText,
+  elapsedDays,
+  rateLimitText,
+  rateLong,
+  SECONDS_PER_DAY,
+} from "./format";
 
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
 export type EditKind =
@@ -80,9 +87,13 @@ export type Recipe = Readonly<{
 }>;
 export type Transport = "play" | "pause" | null;
 
+/** UI only. Empty space has no catalog removal restrictions. */
+export type EditorBody = Body & { readonly catalogAnchor?: boolean };
+
 export type SimState = {
   phase: Phase;
-  snapshot: Snapshot | null;
+  snapshot: (Omit<Snapshot, "bodies"> & { readonly bodies: readonly EditorBody[] }) | null;
+  anchorName: string | null;
   limits: Limits | null;
   presets: readonly Preset[];
   /** worker-v1.3 builder options from `ready`. */
@@ -137,6 +148,7 @@ type Action =
 export const initialState: SimState = {
   phase: "loading",
   snapshot: null,
+  anchorName: null,
   limits: null,
   presets: [],
   templates: [],
@@ -261,9 +273,13 @@ function baseSuccessText(edit: PendingEdit, added: string): string {
   }
 }
 
-/** "Earth absorbed the Moon at day 12.3", in the order the engine reported them. */
+/** A later survivor may never have touched this body. Never round the upper bound down. */
 export function mergeText(m: Merge): string {
-  return `${m.survivor} absorbed ${m.absorbed} at day ${daysText(elapsedDays(m.timeS))}.`;
+  const end =
+    m.timeS % (SECONDS_PER_DAY / 10) === 0
+      ? `day ${daysText(elapsedDays(m.timeS))}`
+      : `${m.timeS} s`;
+  return `${m.absorbed} merged by ${end}.`;
 }
 
 const clearMerges = (state: SimState): SimState["merges"] =>
@@ -271,10 +287,27 @@ const clearMerges = (state: SimState): SimState["merges"] =>
 
 function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" }>): SimState {
   const first = state.phase === "loading";
+  const editKind = state.pending?.acked ? state.pending.kind : null;
+  const { bodies, preset } = e.snapshot;
+  let anchorName = state.anchorName;
+  if (first || editKind === "reset" || editKind === "loadPreset") {
+    anchorName = preset === 2 ? null : (bodies[0]?.name ?? null);
+  } else if (editKind === "replaceStar" && state.snapshot && anchorName !== null) {
+    // Replacement can rename the anchor but preserves order.
+    const index = state.snapshot.bodies.findIndex((b) => b.name === anchorName);
+    anchorName = bodies[index]?.name ?? null;
+  }
   const days = daysText(elapsedDays(e.snapshot.elapsedS));
   const next: SimState = {
     ...state,
-    snapshot: e.snapshot,
+    anchorName,
+    snapshot:
+      e.running || anchorName === null
+        ? e.snapshot
+        : {
+            ...e.snapshot,
+            bodies: bodies.map((b) => ({ ...b, catalogAnchor: b.name === anchorName })),
+          },
     rate: e.rate,
     pendingRate: state.pendingRate === e.rate ? null : state.pendingRate,
     rateStatus: nextRateStatus(state.rateStatus, e.snapshot, e.running, e.rate),
@@ -385,11 +418,16 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
         ),
       };
     }
-    case "merged":
+    case "merged": {
       // TASK-0031: kept for the persistent notice; announced once here, never again.
       if (e.merges.length === 0) return state;
+      // Worker-v1.3 sends these before the snapshot. Keep the identity even
+      // after dismissal or an edit clears the notices.
+      let anchorName = state.anchorName;
+      for (const m of e.merges) if (m.absorbed === anchorName) anchorName = m.survivor;
       return {
         ...state,
+        anchorName,
         // The merged configuration is what later edits rebuild from; no edit can record it.
         recipe: state.recipe.merged ? state.recipe : { ...state.recipe, merged: true },
         merges: {
@@ -405,6 +443,7 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
           ].join(" "),
         ),
       };
+    }
   }
 }
 

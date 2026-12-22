@@ -228,6 +228,34 @@ test("#1 engine: Solar System, Reset, edits save and replay as preset 1 (review 
   assert.deepEqual(fingerprint(h2.state.snapshot), fingerprint(h.state.snapshot));
 });
 
+test("CODEX-0068 M1: removal follows the remnant through a merge, edit and rename", async () => {
+  const h = await boot();
+  const hole = h.state.starKinds.find((k) => k.id === 5);
+  const sun = hole.defaultKg / 10;
+  const protectedNames = () =>
+    h.state.snapshot.bodies.filter((b) => b.catalogAnchor).map((b) => b.name);
+  assert.ok((await h.sim.setMass(0, "Sun", 2 * sun)).ok);
+  assert.ok((await h.sim.addStar(hole, [7e8, 0, 0], [0, 0, 0])).ok);
+  assert.ok((await h.sim.setMass(5, "Star 1", sun)).ok);
+  h.sim.play();
+  await h.flush();
+  // At the default 1 day/s two 33 ms ticks cover one 3600 s interval.
+  await h.tick(2);
+  h.sim.pause();
+  await h.flush();
+  assert.equal(h.state.merges.list[0]?.absorbed, "Sun");
+  assert.deepEqual(protectedNames(), ["Star 1"]);
+  assert.ok((await h.sim.removeBody(3, "Mars")).ok);
+  assert.deepEqual(protectedNames(), ["Star 1"]);
+  assert.ok((await h.sim.replaceStar(3, "Star 1", 5)).ok);
+  assert.deepEqual(protectedNames(), ["Star 1 (black hole)"]);
+  assert.ok((await h.sim.reset()).ok);
+  assert.deepEqual(protectedNames(), ["Sun"]);
+  assert.ok((await h.sim.loadPreset(preset(h, "Empty space"))).ok);
+  assert.ok((await h.sim.addStar(hole, [0, 0, 0], [0, 0, 0])).ok);
+  assert.deepEqual(protectedNames(), []);
+});
+
 test("#2 engine: a merge marks the run unsaveable until Reset (review t3)", async () => {
   const h = await boot();
   const star = h.state.starKinds[0];

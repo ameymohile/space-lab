@@ -568,7 +568,8 @@ impl Origin {
     }
 }
 
-/// Initial states are relative to the Sun, before the common barycenter shift.
+/// Circular orbits are relative to the catalog anchor. Fixed states are in
+/// the common frame before the barycenter shift.
 #[derive(Clone, Debug, PartialEq)]
 enum Initial {
     Circular {
@@ -584,6 +585,8 @@ enum Initial {
 #[derive(Clone, Debug, PartialEq)]
 struct Entry {
     name: &'static str,
+    /// The catalog Sun or its surviving descendant. Empty space has none.
+    catalog_anchor: bool,
     mass_kg: f64,
     radius_m: f64,
     orbit_m: f64,
@@ -603,7 +606,7 @@ struct Entry {
 }
 
 impl Entry {
-    fn body(&self, sun_mass: f64) -> Body {
+    fn body(&self, entries: &[Entry]) -> Body {
         let (position_m, velocity_m_s) = match self.initial {
             Initial::Fixed {
                 position_m,
@@ -611,13 +614,26 @@ impl Entry {
             } => (position_m, velocity_m_s),
             Initial::Circular { slot: 0 } => ([0.0; 3], [0.0; 3]),
             Initial::Circular { slot } => {
+                let anchor = entries
+                    .iter()
+                    .find(|e| e.catalog_anchor)
+                    .expect("only catalog presets have circular orbits");
                 let (sin, cos) = (f64::from(slot) * GOLDEN_ANGLE_RAD).sin_cos();
-                let speed = (G * (sun_mass + self.mass_kg) / self.orbit_m).sqrt();
+                let speed = (G * (anchor.mass_kg + self.mass_kg) / self.orbit_m).sqrt();
                 // ẑ × r̂: prograde, counter-clockwise seen from +z.
-                (
-                    [self.orbit_m * cos, self.orbit_m * sin, 0.0],
-                    [-speed * sin, speed * cos, 0.0],
-                )
+                let mut x = [self.orbit_m * cos, self.orbit_m * sin, 0.0];
+                let mut v = [-speed * sin, speed * cos, 0.0];
+                if let Initial::Fixed {
+                    position_m,
+                    velocity_m_s,
+                } = anchor.initial
+                {
+                    for k in 0..3 {
+                        x[k] += position_m[k];
+                        v[k] += velocity_m_s[k];
+                    }
+                }
+                (x, v)
             }
         };
         Body {
@@ -812,6 +828,7 @@ impl Lab {
                 };
                 Entry {
                     name: seed.name,
+                    catalog_anchor: i == 0,
                     mass_kg,
                     radius_m: seed.radius_m,
                     orbit_m,
@@ -850,8 +867,7 @@ impl Lab {
         if entries.len() < 2 {
             return Ok(None);
         }
-        let sun_mass = entries[0].mass_kg;
-        let mut bodies: Vec<Body> = entries.iter().map(|e| e.body(sun_mass)).collect();
+        let mut bodies: Vec<Body> = entries.iter().map(|e| e.body(entries)).collect();
 
         let total_mass: f64 = bodies.iter().map(|b| b.mass_kg).sum();
         let center: [f64; 3] = std::array::from_fn(|i| {
@@ -1025,6 +1041,7 @@ impl Lab {
         };
         entries.push(Entry {
             name: NOVA_NAME,
+            catalog_anchor: false,
             mass_kg,
             radius_m: nova_radius_m(mass_kg),
             orbit_m,
@@ -1040,8 +1057,8 @@ impl Lab {
     }
 
     pub fn remove_body(&mut self, index: usize) -> Result<(), Status> {
-        let builder = self.preset == Preset::Empty;
-        if index >= self.entries.len() || (!builder && (index == 0 || self.entries.len() <= 2)) {
+        let entry = self.entries.get(index).ok_or(Status::Invalid)?;
+        if entry.catalog_anchor || (self.preset != Preset::Empty && self.entries.len() <= 2) {
             return Err(Status::Invalid);
         }
         let mut entries = self.entries.clone();
@@ -1073,7 +1090,7 @@ impl Lab {
         if !h.builder || !matches!(h.origin, Origin::Star(_)) {
             return Err(Status::Invalid);
         }
-        let host_body = h.body(self.sun_mass());
+        let host_body = h.body(&self.entries);
         let mut companion = self.star_entry(kind, [0.0; 3], [0.0; 3], separation_m)?;
         if !(separation_m.is_finite() && separation_m > host_body.radius_m + companion.radius_m) {
             return Err(Status::Invalid);
@@ -1129,8 +1146,7 @@ impl Lab {
         {
             return Err(Status::Invalid);
         }
-        let sun_mass = self.sun_mass();
-        let host_body = h.body(sun_mass);
+        let host_body = h.body(&self.entries);
         let (r_hat, v_hat) = self.next_phase();
         let speed = (G * (host_body.mass_kg + mass_kg) / orbit_m).sqrt();
         let position_m = std::array::from_fn(|i| host_body.position_m[i] + orbit_m * r_hat[i]);
@@ -1140,12 +1156,13 @@ impl Lab {
         let reference_m = star.filter(|&s| s != host).map_or(orbit_m, |s| {
             norm(difference(
                 position_m,
-                self.entries[s].body(sun_mass).position_m,
+                self.entries[s].body(&self.entries).position_m,
             ))
         });
         let base = TEMPLATES[template as usize];
         let entry = Entry {
             name: label(base, |n| self.entries.iter().any(|e| e.name == n)),
+            catalog_anchor: false,
             mass_kg,
             radius_m,
             orbit_m: reference_m,
@@ -1208,6 +1225,7 @@ impl Lab {
         let (radius_m, luminosity, teff) = star_model(kind, mass_kg, age_s)?;
         Ok(Entry {
             name: label("Star", |n| self.entries.iter().any(|e| e.name == n)),
+            catalog_anchor: false,
             mass_kg,
             radius_m,
             orbit_m,
@@ -1273,7 +1291,7 @@ impl Lab {
     }
 
     /// The star (or black hole) that `index` orbits: itself if it is one, the
-    /// star recorded at its insertion, or the catalog Sun for catalog bodies.
+    /// star recorded at its insertion, or the anchor for catalog bodies.
     fn star_of(&self, index: usize) -> Option<usize> {
         let entry = &self.entries[index];
         let is_star = |e: &Entry| matches!(e.origin, Origin::Star(_));
@@ -1282,7 +1300,7 @@ impl Lab {
         }
         match entry.star {
             Some(name) => self.entries.iter().position(|e| e.name == name),
-            None if !entry.builder => self.entries.first().filter(|e| is_star(e)).map(|_| 0),
+            None if !entry.builder => self.entries.iter().position(|e| e.catalog_anchor),
             None => None,
         }
     }
@@ -1291,10 +1309,6 @@ impl Lab {
     fn next_phase(&self) -> ([f64; 3], [f64; 3]) {
         let (sin, cos) = (f64::from(self.insertions + 1) * GOLDEN_ANGLE_RAD).sin_cos();
         ([cos, sin, 0.0], [-sin, cos, 0.0])
-    }
-
-    fn sun_mass(&self) -> f64 {
-        self.entries.first().map_or(0.0, |e| e.mass_kg)
     }
 
     /// Advance up to `count` intervals with core `step_substepped`, keeping
@@ -1357,19 +1371,31 @@ impl Lab {
 
     /// Replay one core merge on the config (indices just before removal).
     fn record_merge(&mut self, survivor: usize, absorbed: usize) {
+        // Resolve the survivor's configured state before removing the old
+        // anchor. A circular survivor must never be rebuilt around itself.
+        if self.entries[absorbed].catalog_anchor {
+            let body = self.entries[survivor].body(&self.entries);
+            let entry = &mut self.entries[survivor];
+            entry.catalog_anchor = true;
+            entry.initial = Initial::Fixed {
+                position_m: body.position_m,
+                velocity_m_s: body.velocity_m_s,
+            };
+        }
+        let name = self.entries[survivor].name;
         let gone = self.entries.remove(absorbed);
         let slot = match (gone.builder, gone.origin) {
             (false, Origin::Star(_)) => 0.0,
             (false, Origin::Template(t)) => f64::from(t + 1),
             _ => absorbed as f64,
         };
-        let survivor = if survivor > absorbed {
-            survivor - 1
-        } else {
-            survivor
-        };
+        for entry in &mut self.entries {
+            if entry.star == Some(gone.name) {
+                entry.star = Some(name);
+            }
+        }
         self.merges.push(MergeRecord {
-            survivor: self.entries[survivor].name,
+            survivor: name,
             absorbed: gone.name,
             time_s: self.elapsed_s,
             slot,
@@ -1438,10 +1464,7 @@ impl Lab {
     fn states(&self) -> Vec<Body> {
         match &self.sim {
             Some(sim) => sim.system.bodies().to_vec(),
-            None => {
-                let sun_mass = self.sun_mass();
-                self.entries.iter().map(|e| e.body(sun_mass)).collect()
-            }
+            None => self.entries.iter().map(|e| e.body(&self.entries)).collect(),
         }
     }
 
@@ -1452,7 +1475,7 @@ impl Lab {
         };
         let body = match &self.sim {
             Some(sim) => sim.system.bodies()[index],
-            None => entry.body(self.sun_mass()),
+            None => entry.body(&self.entries),
         };
         match field {
             0 => body.mass_kg,
@@ -1777,6 +1800,7 @@ mod tests {
         .unwrap();
         let entry = |name| Entry {
             name,
+            catalog_anchor: false,
             mass_kg: 1.0,
             radius_m: 1.0,
             orbit_m: 1e10,

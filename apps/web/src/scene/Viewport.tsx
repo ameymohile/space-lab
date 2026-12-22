@@ -1,7 +1,9 @@
 import {
   type CSSProperties,
   type KeyboardEvent,
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -9,6 +11,7 @@ import {
 import type { Placement, Vec3, ViewportProps } from "../model";
 import type { Aim } from "./aim";
 import { conicPoints } from "./conic";
+import { textScale } from "./labels";
 import {
   DEFAULT_OVERLAYS,
   distanceText,
@@ -47,10 +50,16 @@ import "./scene.css";
 const initial: Camera = { tilt: 50, span: null, follow: false };
 // A touch or click that travels further than this is a pan or pinch, not a pick.
 const TAP_SLOP_PX = 10;
-// Below this plate width the placement panel collapses to a compact bar.
+// Below this plate width (at default text; it grows with the text size) the placement panel
+// collapses to a compact bar.
 const COMPACT_PX = 560;
+const compactPx = () =>
+  COMPACT_PX * textScale(Number.parseFloat(getComputedStyle(document.documentElement).fontSize));
 // Clearance (CSS px) around the placement panel that counts as "under it".
 const PANEL_CLEAR_PX = 24;
+// Placement announcements (S1): the first arrow of a burst is announced in full; later arrows
+// are silent until the keys rest this long, then a short delta is announced.
+const QUIET_MS = 400;
 
 type Rect = { left: number; top: number; width: number; height: number };
 const under = (r: Rect, p: readonly [number, number] | null) =>
@@ -74,6 +83,22 @@ function velocityText(s: Solution) {
   if (!s.circ) return `${kms(speed)} km/s${rel}`;
   if (s.snapped) return `circular, ${kms(speed)} km/s${rel}`;
   return `${signed(s.along)} km/s prograde, ${signed(s.out)} km/s outward from circular; ${kms(speed)} km/s${rel}`;
+}
+// The short announcement after a burst of arrow presses: distance or speed, and the orbit kind.
+function orbitWord(s: Solution) {
+  if (!s.hostName) return "";
+  if (s.inside) return `, inside ${s.hostName}`;
+  if (!s.conic) return ", no preview";
+  if (!s.conic.bound) return ", escapes";
+  return s.conic.kind === "circle" ? ", circle" : `, ellipse e ${s.conic.e.toFixed(2)}`;
+}
+function briefText(c: Cursor, s: Solution, velocity: boolean) {
+  if (velocity) {
+    const speed = kms(Math.hypot(...s.velocityRel));
+    return `${speed} km/s${s.circ && s.snapped ? " circular" : ""}${orbitWord(s)}`;
+  }
+  if (!s.hostName) return `x ${au(c.at[0])} au, y ${au(c.at[1])} au`;
+  return `${distanceText(s.distanceM)} from ${s.hostName}${orbitWord(s)}`;
 }
 function orbitText(s: Solution) {
   const c = s.conic;
@@ -109,7 +134,19 @@ export function Viewport(props: ViewportProps) {
   const [size, setSize] = useState({ width: 0, height: 0 });
   // Placement cursor (view state only): set by hover, press-and-drag or the keyboard.
   const [cursor, setCursor] = useState<Cursor | null>(null);
-  const [said, setSaid] = useState("");
+  const [said, setSay] = useState("");
+  // Pending short announcement (S1) and the time of the last arrow press.
+  const quiet = useRef<{ timer?: ReturnType<typeof setTimeout>; last: number }>({
+    last: -Infinity,
+  });
+  // Any immediate announcement (place, cancel, error) supersedes a pending short one.
+  const setSaid = useCallback((text: string) => {
+    clearTimeout(quiet.current.timer);
+    quiet.current.last = -Infinity;
+    setSay(text);
+  }, []);
+  useEffect(() => () => clearTimeout(quiet.current.timer), []);
+  const tiltId = useId();
   const panel = useRef<HTMLDivElement>(null);
   // Placement panel position: its home corner, or the other one when the placement cursor or
   // the selected body is under it ("flipped"). Compact: a bar, details on request.
@@ -133,8 +170,17 @@ export function Viewport(props: ViewportProps) {
     // when either is under the panel and neither would be under it there (no oscillation).
     const el = box.current;
     const f = plate.current?.frame();
-    if (dock.current) setDockHeight(dock.current.offsetHeight);
-    setCanvasTop(canvas.current?.parentElement?.offsetTop ?? 0);
+    // Height of what lies below the view: the overlaid dock, or, when the plate is in flow
+    // (narrow or enlarged text, scene.css TASK-0040), the dock and legend under the canvas.
+    const view = canvas.current?.parentElement;
+    const plateEl = view?.parentElement;
+    const inFlow = !!dock.current && getComputedStyle(dock.current).position === "static";
+    const below =
+      inFlow && view && plateEl
+        ? plateEl.clientHeight - view.offsetTop - view.offsetHeight
+        : (dock.current?.offsetHeight ?? 0);
+    setDockHeight(below);
+    setCanvasTop(view?.offsetTop ?? 0);
     if (!el || !f || !canvas.current || !el.parentElement) return;
     // Everything in canvas CSS px (the frame's coordinates): the legend can sit above the
     // canvas on narrow plates (styles.css F6), so offsets within the plate are not enough.
@@ -150,10 +196,10 @@ export function Viewport(props: ViewportProps) {
     // Wide plates mirror left-right (top corners); the compact bar swaps bottom and top.
     const atTop = r.top - root.top < root.height / 2;
     const otherTop = atTop
-      ? root.height - (dock.current?.offsetHeight ?? 0) - 24 - r.height
+      ? root.height - below - 24 - r.height
       : (canvas.current.parentElement?.offsetTop ?? 0) + 12;
     const there: Rect =
-      f.width < COMPACT_PX
+      f.width < compactPx()
         ? { ...here, top: otherTop + root.top - c.top }
         : { ...here, left: root.width - (r.left - root.left) - r.width + root.left - c.left };
     const points = [
@@ -192,7 +238,7 @@ export function Viewport(props: ViewportProps) {
     setFlipped(false);
     setDetails(false);
     panel.current?.focus({ preventScroll: true });
-  }, [active]);
+  }, [active, setSaid]);
 
   // Escape also cancels while focus is on nothing in particular (after a click on the plate).
   useLayoutEffect(() => {
@@ -204,7 +250,7 @@ export function Viewport(props: ViewportProps) {
     }
     window.addEventListener("keydown", onEscape);
     return () => window.removeEventListener("keydown", onEscape);
-  }, [active]);
+  }, [active, setSaid]);
 
   function commit(p: Placement, c: Cursor, how: string) {
     const s = solve(latest.current.props.snapshot.bodies, p, c);
@@ -257,11 +303,26 @@ export function Viewport(props: ViewportProps) {
     }
     const s = solve(bodies, placement, next);
     setCursor(next);
-    setSaid(
-      e.shiftKey
-        ? `Velocity ${velocityText(s)}. ${orbitText(s)}.`
-        : `Cursor ${whereText(next, s)}. ${orbitText(s)}.`,
-    );
+    // The visible readout updates on every press; the live region does not (S1). A held arrow
+    // repeats at about 30 Hz, which would queue a sentence per repeat.
+    const q = quiet.current;
+    const now = performance.now();
+    const burst = now - q.last < QUIET_MS;
+    q.last = now;
+    clearTimeout(q.timer);
+    if (!burst) {
+      setSay(
+        e.shiftKey
+          ? `Velocity ${velocityText(s)}. ${orbitText(s)}.`
+          : `Cursor ${whereText(next, s)}. ${orbitText(s)}.`,
+      );
+      return;
+    }
+    const brief = briefText(next, s, e.shiftKey);
+    q.timer = setTimeout(() => {
+      q.last = -Infinity;
+      setSay(brief);
+    }, QUIET_MS);
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: generation remounts the canvases.
@@ -410,7 +471,7 @@ export function Viewport(props: ViewportProps) {
   const empty = snapshot.bodies.length === 0;
   const hasGenerated = snapshot.bodies.some((b) => b.generated);
   const everyGenerated = allGenerated(snapshot.bodies);
-  const compact = size.width > 0 && size.width < COMPACT_PX;
+  const compact = size.width > 0 && size.width < compactPx();
   const placeClass = `plate-place${compact ? " compact" : ""}${flipped ? " flipped" : ""}`;
   // Fail visibly: bodies the plate skips for non-finite values are named here.
   const invalid = snapshot.bodies
@@ -438,7 +499,7 @@ export function Viewport(props: ViewportProps) {
       key={generation}
       style={{ "--dock-h": `${dockHeight}px`, "--canvas-top": `${canvasTop}px` } as CSSProperties}
     >
-      <div aria-hidden="true">
+      <div className="plate-view" aria-hidden="true">
         <canvas ref={canvas} />
         <canvas ref={overlay} />
       </div>
@@ -660,53 +721,64 @@ export function Viewport(props: ViewportProps) {
         </section>
       )}
       <div className="plate-dock" ref={dock}>
+        {/* F8: every camera control has visible text; the tilt steps say which way they go and
+            are described by the visible tilt state, which says what 0 degrees is. */}
         <fieldset className="plate-tools plate-camera" aria-label="Camera">
-          <button
-            type="button"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={wider === undefined}
-            onClick={() => wider !== undefined && setCamera({ ...camera, span: wider })}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={closer === undefined}
-            onClick={() => closer !== undefined && setCamera({ ...camera, span: closer })}
-          >
-            +
-          </button>
+          <div className="cam-group">
+            <span className="option-label" aria-hidden="true">
+              Zoom
+            </span>
+            <button
+              type="button"
+              className="zoom-step"
+              aria-label="Zoom out"
+              disabled={wider === undefined}
+              onClick={() => wider !== undefined && setCamera({ ...camera, span: wider })}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="zoom-step"
+              aria-label="Zoom in"
+              disabled={closer === undefined}
+              onClick={() => closer !== undefined && setCamera({ ...camera, span: closer })}
+            >
+              +
+            </button>
+          </div>
+          <div className="cam-group">
+            <button
+              type="button"
+              className="tilt-step"
+              aria-describedby={tiltId}
+              disabled={tilt <= 0}
+              aria-label="Tilt toward top-down"
+              onClick={() => setCamera({ ...camera, tilt: tilt - 10 })}
+            >
+              Top-down
+            </button>
+            <span className="tilt-state" id={tiltId}>
+              Tilt {tilt}° <span className="tilt-zero">from top-down</span>
+            </span>
+            <button
+              type="button"
+              className="tilt-step"
+              aria-describedby={tiltId}
+              disabled={tilt >= 70}
+              aria-label="Tilt toward edge-on"
+              onClick={() => setCamera({ ...camera, tilt: tilt + 10 })}
+            >
+              Edge-on
+            </button>
+          </div>
           <button
             type="button"
             className="tilt-step"
-            title="Tilt − : 10° toward top-down (0° looks straight down on the plane)"
-            disabled={tilt <= 0}
-            onClick={() => setCamera({ ...camera, tilt: tilt - 10 })}
-          >
-            Tilt −
-          </button>
-          <span className="tilt-state" title="0° is top-down; 70° is nearly edge-on">
-            View tilt {tilt}°
-          </span>
-          <button
-            type="button"
-            className="tilt-step"
-            title="Tilt + : 10° toward edge-on"
-            disabled={tilt >= 70}
-            onClick={() => setCamera({ ...camera, tilt: tilt + 10 })}
-          >
-            Tilt +
-          </button>
-          <button
-            type="button"
             aria-label="Reset camera"
-            title="Reset camera"
             onClick={() => setCamera(initial)}
           >
-            ⟲
+            Reset
           </button>
         </fieldset>
         <fieldset className="plate-tools plate-options" aria-label="View">

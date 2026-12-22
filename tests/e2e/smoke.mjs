@@ -13,6 +13,7 @@ import { runAgeTests } from "./age.mjs";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
+import { runHciSceneTests } from "./hci-scene.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
@@ -210,6 +211,7 @@ try {
   if (ready) await runOverlayTests({ browser, url, step });
   // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
   if (ready) await runAgeTests({ browser, url, step });
+  if (ready) await runHciSceneTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

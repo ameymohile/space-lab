@@ -27,7 +27,7 @@ import {
   trailTint,
 } from "./art";
 import { blackbodyRgb } from "./blackbody";
-import { annotate, group, type Marker } from "./labels";
+import { annotate, group, type Marker, textScale } from "./labels";
 import {
   createRings,
   drawLagrange,
@@ -585,7 +585,9 @@ export function createPlate(
     renderer.render(under, camera);
     renderer.clearDepth();
     renderer.render(world, camera);
-    const notes = annotate(ctx, w, h, markers, groups, selected);
+    // Root font size, read per frame: a text-size change does not always resize the canvas.
+    const rootPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const notes = annotate(ctx, w, h, markers, groups, selected, textScale(rootPx));
     last = sunOk
       ? { width: w, height: h, px, extent, angle, centre: [sx + cx, sy + cy, sz + cz] }
       : null;

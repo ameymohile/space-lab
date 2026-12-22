@@ -104,6 +104,11 @@ const gates = [
     fn: nodeTest("tests/e2e/persistence-unit.mjs"),
   },
   {
+    id: "conic-unit",
+    name: "placement conics",
+    fn: nodeTest("tests/e2e/conic-unit.mjs"),
+  },
+  {
     id: "build-wasm",
     name: "build lab.wasm",
     fn: () =>

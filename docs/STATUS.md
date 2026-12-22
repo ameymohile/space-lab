@@ -38,3 +38,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 **Running:** 0006 UI remediation then preset UI (Claude), 0020 encounter substeps (Claude), 0021 builder and derived adapter wasm-v1.3 (Claude). Codex returns about 06:08 for the cross-reviews.
 **Queue:** worker/model v1.3; save/load UI; builder UI with scene placement and velocity drag; star rendering by T_eff; merging wired into the adapter after 0020; the all-bodies comparison table (HCI F4); sonification UI; then M3 thermal and stellar evolution.
 **Render follow-ups (from TASK-0022):** in a fully generated system, drop the per-body "generated" diamonds in favour of one legend line. Planets on circumbinary orbits should centre their guide on the binary barycenter. The black-hole disc size in true scale should be the shadow radius.
+
+## Update (overnight, after TASK-0032)
+- Integrated: TASK-0029 (Hurley 2000 main-sequence evolution, end states, tides; separate `EvolutionError` and the 7–10 / 15–25 M☉ envelopes accepted as labelled approximations), TASK-0032 (wasm-v1.6 overlays and builder metadata; contract clarified).
+- Running: TASK-0030 builder panel UI, TASK-0031 inspector derived values, TASK-0033 worker-v1.4 and renderer science overlays, TASK-0034 wasm-v1.7 star age, TASK-0035 scenario v2 codec.
+- Next: UI wiring for star age and scenario v2 replay; one full gate run per batch; Codex cross-reviews after its limit resets (about 06:06).

@@ -99,5 +99,55 @@ Linear interpolation of α in u is what a GPU texture with linear filtering does
 
 Gate checks (tests/e2e/relativity-unit.mjs, `relativity-unit` in scripts/check.mjs, after build-wasm): endpoints; b strictly increasing and α strictly decreasing over all 512 samples for r_s = 1 m, r_s☉ and 1.2e10 m; α(1 + 1e-6) = 13.42 ± 0.01 rad; weak field α/(2r_s/b) − 1 positive, below 2r_s/b and falling over the last 40 samples; the interpolation bounds above; and the worker request handler, including readable rejections.
 
+## Wormholes (hypothetical)
+**Hypothetical: requires exotic matter (negative energy density) that has never been observed; no evidence that traversable wormholes exist.** TASK-0059. `crates/relativity/src/wormhole.rs` (module `relativity::wormhole`, not glob-exported) models the Ellis (Ellis–Bronnikov) wormhole as a thought experiment. Every output has the new class `Hypothetical`: exact, or numerically solved with an error estimate, within a metric that describes no known object. The page (#/wormhole) tags every number "Hypothetical" and repeats the sentence above in every section. This section supersedes "wormholes … out of scope here" under "Not modelled".
+
+Metric: ds² = −c²dt² + dl² + (b₀² + l²) dΩ². b₀ > 0 is the throat radius, l the proper radial distance from the throat (l < 0 is the other side), and r(l) = √(b₀² + l²) the areal radius. In Morris–Thorne form it has redshift function Φ = 0 and shape function b(r) = b₀²/r. It is their zero-tidal-force example.
+
+| Function | Relation | Domain |
+|---|---|---|
+| `throat_circumference_m(b₀)` | 2πb₀ | b₀ > 0 |
+| `areal_radius_m(b₀, l)` | hypot(b₀, l) | l finite |
+| `embedding_height_m(b₀, l)` | z = b₀ asinh(l/b₀), so r = b₀ cosh(z/b₀) (catenoid). Only a drawing aid | l finite |
+| `crosses_throat(b₀, b)` | \|b\| < b₀ (false at \|b\| = b₀: the ray winds onto the unstable light ring at the throat) | b finite, either sign |
+| `turning_point_m(b₀, b)` | \|l_t\| = √((\|b\| − b₀)(\|b\| + b₀)), from b₀² + l² = b² | \|b\| ≥ b₀ |
+| `trace_ray(b₀, b)` → `Ray { side, sweep_rad, deflection_rad, error_estimate_rad }` | numerical, below | \|b\| ≠ b₀ |
+| `closed_form_deflection_rad(b₀, b)` | this side 2K(b₀/\|b\|) − π; other side 2(\|b\|/b₀)K(\|b\|/b₀) − π, K by AGM | \|b\| ≠ b₀ |
+| `weak_field_deflection_rad(b₀, b)` | (π/4)(b₀/b)² | \|b\| > b₀ |
+| `trip_time_static_s(L, v)`, `trip_time_traveller_s(L, v)` | 2L/v and 2L/(γv), from l = −L to +L | L > 0, 0 < v < c |
+| `radial_tidal_acceleration(b₀, l, v, L)` | 0 | 0 ≤ v < c, L > 0 |
+| `lateral_tidal_acceleration(b₀, l, v, L)` | γ²v²b₀²L/r⁴ | same |
+
+Light. The impact parameter b = L/E is conserved. For equatorial null geodesics (dl/dλ)² = E²(1 − b²/r²) and dφ/dl = b/(r√(r² − b²)). The ray reaches l = 0 only if \|b\| < b₀, and then continues to l → −∞. Otherwise it turns back at r = \|b\|. With l = l_t cosh s (returning) or l = √(b₀² − b²) sinh s (crossing), and the complementary modulus k′ (k′² = 1 − b₀²/b² or 1 − b²/b₀²), the swept azimuth is 2β∫₀^∞ ds/√(1 + k′² sinh²s), with β = 1 or \|b\|/b₀. For returning rays `trace_ray` integrates α = sweep − π directly, as 2∫₀^∞ k² sinh²s / (cosh s · D · (cosh s + D)) ds with D = √(1 + k′² sinh²s), using π = 2∫₀^∞ ds/cosh s. This avoids the cancellation in sweep − π as α → 0. Both integrands are analytic in \|Im s\| < π/2 and decay as e^(−s). The trapezoid rule on [0, S], S = ln(4/k′) + 40, runs at steps 1/4 and 1/8. The error estimate is the difference between the two runs, plus a bound on the truncated tail and a bound on roundoff, N·ε_mach·\|value\|. The roundoff term dominates, so the estimate is pessimistic. A straight line sweeps π. On the other side, `deflection_rad` = sweep − π runs from −π at b = 0 (straight through, no azimuth swept) upwards. It diverges logarithmically at \|b\| → b₀ on both sides.
+
+Closed form. The returning-ray result α = 2K(k) − π with k = b₀/b is Nakajima & Asada (2012, Phys. Rev. D 85, 107501; arXiv:1204.3710, eq. 9, read on the arXiv v1 HTML, which writes k = a/b with throat parameter a). Their eq. 14 gives the weak-field series α = (π/4)(a/b)² + (9π/64)(a/b)⁴ + O((a/b)⁶). The crossing-ray form 2(\|b\|/b₀)K(\|b\|/b₀) − π follows from the same reduction: with r as the variable, sweep = 2b∫_{b₀}^∞ dr/√((r² − b₀²)(r² − b²)) = 2(b/b₀)K(b/b₀). It was derived here, not taken from a paper. Optics in this geometry goes back to Chetouani & Clément (1984).
+
+Trip. dt/dτ = γ is conserved on a radial geodesic and g_tt = −c² everywhere, so v (measured by static observers) stays constant. All static clocks tick at the same rate. Tides come from geodesic deviation. The spacetime is ultrastatic (R_{t̂ît̂ĵ} = 0), so a static observer feels no tide at all. For an observer moving radially at v, the radial component stays zero, because the only non-zero terms would involve R_{t̂l̂t̂l̂} = 0. The transverse component is γ²v² times the sectional curvature K_{lθ} = −r″/r = −b₀²/r⁴ of space. That gives a side-to-side stretching of γ²v²b₀²L/r⁴ in SI units. This agrees with Morris & Thorne's lateral expression (γ²v²/2r²)(b′ − b/r) for b(r) = b₀²/r (derived here from the metric; the equation in the paper was not re-read).
+
+### Wormhole adapter (`wh_*`, stateless)
+`crates/simulation-wasm/src/wormhole.rs` holds the exports. Like `rel_*`, they read no Lab state, and any `Err` becomes NaN. `wh_crosses(b0, b)` returns 1 or 0. `wh_turning_point(b0, b)` returns +∞ for a crossing ray (it has no turning point). `wh_deflection(b0, b, side_out)` and `wh_deflection_error(b0, b, side_out)` take side_out = 0 (this side) or 1 (the other side). The value must match the ray's actual fate and be exactly 0 or 1, otherwise the result is NaN. Both are NaN at \|b\| = b₀. The other exports are `wh_throat_circumference(b0)`, `wh_radius(b0, l)`, `wh_embedding_z(b0, l)`, `wh_trip_time(L, v)`, `wh_trip_proper_time(L, v)`, `wh_radial_tidal(b0, l, v, len)` and `wh_lateral_tidal(b0, l, v, len)`. The contract (docs/contracts/wasm-v1.md) does not list them yet. That is for the orchestrator.
+
+### Wormhole lensing table
+`apps/web/src/wormhole/worker.ts` `buildWormholeTable(samples)` (default 512) evaluates `wh_deflection` with b₀ = 1, since α depends only on q = b/b₀. On this side, q = 1 + e^u with u uniform from ln 1e-6 to ln(1e4 − 1), storing α. On the other side, q = 1 − e^u with u uniform from ln 1e-6 to 0, storing sweep = α + π. The shader (`lensRenderer.ts`) stores ln α and the sweep as float32. Interpolation is linear in u. Beyond q = 1e4 the shader uses (π/4)q⁻², and within 1e-6 of the light ring it draws black. A pixel at angle θ from the throat has b = r sin θ, which is exact for a static observer at areal radius r. The throat therefore has angular radius asin(b₀/r). The bend is applied at once, as for a distant observer: sky direction θ − α on this side, and ψ = sweep − θ from the straight-through direction on the other side. Close to the throat (the page allows l ≥ 3 b₀) this is qualitative. Both skies are procedural art.
+
+### Wormhole validation
+Rust (`crates/relativity/tests/wormhole.rs`) and the `wormhole-unit` gate (`tests/e2e/wormhole-unit.mjs`, against lab.wasm). Measured 2026-12-22:
+| Check | Result |
+|---|---|
+| Crossing iff \|b\| < b₀ | b/b₀ = 0 … 1 − 1e-12 cross and 1 + 1e-12 … 1e6 return, both signs, b₀ = 1e-3 … 1.5e11 m |
+| Turning point | b₀ = 3, b = 5 gives exactly 4. b₀² + l_t² = b² to 1e-15 |
+| K(1/2) = 1.68575035481259604… | α(2b₀) = 2K(½) − π and sweep(b₀/2) = K(½), each to 1e-14 |
+| Integral vs closed form | agrees within the estimate (+4e-15·max(1, \|α\|) for the closed form's own roundoff). Rust: 30 rays at b/b₀ = 1e-6 … 1e6. Gate: 2000 seeded rays, offsets down to 1e-10 from the light ring, worst difference 6.0e-14 rad. Worst estimate 2.4e-12 rad (gate bound 1e-11) |
+| Weak field | α/((π/4)q⁻²) − 1 = (9/16)q⁻² within 2q⁻² relative, for q = 10 … 1e4. Two-term series to q⁻⁶. α decreases strictly from b/b₀ = 1 + 1e-8 to 3e6 |
+| Edge winding | sweep grows by ln 1e4 (±1e-5) as \|1 − b/b₀\| goes from 1e-6 to 1e-10, on both sides |
+| Table (512) | α from 12.753 rad at q = 1 + 1e-6 to 7.854e-9 rad at 1e4. Sweep from 15.895 rad at q = 1 − 1e-6 to 0 at q = 0. Both strictly monotonic. Node estimates ≤ 1.4e-12 rad |
+| Shader interpolation at every midpoint | this side, ln α: max rel 9.2e-5 (bound 1.2e-4). Other side, sweep: max abs 2.8e-4 rad (bound 4e-4) |
+| Trip and tides | 0.6c over 2 km: 2L/v, ratio 0.8 to 1e-15. Radial tide exactly 0. Lateral tide γ²v²L/b₀² at the throat (1 m throat, 1 km/s, 2 m: 2e6 m/s²), with r⁻⁴ falloff |
+| Invalid input | b₀ ≤ 0, NaN or ∞, b non-finite, \|b\| = b₀, v ≥ c, L ≤ 0: InvalidInput (NaN at the ABI) |
+
+Sources (bibliographic data checked on Crossref and arXiv via the web-fetch agent, 2026-12-22): Morris & Thorne, Am. J. Phys. 56(5), 395–412 (1988), doi:10.1119/1.15620. Nakajima & Asada, Phys. Rev. D 85, 107501 (2012), arXiv:1204.3710 (eqs. 9 and 14 read on the arXiv v1 HTML). Chetouani & Clément, Gen. Relativ. Gravit. 16(2), 111–119 (1984), doi:10.1007/BF00762440. Tsukamoto, Harada & Yajima, Phys. Rev. D 86, 104062 (2012), arXiv:1207.0047. Ellis, J. Math. Phys. 14, 104 (1973), doi:10.1063/1.1666161: the DOI and volume are corroborated by two citing records, but the primary Crossref record was rate-limited and the title was not confirmed. Bronnikov, Acta Phys. Pol. B4, 251 (1973): seen only in a citing reference list, so it is named but not linked.
+
+Not modelled: stability and formation of the wormhole, the exotic matter itself, rotation or charge, the traveller's own gravity, acceleration phases of the trip, finite observer distance in the lensing (thin-lens geometry), and wave optics.
+
 ## Not modelled
 Kerr (rotation) and Reissner–Nordström (charge); extended or non-spherical bodies, matter inside r, and the interior solution; the motion of the lens (light is traced in the static frame); finite source and observer distances in `trace_light_ray` (both at infinity); massive-particle geodesics other than the circular-orbit clock rate; radiation reaction, gravitational waves and self-force; accelerated observers; wave optics; wormholes and other hypothetical spacetimes (separate, labelled hypothetical, out of scope here).

@@ -1,0 +1,98 @@
+/* TASK-0059 wormhole page. Builds on relativity.css; a violet accent and a dashed "hypothetical"
+   frame keep it visibly distinct from the black hole lab. Contrast on --surface (#111824):
+   #d9b8ff 10.6:1, #c9a3f5 8.6:1. */
+.wh-page {
+  --accent: #d9b8ff;
+  --wh-violet: #c9a3f5;
+  --wh-bg: #1a1328;
+}
+
+.wh-banner {
+  display: grid;
+  gap: var(--s2);
+  padding: var(--s4);
+  border: 2px dashed var(--wh-violet);
+  border-radius: 4px;
+  background: var(--wh-bg);
+}
+
+.wh-banner p {
+  margin: 0;
+  max-width: 75ch;
+}
+
+.wh-section {
+  border-left: 4px solid var(--wh-violet);
+}
+
+.wh-hypothetical {
+  margin: 0;
+  padding: var(--s2) var(--s4);
+  border: 1px dashed var(--wh-violet);
+  border-radius: 2px;
+  background: var(--wh-bg);
+  color: var(--text);
+  max-width: 75ch;
+}
+
+.wh-hypothetical strong {
+  color: var(--accent);
+}
+
+.wh-page .wh-tag {
+  border-style: dashed;
+  border-color: var(--wh-violet);
+  color: var(--accent);
+}
+
+.wh-figure {
+  margin: 0;
+  display: grid;
+  gap: var(--s2);
+}
+
+.wh-figure svg {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  background: #0b0f18;
+  border: 1px solid var(--edge);
+}
+
+.wh-profile {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+
+.wh-rung {
+  fill: none;
+  stroke: #8a7aa6;
+  stroke-width: 1;
+}
+
+.wh-throat {
+  fill: none;
+  stroke: #ffd27a;
+  stroke-width: 2;
+}
+
+.wh-svg-label {
+  fill: var(--text-2);
+  font: 12px var(--sans);
+}
+
+.wh-explain {
+  display: grid;
+  gap: var(--s2);
+  max-width: 75ch;
+}
+
+.wh-explain h3,
+.wh-explain p {
+  margin: 0;
+}
+
+.wh-explain h3 {
+  font: 400 1.125rem / 1.3 var(--serif);
+}

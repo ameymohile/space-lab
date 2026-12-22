@@ -48,15 +48,15 @@ export const simulation: readonly Entry[] = [
     title: "Close encounters and substeps",
     classification: "approximation",
     beginner:
-      "During a close pass, bodies move and turn quickly. An hour-long step is then too coarse, so the lab splits that hour into shorter substeps until the motion is resolved. Watch the substep readout climb when two bodies swing past each other.",
+      "During a close pass, bodies move and turn quickly. A full step (1 hour, or longer at fast playback rates) is then too coarse, so the lab splits that step into shorter substeps until the motion is resolved. Watch the substep readout climb when two bodies swing past each other.",
     advanced:
-      "Each hour is halved repeatedly wherever a step would turn a pair too far, move it too far relative to its separation or let it touch. The finest substep is one 4096th of an hour, about 0.88 s. Halving is exact in binary floating point, so the substeps always add up to exactly one hour.",
+      "Each step is halved repeatedly wherever it would turn a pair too far, move it too far relative to its separation or let it touch. The finest substep is 1/4096 of the step: about 0.88 s for a 1-hour step and about 10.5 minutes for a 30-day step. Halving is exact in binary floating point, so the substeps always add up to exactly one step.",
     established: [
       "Each substep is a velocity Verlet step, which conserves momentum and angular momentum to rounding error.",
     ],
     limitations: [
       "Because the substep lengths depend on the current state, the method is not symplectic or time reversible across an encounter. The energy error can jump during a close pass and stay changed afterwards.",
-      "A pair still unresolved at the finest substep without touching stops the run with a close-encounter warning. Each call also has a work budget, so in a busy encounter the lab may complete fewer steps than requested and the clock advances more slowly.",
+      "If a pair is still unresolved at the finest substep without touching, the lab first retries with a shorter step. Only at 1-hour steps does it stop the run with a close-encounter warning. Each call also has a work budget, so in a busy encounter the lab may complete fewer steps than requested and the clock advances more slowly.",
     ],
     sources: [symplectic, gravity],
   },
@@ -101,7 +101,7 @@ export const simulation: readonly Entry[] = [
     beginner:
       "If every other body vanished right now, a planet would follow a fixed ellipse around its host. That ellipse is its osculating orbit. Watch the semi-major axis and eccentricity wobble as the planets tug on each other.",
     advanced:
-      "The lab picks as host the body pulling hardest on the planet and converts their current relative position and velocity into orbital elements for an isolated pair. When other bodies perturb the motion, the elements change from moment to moment.",
+      "The host is the least massive body that is heavier than the planet and whose Hill sphere (the region where its gravity dominates over its own host’s) contains the planet. If there is none, the host is the most massive body. For the Moon this is Earth, even though the Sun pulls on the Moon about twice as hard. The lab converts their current relative position and velocity into orbital elements for an isolated pair. When other bodies perturb the motion, the elements change from moment to moment.",
     equations: [
       {
         tex: "\\frac{1}{a} = \\frac{2}{r} - \\frac{v^2}{\\mu}, \\quad \\mu = G(M+m)",
@@ -114,7 +114,7 @@ export const simulation: readonly Entry[] = [
       "Six osculating elements describe the position and velocity of a body at one specific time.",
     ],
     limitations: [
-      "The elements describe the present instant only and are not a forecast. In a binary star or for a moon, the chosen host can switch, which makes the elements jump.",
+      "The elements describe the present instant only and are not a forecast. The host can switch when a body crosses a Hill-sphere boundary, for example during a close pass or in a binary star, which makes the elements jump.",
     ],
     sources: [horizonsManual, elliptical, relativeMotion],
   },

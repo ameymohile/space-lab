@@ -18,7 +18,7 @@ export const fieldHelp = {
   semiMajorAxis:
     "Half the longest diameter of the instant’s two-body ellipse around the host; a wider orbit takes longer to complete.",
   equilibriumTemperature:
-    "The temperature a planet would reach balancing absorbed starlight against its own glow, with no atmosphere; Earth’s is about 254 K.",
+    "The temperature a planet would reach balancing absorbed starlight against its own glow, with no atmosphere; Earth’s is about 254 K at its mean distance from the Sun.",
   habitableZone:
     "Whether the planet gets the starlight for liquid surface water under an Earth-like atmosphere; it is not a sign of life.",
   luminosity:

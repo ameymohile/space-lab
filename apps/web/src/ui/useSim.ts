@@ -8,7 +8,7 @@
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Body, RateLimit, Snapshot, Vec3 } from "../model";
-import type { HistoryEntry } from "../persistence/scenario";
+import type { HistoryEntry, Scenario } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type {
   AgeClamped,
@@ -92,18 +92,32 @@ export type Recipe = Readonly<{
    * are one undo step.
    */
   steps: readonly number[];
-  /** TASK-0085, UI only: the log the latest Reset or change of starting system replaced. */
+  /**
+   * TASK-0085, UI only: the log the latest Reset, change of starting system or library load
+   * (TASK-0098) replaced.
+   */
   before: PriorRecipe | null;
 }>;
-/** What a Reset or change of starting system replaced, so Undo can rebuild it (TASK-0085). */
+/**
+ * What a Reset, change of starting system or library load replaced, so Undo can rebuild it
+ * (TASK-0085, TASK-0098).
+ */
 export type PriorRecipe = Readonly<{
   preset: number;
   history: readonly HistoryEntry[];
   steps: readonly number[];
   merged: boolean;
   before: PriorRecipe | null;
-  /** The action that replaced it; `preset` is the system it changed to. */
-  cause: Readonly<{ kind: "reset" } | { kind: "loadPreset"; preset: number }>;
+  /**
+   * The action that replaced it; `preset` is the system it changed to. A library load (or
+   * import) keeps the recipe it applied, so Redo can load it again; the log's first
+   * `scenario.edits.length` entries are the load's own (scenario-v2 "Undo: library load").
+   */
+  cause: Readonly<
+    | { kind: "reset" }
+    | { kind: "loadPreset"; preset: number }
+    | { kind: "load"; name: string; scenario: Scenario }
+  >;
 }>;
 export type Transport = "play" | "pause" | null;
 
@@ -169,7 +183,8 @@ type Action =
       rev: number;
       steps: readonly number[];
       before: PriorRecipe | null;
-    };
+    }
+  | { type: "markLoad"; rev: number; before: PriorRecipe };
 
 export const initialState: SimState = {
   phase: "loading",
@@ -537,6 +552,14 @@ export function reducer(state: SimState, action: Action): SimState {
       if (r.rev !== action.rev || r.history.length !== action.steps.length) return state;
       return { ...state, recipe: { ...r, steps: action.steps, before: action.before } };
     }
+    case "markLoad": {
+      // TASK-0098: the log a library load's replay left is the load's own, as one undo step.
+      const r = state.recipe;
+      const cause = action.before.cause;
+      if (cause.kind !== "load") return state;
+      if (r.rev !== action.rev || r.history.length !== cause.scenario.edits.length) return state;
+      return { ...state, recipe: { ...r, before: action.before } };
+    }
   }
 }
 
@@ -818,6 +841,29 @@ export function useSim() {
         dispatch({ type: "regroup", rev, steps, before }),
       [],
     ),
+    /**
+     * TASK-0098: makes the library load whose replay left the log at `rev` one undo step. `prior`
+     * is the log before the load and `scenario` the recipe as far as it applied. A load that
+     * changes nothing (an empty log, the same preset, no edits) keeps the older record, like a
+     * same-preset load.
+     */
+    markLoad: useCallback((prior: Recipe, rev: number, name: string, scenario: Scenario) => {
+      if (
+        prior.history.length === 0 &&
+        prior.preset === scenario.preset &&
+        scenario.edits.length === 0
+      )
+        return;
+      const before: PriorRecipe = {
+        preset: prior.preset,
+        history: prior.history,
+        steps: prior.steps,
+        merged: prior.merged,
+        before: prior.before,
+        cause: { kind: "load", name, scenario },
+      };
+      dispatch({ type: "markLoad", rev, before });
+    }, []),
     /** Whether the last transport command sent was Play (read synchronously, TASK-0079). */
     playSent: useCallback(() => lastTransport.current === "play", []),
     /** The newest snapshot received, read synchronously (not a render value). */

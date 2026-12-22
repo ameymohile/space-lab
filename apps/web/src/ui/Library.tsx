@@ -32,7 +32,7 @@ import {
 } from "../persistence/store";
 import { ConfirmDialog, StableInput } from "./bits";
 import { describeEdit, type ReplayOutcome, replay, replayOps, replaySteps } from "./replay";
-import { MERGED_REASON, recipeEditCount, type Sim } from "./useSim";
+import { MERGED_REASON, type Recipe, recipeEditCount, type Sim } from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
 const STATUS_ID = "library-status";
@@ -83,6 +83,20 @@ function named(strings: TemplateStringsArray, ...values: (string | number)[]): M
 
 const messageText = (message: Message): string =>
   message.map((part) => (typeof part === "string" ? part : part.name)).join("");
+
+/**
+ * TASK-0098 (scenario-v2 "Undo: library load"): after a load's replay, makes it one undo step
+ * back to `prior`. A partial load keeps the steps it applied, so Redo loads exactly those again.
+ * Exported for Undo's redo of a load.
+ */
+export function markLoad(sim: Sim, prior: Recipe, scenario: Scenario, outcome: ReplayOutcome) {
+  if (!outcome.ok && outcome.applied === 0) return;
+  const applied = outcome.ok
+    ? scenario
+    : { ...scenario, edits: scenario.edits.slice(0, outcome.applied - 1) };
+  const rev = prior.rev + (outcome.ok ? outcome.steps : outcome.applied);
+  sim.markLoad(prior, rev, scenario.name, applied);
+}
 
 /** A status sentence with each name in <bdi> (scenario-v1 displayed-name safety). */
 function renderMessage(message: Message): ReactNode[] {
@@ -354,8 +368,11 @@ export function useLibrary(deps: LibraryDeps) {
       setOffer(null);
       const note = d.beforeLoad?.() ?? null;
       say(named`${note ? `${note} ` : ""}Loading “${scenario.name}”, ${plural(steps, "step")}.`);
+      const prior = d.sim.state.recipe;
       const outcome = await rebuild(scenario, { name: scenario.name });
       if (!outcome) return;
+      // TASK-0098: the load is one undo step back to `prior`, as far as it applied.
+      markLoad(depsRef.current.sim, prior, scenario, outcome);
       if (outcome.ok) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
         say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);

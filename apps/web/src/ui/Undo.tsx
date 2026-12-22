@@ -6,6 +6,8 @@
 // TASK-0085: one undo step per learner action. The log's UI-only `steps` group the edits one
 // action produced (a canvas placement's addBody and setState), and `before` keeps what the
 // latest Reset or change of starting system replaced, so those undo as one step each too.
+// TASK-0098: a library load (or import) is one step as well: Undo restores the log before it in
+// one replay, and Redo loads the recipe again (scenario-v2 "Undo: library load").
 //
 // The redo stack belongs to the edit-log revision it was made at. Any other change (a new edit,
 // Reset, a preset or library load, Retry) moves the revision on and the stack is dropped.
@@ -19,7 +21,7 @@ import {
 } from "../persistence/scenario";
 import { routeFor } from "../routes";
 import { daysText, elapsedDays } from "./format";
-import type { LibraryState } from "./Library";
+import { type LibraryState, markLoad } from "./Library";
 import { describeEdit, replayOps, runEdit } from "./replay";
 import { type PriorRecipe, type Recipe, recipeEditCount, type Sim } from "./useSim";
 
@@ -44,8 +46,18 @@ const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator
 const MOD = MAC ? "Cmd" : "Ctrl";
 
 type Boundary = PriorRecipe["cause"];
-/** One undone learner action: the edits it recorded, or a Reset or change of starting system. */
+/**
+ * One undone learner action: the edits it recorded, or a Reset, change of starting system or
+ * library load.
+ */
 type Step = Readonly<{ kind: "edits"; edits: readonly ScenarioEdit[] }> | Boundary;
+/**
+ * A button label (CLAUDE-0092 L10): text parts and learner-supplied names, which the bar shows
+ * in <bdi>. Built from fixed parts, never by parsing the text.
+ */
+export type UndoLabel = readonly (string | Readonly<{ name: string }>)[];
+const labelText = (label: UndoLabel): string =>
+  label.map((part) => (typeof part === "string" ? part : part.name)).join("");
 type Redo = Readonly<{ steps: readonly Step[]; rev: number }>;
 /**
  * HCI-0080 M6: the shortcut's standing question. CLAUDE-0093 L1: `paused` when arming paused a
@@ -74,10 +86,19 @@ type Undoable = {
 
 function lastStep(recipe: Recipe): Undoable | null {
   const { history, steps } = recipe;
-  if (history.length === 0) {
-    const prior = recipe.before;
+  const prior = recipe.before;
+  // TASK-0098: the log's first entries up to the load's own edit count are the library load's
+  // (fewer if a later undo stopped part way), and undo with it as one step.
+  const loadOwns =
+    prior?.cause.kind === "load" && history.length <= prior.cause.scenario.edits.length;
+  if (history.length === 0 || loadOwns) {
     if (!prior) return null;
-    const what = prior.cause.kind === "reset" ? "the reset" : "the change of starting system";
+    const what =
+      prior.cause.kind === "reset"
+        ? "the reset"
+        : prior.cause.kind === "load"
+          ? "the library load"
+          : "the change of starting system";
     return {
       step: prior.cause,
       preset: prior.preset,
@@ -145,8 +166,9 @@ export type UndoView = {
    * `withdrawn`, why it was taken back (CLAUDE-0093 L2), until the next key or pointer press.
    */
   confirm: Readonly<{ text: string; withdrawn: boolean }> | null;
-  undoLabel: string;
-  redoLabel: string;
+  /** "Undo …" / "Redo …", with any scenario name as a name part (TASK-0098). */
+  undoLabel: UndoLabel;
+  redoLabel: UndoLabel;
   undoReason: string | null;
   redoReason: string | null;
   onUndo: () => void;
@@ -229,12 +251,15 @@ export function useUndo(deps: UndoDeps): UndoView {
   const redoStep = redo !== null && redo.rev === recipe.rev ? (redo.steps.at(-1) ?? null) : null;
   const presetName = (id: number) =>
     presets.find((p) => p.id === id)?.name ?? `starting system ${id}`;
-  const describe = (step: Step): string =>
+  const describeLabel = (step: Step): UndoLabel =>
     step.kind === "edits"
-      ? describeEdit(step.edits.at(-1) as ScenarioEdit)
+      ? [describeEdit(step.edits.at(-1) as ScenarioEdit)]
       : step.kind === "reset"
-        ? "reset"
-        : `change starting system to ${presetName(step.preset)}`;
+        ? ["reset"]
+        : step.kind === "load"
+          ? ["load “", { name: step.name }, "”"]
+          : [`change starting system to ${presetName(step.preset)}`];
+  const describe = (step: Step): string => labelText(describeLabel(step));
 
   const busy =
     working === "undo"
@@ -378,7 +403,12 @@ export function useUndo(deps: UndoDeps): UndoView {
     const what = describeRef.current(step);
     const rest = redoNow.steps.slice(0, -1);
     const rev0 = s.state.recipe.rev;
-    const count = step.kind === "edits" ? recipeEditCount(s.state.recipe) + step.edits.length : 0;
+    const count =
+      step.kind === "edits"
+        ? recipeEditCount(s.state.recipe) + step.edits.length
+        : step.kind === "load"
+          ? step.scenario.edits.length
+          : 0;
     inFlight.current = true;
     setWorking("redo");
     focusBack.current = document.activeElement;
@@ -388,6 +418,24 @@ export function useUndo(deps: UndoDeps): UndoView {
       // A step's edits are sent in order as one undo step again (TASK-0085).
       const result = await s.asOneStep(async () => {
         if (step.kind === "reset") return { ...(await s.reset(true)), applied: 0 };
+        if (step.kind === "load") {
+          // TASK-0098: load the recipe again, then make it one undo step back to this log.
+          const prior = s.state.recipe;
+          const outcome = await now.deps.lib.rebuild(step.scenario, { name: step.name });
+          if (!outcome) return { ok: false as const, message: "", applied: 0, gone: true };
+          markLoad(s, prior, step.scenario, outcome);
+          if (outcome.ok) return { ok: true as const, applied: outcome.steps };
+          const reason = outcome.message.replace(/\s*The run is unchanged\.$/, "");
+          const held =
+            outcome.applied === 0
+              ? "The previous run is unchanged."
+              : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
+          return {
+            ok: false as const,
+            message: `Stopped at step ${outcome.step} of ${outcome.steps}. ${reason} ${held}`,
+            applied: outcome.applied,
+          };
+        }
         if (step.kind === "loadPreset") {
           const preset = s.state.presets.find((p) => p.id === step.preset);
           if (!preset)
@@ -407,8 +455,9 @@ export function useUndo(deps: UndoDeps): UndoView {
         }
         return { ok: true as const, applied };
       });
+      if ("gone" in result) return; // the library unmounted meanwhile
       const lead = note ? `${note} ` : "";
-      const moved = step.kind === "edits" ? step.edits.length : 1;
+      const moved = step.kind === "edits" || step.kind === "load" ? result.applied : 1;
       if (result.ok) {
         setFailure(null);
         setRedo(rest.length > 0 ? { steps: rest, rev: rev0 + moved } : null);
@@ -485,11 +534,23 @@ export function useUndo(deps: UndoDeps): UndoView {
     };
   }, [onUndo, onRedo, setArmed]);
 
+  // Memoised by content, so the memoised bar re-renders only when a label really changes.
+  const undoParts: UndoLabel = undoable
+    ? ["Undo ", ...describeLabel(undoable.step), restart]
+    : ["Undo"];
+  const redoParts: UndoLabel = redoStep ? ["Redo ", ...describeLabel(redoStep), restart] : ["Redo"];
+  const undoKey = JSON.stringify(undoParts);
+  const redoKey = JSON.stringify(redoParts);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by content
+  const undoLabel = useMemo(() => undoParts, [undoKey]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed by content
+  const redoLabel = useMemo(() => redoParts, [redoKey]);
+
   return {
     error: failure !== null && failure.rev === recipe.rev ? failure.text : null,
     confirm,
-    undoLabel: undoable ? `Undo ${describe(undoable.step)}${restart}` : "Undo",
-    redoLabel: redoStep ? `Redo ${describe(redoStep)}${restart}` : "Redo",
+    undoLabel,
+    redoLabel,
     undoReason,
     redoReason,
     onUndo,
@@ -525,20 +586,34 @@ export const UndoBar = memo(function UndoBar({
       ...(why ? [whyId] : []),
       ...(asking ? [UNDO_CONFIRM_ID] : []),
     ].join(" ") || undefined;
-  const content = (arrow: string, label: string) => {
-    const space = label.indexOf(" ");
-    const verb = space < 0 ? label : label.slice(0, space);
-    const what = space < 0 ? "" : label.slice(space + 1);
+  const content = (arrow: string, label: UndoLabel) => {
+    // The first part starts with the verb ("Undo ", "Redo "); names are shown in <bdi>.
+    const first = typeof label[0] === "string" ? label[0] : "";
+    const space = first.indexOf(" ");
+    const verb = space < 0 ? first : first.slice(0, space);
+    const what = [space < 0 ? "" : first.slice(space + 1), ...label.slice(1)].filter(
+      (part) => part !== "",
+    );
     return (
       <>
         <span className="undo-verb">
           <span aria-hidden="true">{arrow} </span>
           {verb}
         </span>
-        {what && (
+        {what.length > 0 && (
           <>
             {" "}
-            <span className="undo-what">{what}</span>
+            <span className="undo-what">
+              {what.map((part, i) =>
+                typeof part === "string" ? (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed, ordered parts
+                  <span key={i}>{part}</span>
+                ) : (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: fixed, ordered parts
+                  <bdi key={i}>{part.name}</bdi>
+                ),
+              )}
+            </span>
           </>
         )}
       </>

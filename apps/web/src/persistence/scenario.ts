@@ -142,8 +142,9 @@ const BAD_TEXT = /[\p{Cc}\p{Cs}]/u;
 const BIDI_OR_BREAK = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\p{Zl}\p{Zp}]/u;
 const BIDI_OR_BREAK_ALL = new RegExp(BIDI_OR_BREAK.source, "gu");
 // A name of only whitespace and format characters (U+200B, U+2060, tag characters) shows as
-// blank. Hangul fillers (U+3164, Lo) are letters to Unicode and stay outside the contract rule.
-const BLANK_TEXT = /^[\s\p{Cf}]*$/u;
+// blank. scenario-v1 Revision 2: the Hangul fillers U+115F, U+1160, U+3164 and U+FFA0 are
+// letters (Lo) to Unicode but render blank, so they count as invisible too.
+const BLANK_TEXT = /^[\s\p{Cf}\u115F\u1160\u3164\uFFA0]*$/u;
 // Characters escaped when untrusted text is quoted into a message.
 const UNSAFE_QUOTED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 

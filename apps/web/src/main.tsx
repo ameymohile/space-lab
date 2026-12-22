@@ -3,36 +3,56 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import "./styles.css";
 
-// Hash routing (TASK-0042): #/relativity[/<section>] renders the relativity page, everything else
-// renders App. Once App has been shown it stays mounted (hidden) while the relativity page is
-// open, so a sandbox run and its unsaved edits survive a visit to the other page.
-const RelativityPage = lazy(() => import("./relativity/RelativityPage"));
-const isRelativity = (hash: string) => /^#\/relativity(\/|$)/.test(hash);
-const TITLES = { app: document.title, relativity: "Space Lab · Black hole up close" };
+// Hash routing (TASK-0042, generalised by the orchestrator): each experience page has a route
+// below; everything else renders App. Once App has been shown it stays mounted (hidden) while
+// another page is open, so a sandbox run and its unsaved edits survive the visit (App pauses a
+// running sandbox when the hash changes).
+type Route = {
+  pattern: RegExp;
+  title: string;
+  loading: string;
+  Page: React.LazyExoticComponent<() => React.JSX.Element>;
+};
+const ROUTES: readonly Route[] = [
+  {
+    pattern: /^#\/relativity(\/|$)/,
+    title: "Space Lab · Black hole up close",
+    loading: "Loading the relativity lab…",
+    Page: lazy(() => import("./relativity/RelativityPage")),
+  },
+  {
+    pattern: /^#\/stars(\/|$)/,
+    title: "Space Lab · Nearby stars",
+    loading: "Loading nearby stars…",
+    Page: lazy(() => import("./stars/StarsPage").then((m) => ({ default: m.StarsPage }))),
+  },
+];
+const APP_TITLE = document.title;
+const routeFor = (hash: string) => ROUTES.find((r) => r.pattern.test(hash)) ?? null;
 
 function Root() {
   const [hash, setHash] = useState(window.location.hash);
-  const relativity = isRelativity(hash);
-  const [appSeen, setAppSeen] = useState(!relativity);
+  const route = routeFor(hash);
+  const [appSeen, setAppSeen] = useState(route === null);
   useEffect(() => {
     const onHash = () => setHash(window.location.hash);
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
   useEffect(() => {
-    if (!relativity) setAppSeen(true);
-    document.title = relativity ? TITLES.relativity : TITLES.app;
-  }, [relativity]);
+    if (route === null) setAppSeen(true);
+    document.title = route?.title ?? APP_TITLE;
+  }, [route]);
   return (
     <>
       {appSeen ? (
-        <div hidden={relativity} style={{ display: relativity ? "none" : "contents" }}>
+        <div hidden={route !== null} style={{ display: route !== null ? "none" : "contents" }}>
           <App />
         </div>
       ) : null}
-      {relativity ? (
-        <Suspense fallback={<p role="status">Loading the relativity lab…</p>}>
-          <RelativityPage />
+      {route !== null ? (
+        <Suspense fallback={<p role="status">{route.loading}</p>}>
+          <route.Page />
         </Suspense>
       ) : null}
     </>

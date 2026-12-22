@@ -281,3 +281,98 @@ Equations, tolerances and the full validation table: docs/models/RELATIVITY.md. 
 - I_ν/ν³ invariant: https://en.wikipedia.org/wiki/Relativistic_beaming ; aberration sign convention: https://en.wikipedia.org/wiki/Relativistic_aberration ; Doppler: https://en.wikipedia.org/wiki/Relativistic_Doppler_effect
 
 Derived, not quoted: b_c = (3√3/2) r_s, the second-order photon equation, bolometric D⁴. Not used (unverified): Bailey et al. (1977) muon storage ring γ and lifetime.
+
+## Nearby stars (TASK-0046)
+
+Data: `apps/web/public/data/nearby-stars.json` (53 rows, one per object with its own parallax; companions are nested in their primary's row). Code: `apps/web/src/stars/catalog.ts`. Tests: `tests/e2e/stars-unit.mjs`. Geometry and display rules: docs/models/CATALOGS.md. Everything was retrieved on **2026-12-22** through an automated fetch agent. Facts only; no prose was copied.
+
+### Sources and licences
+| Key | Source | Licence | Used for |
+|---|---|---|---|
+| `gaia-dr3` | Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1 (Gaia DR3). DR3 astrometry is the EDR3 solution (Gaia Collaboration, Brown et al. 2021, A&A 649, A1): all 42 index parallaxes cited as EDR3 equal the DR3 archive values to 4 decimals. Archive: https://gea.esac.esa.int/archive/ | CC BY-SA 3.0 IGO, ESA/Gaia/DPAC, attribution required. The page credits ESA/Gaia/DPAC in its provenance panel. The exact acknowledgement wording on the Gaia site was not re-read in this session | Parallax and its error for 42 rows |
+| `wikipedia-index` | Wikipedia, "List of nearest stars", revision 1389954839, https://en.wikipedia.org/wiki/List_of_nearest_stars | CC BY-SA 4.0. Only facts (numbers, names, classes) were taken | Used as an index for every row: names, J2000 RA/Dec as printed (0.1 s, 1″), spectral type (the page cites RECONS, "The One Hundred Nearest Star Systems", 2007), V or J magnitude, mass estimate, companions |
+| `akeson2021`, `bedin2024`, `kirkpatrick2021`, `abuter2024`, `torres2010`, `simbad-index`, `gaia-dr2-index`, `gatewood2003`, `leggett2012`, `kirkpatrick2019`, `fontanive2024` | Primary papers that the index cites for the 11 parallaxes not taken from Gaia DR3 (full citations in the JSON `sources`) | Citation only. None was read in this session | Parallax for 11 unverified rows |
+
+Not reachable from this session, so not used as checks: SIMBAD (sim-id, sim-basic and TAP all returned HTTP 404 to the fetch agent), RECONS (www.recons.org and astro.gsu.edu: TLS certificate rejected), and Mamajek's dwarf colour/T_eff table (HTTP 404). A second, compact Gaia query returned HTTP 503; the first query's response was used.
+
+### What "verified" means
+One ADQL query on the ESA Gaia archive TAP service:
+`SELECT source_id, ra, dec, parallax, parallax_error, phot_g_mean_mag, ruwe FROM gaiadr3.gaia_source WHERE parallax > 199 ORDER BY parallax DESC` (HTTP 200, 54 rows). The fetch agent compared each claimed parallax and error with the response and reported the matching `source_id`, parallax and error to 4 decimals, and RA/Dec to 0.01°. A row is `verified` when:
+- its parallax and parallax error equal a returned source to 4 decimals, and
+- its J2000 position lies within 0.06° of that source's epoch-2016.0 position. Barnard's Star, the fastest mover here, shifts 0.047° between the two epochs, and the Gaia positions were read rounded to 0.01°.
+
+Only parallax, parallax error and position are verified. Spectral type, magnitude, mass and companions stay index values on every row, and the page says so. The 42 verified rows (source_id, parallax ± error in mas, Gaia RA, Dec in degrees at epoch 2016.0) are below. `tests/e2e/stars-unit.mjs` (`ARCHIVE`) holds the same transcription and fails if the JSON drifts from it.
+
+| Row | Gaia DR3 source_id | Parallax (mas) | Gaia RA, Dec (°) |
+|---|---|---|---|
+| Proxima Centauri | 5853498713190525696 | 768.0665 ± 0.0499 | 217.39, -62.68 |
+| Barnard's Star | 4472832130942575872 | 546.9759 ± 0.0401 | 269.45, 4.74 |
+| Wolf 359 | 3864972938605115520 | 415.1794 ± 0.0684 | 164.10, 7.00 |
+| Lalande 21185 | 762815470562110464 | 392.7529 ± 0.0321 | 165.83, 35.95 |
+| Sirius A | 2947050466531873024 | 374.4896 ± 0.2313 | 101.29, -16.72 |
+| Ross 154 | 4075141768785646848 | 336.0266 ± 0.0317 | 282.46, -23.84 |
+| Ross 248 | 1926461164913660160 | 316.4812 ± 0.0444 | 355.48, 44.17 |
+| Epsilon Eridani | 5164707970261890560 | 310.5773 ± 0.1355 | 53.23, -9.46 |
+| Lacaille 9352 | 6553614253923452800 | 304.1354 ± 0.0200 | 346.50, -35.85 |
+| Ross 128 | 3796072592206250624 | 296.3053 ± 0.0302 | 176.94, 0.80 |
+| 61 Cygni A | 1872046574983497216 | 286.0054 ± 0.0289 | 316.75, 38.76 |
+| Struve 2398 A | 2154880616774131840 | 283.8401 ± 0.0220 | 280.68, 59.64 |
+| Groombridge 34 A | 385334230892516480 | 280.7068 ± 0.0203 | 4.61, 44.02 |
+| DX Cancri | 703790044252850688 | 279.2496 ± 0.0637 | 127.45, 26.77 |
+| Epsilon Indi A | 6412595290592307840 | 274.8431 ± 0.0956 | 330.87, -56.80 |
+| Tau Ceti | 2452378776434477184 | 273.8097 ± 0.1701 | 26.01, -15.93 |
+| GJ 1061 | 4848140361962951552 | 272.1615 ± 0.0316 | 54.00, -44.51 |
+| YZ Ceti | 2358524597030794112 | 269.0573 ± 0.0337 | 18.13, -17.00 |
+| Luyten's Star | 3139847906307949696 | 264.1269 ± 0.0413 | 111.85, 5.21 |
+| Teegarden's Star | 35227046884571776 | 260.9884 ± 0.0934 | 43.27, 16.86 |
+| Kapteyn's Star | 4810594479418041856 | 254.1986 ± 0.0168 | 77.96, -45.04 |
+| Lacaille 8760 | 6583272171336048640 | 251.9124 ± 0.0352 | 319.30, -38.87 |
+| SCR 1845−6357 A | 6439125097427143808 | 249.6651 ± 0.1330 | 281.30, -63.96 |
+| DENIS J1048−3956 | 5393446658454453632 | 247.2156 ± 0.0512 | 162.05, -39.94 |
+| Wolf 1061 | 4330690742322011520 | 232.1390 ± 0.0268 | 247.57, -12.67 |
+| Van Maanen's Star | 2552928187080872832 | 231.7800 ± 0.0183 | 12.30, 5.38 |
+| Gliese 1 | 2306965202564744064 | 230.0970 ± 0.0362 | 1.38, -37.37 |
+| TZ Arietis | 76868614540049408 | 223.7321 ± 0.0699 | 30.06, 13.04 |
+| Wolf 424 A | 3902874650601954816 | 223.4775 ± 0.4665 | 188.31, 9.02 |
+| Gliese 687 | 1637645127018395776 | 219.7898 ± 0.0210 | 264.10, 68.33 |
+| Gliese 674 | 5951824121022278144 | 219.6463 ± 0.0262 | 262.17, -46.90 |
+| LHS 292 | 3757613049856225792 | 219.3302 ± 0.0602 | 162.06, -11.34 |
+| Gliese 440 | 5332606522595645952 | 215.6753 ± 0.0181 | 176.46, -64.84 |
+| GJ 1245 A | 2079073928612821760 | 214.5745 ± 0.0476 | 298.48, 44.41 |
+| Gliese 876 | 2603090003484152064 | 214.0380 ± 0.0356 | 343.32, -14.27 |
+| LHS 288 | 5254061535106490112 | 206.9698 ± 0.0448 | 161.09, -61.20 |
+| GJ 1002 | 2441630500517079808 | 206.3500 ± 0.0474 | 1.68, -7.55 |
+| DENIS 0255−4700 | 4752399493622045696 | 205.4251 ± 0.1857 | 43.77, -47.02 |
+| Groombridge 1618 | 823773494718931968 | 205.3148 ± 0.0224 | 152.83, 49.45 |
+| Gliese 412 A | 778947814402602752 | 203.8876 ± 0.0332 | 166.34, 43.53 |
+| AD Leonis | 625453654702751872 | 201.4064 ± 0.0296 | 154.90, 19.87 |
+| Gliese 832 | 6562924609150908416 | 201.3252 ± 0.0237 | 323.39, -49.01 |
+
+Epsilon Eridani uses Gaia DR3 (310.5773 ± 0.1355 mas). The index gives Benedict et al. 2006 (HST, 311.37 ± 0.11 mas); the two differ by 0.79 mas, about 4.5 combined σ. Gaia astrometry of stars this bright (G ≈ 3.5) is less reliable, so treat this distance with care.
+
+### Unverified rows (11)
+| Row | Parallax (mas) | Source key |
+|---|---|---|
+| Alpha Centauri A | 750.81 ± 0.38 | `akeson2021` |
+| Luhman 16 A | 500.993 ± 0.05 | `bedin2024` |
+| WISE 0855−0714 | 439.0 ± 2.4 | `kirkpatrick2021` |
+| Gliese 65 A | 371.92 ± 0.42 | `abuter2024` |
+| EZ Aquarii A | 293.6 ± 0.9 | `torres2010` |
+| Procyon A | 284.56 ± 1.26 | `simbad-index` |
+| Kruger 60 A | 249.5 ± 0.1 | `gaia-dr2-index` |
+| Ross 614 A | 244.07 ± 0.73 | `gatewood2003` |
+| UGPS J0722−0540 | 242.8 ± 2.4 | `leggett2012` |
+| WISE 1741+2553 | 214.3 ± 2.8 | `kirkpatrick2019` |
+| WISE 1639−6847 | 212.67 ± 0.91 | `fontanive2024` |
+
+- **Alpha Centauri A**: the index prints its V magnitude as "0.01" with no sign. The fetch could not tell whether a minus sign was lost, so `vMag` is null.
+- **Gliese 65**: the archive has two sources at this position, 5140693571158946048 (373.8443 ± 0.5009) and 5140693571158739840 (367.7119 ± 0.7418). Which one is A and which is B was not established, and they disagree by about 6 mas, as single-star solutions of a close binary can. The index's GRAVITY value is kept and marked unverified.
+
+### Gaia DR3 sources in the response that the catalogue does not use
+Identified by position only (inferred, not checked against SIMBAD): 1872046609345556480 (285.9949 ± 0.0599, at 61 Cyg B); 2154880616774131712 (283.8378 ± 0.0287, Struve 2398 B); 385334196532776576 (280.6947 ± 0.0278, Groombridge 34 B); 6412596012146801152 (270.6580 ± 0.6896, G = 18.03, Epsilon Indi B pair unresolved); 3902874650602495232 (231.1185 ± 0.5119, Wolf 424 B; it disagrees with A by about 8 mas, so the binary solutions are suspect); 778947608243864320 (203.8323 ± 0.0500, Gliese 412 B). Beyond the 5 pc cut: 5955305209191546112 (199.6944, Gliese 682, 5.008 pc) and three sources at 40 Eridani (199.69, 199.61 and 199.45 mas). The catalogue places companions at their primary's position.
+
+### Model choices (labelled in the UI)
+- Distance d = 1000/ϖ pc, with σ_d = d·σ_ϖ/ϖ to first order. The largest σ_ϖ/ϖ is 1.3% (WISE 1741+2553). 1 pc = 648000/π au (IAU 2015 B2), 1 au = 149 597 870 700 m (IAU 2012 B2), 1 ly = 365.25 × 86400 s × c, so 1 pc = 3.26156377716743 ly. These are exact definitions, derived here rather than quoted.
+- Approximate colour: the class letter's representative temperature, the midpoint of the OpenStax ranges already used by the Learn panel's "Spectral classes" entry (O 35 000 K, which is a model choice because the O range is open-ended; B 20 000; A 8750; F 6750; G 5600; K 4450; M 3050 K), drawn through `scene/blackbody.ts`. No colour is claimed for white dwarfs (D) or for L, T and Y dwarfs.
+- Marker sizes are fixed per kind and do not represent radius. Positions are not exaggerated.
+- Lab note: shown only for ordinary stars that are single or a system's primary, with a mass, or a whole mass range, inside the builder's 0.1–100 M☉ domain (see Builder above).

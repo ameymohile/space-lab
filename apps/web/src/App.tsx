@@ -412,6 +412,7 @@ export function App() {
         </h1>
         <nav className="masthead-nav" aria-label="Experiences">
           <a href="#/relativity">Black hole lab</a>
+          <a href="#/stars">Nearby stars</a>
         </nav>
       </header>
 

@@ -1,0 +1,8 @@
+# TASK-0029 Main-sequence evolution, stellar end states, tides and Roche limits (M3, first slice)
+Assigned. Owner: Claude "science2". Branch task/0029-evolution, worktree .tools/0029-evolution, base 5c46ff8.
+**Allowed:** crates/astro-models/**, docs/models/ASTRO_MODELS.md, this file. (Adapter wiring is a later task.)
+## Acceptance
+- [ ] Main-sequence evolution: L(M, Z, t) and R(M, Z, t) from zero age to the end of the main sequence, using the Hurley, Pols & Tout 2000 analytic MS formulae (their Section 5.1, eqs 12–20 and the associated coefficients; verify them against arXiv:astro-ph/0001295 and cross-check with the authors' SSE source if you can). Refuse t beyond t_MS (return a typed "LeftMainSequence" error). Tests: the Sun at 4.57 Gyr gives L within the documented fit error of 1 L☉ and R of 1 R☉ (justify the tolerance from the paper's stated accuracy); monotonic L(t); continuity at t = 0 with the existing ZAMS.
+- [ ] End-state classification by initial mass (single star, solar metallicity): white dwarf / neutron star / black hole, with the boundaries given as literature *ranges* (cite e.g. Heger et al. 2003, Woosley et al.) and labelled "approximate; depends on metallicity, rotation, binarity, mass loss". Return the range and the classification, never a single false-precision number.
+- [ ] Tides: the tidal acceleration across a body of radius R at distance d from mass M (2GMR/d³), the fluid and rigid Roche limits (d = 2.44 R_M (ρ_M/ρ_m)^{1/3} and 1.26 …; cite them), and the Hill radius. Tests against textbook values (e.g. the Moon's Roche limit around Earth ≈ 18,000 km fluid).
+- [ ] Every output has a classification. fmt, clippy -D warnings and cargo test --workspace pass.

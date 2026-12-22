@@ -89,3 +89,5 @@ scalar/shadow checks: 294 rows, 0 failures, worst scalar err 0.111 of tolerance
 ```
 
 I did not run `tsc` in this worktree because it has no `node_modules`. The TS review above was done by reading the code.
+
+**Status:** L1 fixed in wasm-v1.14 text by the orchestrator; L2 closes when TASK-0076 consumes asKerrExports; L3 logged.

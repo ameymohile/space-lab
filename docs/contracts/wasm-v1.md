@@ -190,7 +190,7 @@ The `gal_*` exports are specified in docs/contracts/galaxy-v1.md and docs/models
 
 ## v1.14 Kerr (accepted 2026-12-22, TASK-0075)
 
-TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset required. Invalid input or numerical failure gives NaN. GM (`gm`) is positive in m³/s², `spin` is a* in [0, 1), `sign` is exactly +1 prograde or −1 retrograde, angles are measured from the spin axis in [0, π] rad. All inputs must be finite. See docs/models/RELATIVITY.md under Kerr.
+TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset required. Invalid input or numerical failure gives NaN; this includes valid inputs whose result underflows in f64 (for example `kerr_inner_horizon` at spin 1e-200, or Ω and ω at r ≳ 1e200 m), which return NaN rather than 0 (CLAUDE-0075 L1). GM (`gm`) is positive in m³/s², `spin` is a* in [0, 1), `sign` is exactly +1 prograde or −1 retrograde, angles are measured from the spin axis in [0, π] rad. All inputs must be finite. See docs/models/RELATIVITY.md under Kerr.
 
 - `kerr_outer_horizon(gm, spin)` and `kerr_inner_horizon(gm, spin)` give Boyer–Lindquist radii in m. The inner value at spin zero is the limit 0.
 - `kerr_ergosphere(gm, spin, theta_rad)` gives the outer static limit in m. Use π/2 at the equator.

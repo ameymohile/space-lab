@@ -761,6 +761,12 @@ input[type="radio"] {
 }
 
 /* ---------- Remediation (M1a review) ---------- */
+.clock-days .clock-date .num {
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--text);
+}
+
 .halted-info {
   border-top-color: var(--edge);
 }

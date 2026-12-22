@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Viewport } from "./scene/Viewport";
+import type { Preset } from "./sim/protocol";
 import { ConfirmDialog, Tag } from "./ui/bits";
 import {
   ADD_PLANET_ID,
@@ -11,7 +12,7 @@ import {
   NovaPanel,
   RemoveBody,
 } from "./ui/Editors";
-import { catalogMass, daysText, elapsedDays } from "./ui/format";
+import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
 import { Learn } from "./ui/Learn";
 import { Diagnostics, Readout } from "./ui/Readout";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
@@ -43,6 +44,7 @@ export function App() {
   const [trueScale, setTrueScale] = useState(false);
   const [guides, setGuides] = useState(true);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [askPreset, setAskPreset] = useState<Preset | null>(null);
   const [drafts, setDrafts] = useState<Record<string, MassDraft>>({});
   const [focusTarget, setFocusTarget] = useState<string | null>(null);
   const afterRemove = useRef<string | null>(null);
@@ -59,6 +61,11 @@ export function App() {
   const busy = pending !== null;
   const stale = snapshot !== null && (phase === "load-failed" || phase === "loading");
   const days = elapsedDays(snapshot?.elapsedS);
+  const presets = sim.state.presets;
+  const preset = presets.find((p) => p.id === snapshot?.preset) ?? null;
+  const epochJd = snapshot?.epochJdTdb ?? null;
+  const epoch = epochJd !== null;
+  const epochDate = tdbCalendar(epochJd).slice(0, 10);
   const gate: Gate = {
     editable: (phase === "paused" || phase === "halted") && !busy && transport === null,
     reason: gateReason(phase, busy),
@@ -92,6 +99,7 @@ export function App() {
         break;
       }
       case "reset":
+      case "loadPreset":
         setFocusTarget(BODY_HEADING_ID);
         break;
     }
@@ -134,7 +142,7 @@ export function App() {
     <div className="app">
       <header className="masthead">
         <h1>
-          Space Lab <span className="masthead-sub">Inner solar system</span>
+          Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
         </h1>
       </header>
 
@@ -142,16 +150,57 @@ export function App() {
         <div className="modebar">
           <ul className="mode-labels" aria-label="Model and view labels">
             <li className="mode-name">Sandbox</li>
-            <li>
-              Idealized circular orbits <Tag kind="Idealized" />
-            </li>
-            <li>Synthetic starting phases, not an ephemeris</li>
+            {epoch ? (
+              <>
+                <li>
+                  Initial state: JPL Horizons DE441 vectors at {epochDate} TDB{" "}
+                  <Tag kind="Observed (JPL Horizons)" />
+                </li>
+                <li>
+                  After day 0: Newtonian point masses <Tag kind="Simulated" />
+                </li>
+              </>
+            ) : (
+              <>
+                <li>
+                  Idealized circular orbits <Tag kind="Idealized" />
+                </li>
+                <li>Synthetic starting phases, no calendar date</li>
+              </>
+            )}
             <li>
               {trueScale ? "True scale" : "Enhanced markers"}
               {!trueScale && <Tag kind="Visual exaggeration" />}
             </li>
           </ul>
           <div className="view-toggles">
+            {presets.length > 1 && (
+              <fieldset
+                className="segmented-field"
+                disabled={!gate.editable}
+                aria-describedby={gate.reason ? "preset-why" : undefined}
+              >
+                <legend>Starting system</legend>
+                <div className="segmented">
+                  {presets.map((p) => (
+                    <label key={p.id} className="seg">
+                      <input
+                        type="radio"
+                        name="preset"
+                        checked={snapshot?.preset === p.id}
+                        onChange={() => setAskPreset(p)}
+                      />
+                      <span>{p.name}</span>
+                    </label>
+                  ))}
+                </div>
+                {gate.reason && (
+                  <span id="preset-why" className="sr-only">
+                    {gate.reason}
+                  </span>
+                )}
+              </fieldset>
+            )}
             <fieldset className="segmented-field">
               <legend>Body size</legend>
               <div className="segmented">
@@ -211,8 +260,8 @@ export function App() {
         </div>
         {snapshot && (
           <p className="frame-caption">
-            Lines are starting reference circles, not measured trajectories. Size mode never changes
-            the simulated values.
+            Circles are starting references, not measured orbits. Trails are this run's simulated
+            history. Size mode never changes the simulated values.
           </p>
         )}
 
@@ -254,6 +303,7 @@ export function App() {
         <Transport
           phase={phase}
           elapsedS={snapshot?.elapsedS ?? null}
+          epochJdTdb={epochJd}
           rate={rate}
           transport={transport}
           busy={busy}
@@ -310,6 +360,7 @@ export function App() {
                     setFocusTarget(MASS_TRIGGER_ID);
                   }}
                   onApply={(index, kg) => sim.setMass(index, body.name, kg)}
+                  epoch={epoch}
                   announce={sim.announce}
                 />
                 <RemoveBody
@@ -330,7 +381,7 @@ export function App() {
                 </p>
               </section>
             )}
-            <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} />
+            <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
             {limits && (
               <NovaPanel
                 bodies={bodies}
@@ -346,6 +397,7 @@ export function App() {
                   }
                 }}
                 announce={sim.announce}
+                epoch={epoch}
               />
             )}
             <Learn key={`learn-${body.name}`} bodyName={body.name} />
@@ -373,6 +425,28 @@ export function App() {
         <p>
           {days !== null && days > 0
             ? `The current ${daysText(days)} simulated days are discarded and the run restarts at day 0, paused.`
+            : "The run restarts at day 0, paused."}
+        </p>
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={askPreset !== null}
+        title={`Load ${askPreset?.name ?? "this system"}?`}
+        confirmLabel="Load and restart"
+        onClose={() => setAskPreset(null)}
+        onConfirm={() => {
+          if (askPreset) void sim.loadPreset(askPreset);
+        }}
+      >
+        <p>
+          {askPreset?.epochJdTdb != null
+            ? `Starts from JPL Horizons state vectors at ${tdbCalendar(askPreset.epochJdTdb).slice(0, 10)} TDB, then simulates Newtonian point masses. Mars, the giant planets and Pluto carry system masses that include their moons.`
+            : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
+        </p>
+        <p>
+          Your current run and any changed masses, added planet or removed bodies are discarded.{" "}
+          {days !== null && days > 0
+            ? `The current ${daysText(days)} simulated days are lost and the run restarts at day 0, paused.`
             : "The run restarts at day 0, paused."}
         </p>
       </ConfirmDialog>

@@ -43,7 +43,7 @@ export async function runUiStateTests({ browser, url, step }) {
   const ready = (page) => page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });
   const button = (page, name) => page.getByRole("button", { name });
   const days = async (page) =>
-    Number((await page.locator(".clock-days .num").innerText()).replaceAll(",", ""));
+    Number((await page.locator(".clock-days > .num").innerText()).replaceAll(",", ""));
   const focusId = (page) =>
     page.evaluate(() => `${document.activeElement?.tagName}#${document.activeElement?.id ?? ""}`);
   const lastSent = (page, type) =>
@@ -316,6 +316,52 @@ export async function runUiStateTests({ browser, url, step }) {
         const sent = await lastSent(page, "setMass");
         assert(sent?.massKg === 2 * earthKg, `sent ${sent?.massKg}, expected ${2 * earthKg}`);
         await page.waitForFunction(() => document.activeElement?.id === "mass-trigger");
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "v1.2 presets: load the Solar System, date shows 2026-01-01, play, reset",
+    async () => {
+      const { context, page } = await open();
+      try {
+        await page.goto(url);
+        await ready(page);
+        await page.getByRole("radio", { name: /Solar System/ }).click({ force: true });
+        await page.getByRole("dialog").waitFor();
+        await button(page, "Load and restart").click();
+        const bodies = page.getByRole("group", { name: /^Bodies$/ }).getByRole("radio");
+        await page.waitForFunction(
+          () => document.querySelectorAll('.picker input[type="radio"]').length === 11,
+        );
+        assert((await bodies.count()) === 11, `listed ${await bodies.count()} bodies`);
+        await page.locator("#body-Pluto").waitFor();
+        const date = page.locator(".clock-date");
+        assert(/2026-01-01 00:00 TDB/.test(await date.innerText()), await date.innerText());
+        assert(
+          await page.getByText(/JPL Horizons DE441 vectors at 2026-01-01 TDB/).isVisible(),
+          "epoch label missing",
+        );
+        await page.waitForFunction(() => document.activeElement?.id === "body-heading");
+        await page.locator("#body-Jupiter").check();
+        assert(await page.getByText("System mass", { exact: true }).isVisible(), "no system tag");
+        await page.locator("#play-button").click();
+        await page.getByRole("button", { name: /Pause$/ }).waitFor();
+        await page.waitForTimeout(1000);
+        await page.locator("#play-button").click();
+        await page.getByRole("button", { name: /Play$/ }).waitFor();
+        assert((await days(page)) > 0, "no simulated time elapsed");
+        assert(!/2026-01-01 00:00/.test(await date.innerText()), "date did not advance");
+        await button(page, /^Reset to catalog system/).click();
+        if (await page.getByRole("dialog").isVisible())
+          await button(page, "Reset and restart").click();
+        await page.waitForFunction(() =>
+          /^0\.0$/.test(document.querySelector(".clock-days > .num")?.textContent ?? ""),
+        );
+        assert((await bodies.count()) === 11, "reset left the Solar System preset");
+        assert(/2026-01-01 00:00 TDB/.test(await date.innerText()), "date not back at epoch");
       } finally {
         await context.close();
       }

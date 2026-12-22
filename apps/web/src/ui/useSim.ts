@@ -9,11 +9,11 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Snapshot } from "../model";
 import { createSimClient } from "../sim/client";
-import type { Command, FailureCode, Limits, Rate, WorkerEvent } from "../sim/protocol";
+import type { Command, FailureCode, Limits, Preset, Rate, WorkerEvent } from "../sim/protocol";
 import { daysText, elapsedDays } from "./format";
 
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
-export type EditKind = "reset" | "setMass" | "addPlanet" | "removeBody";
+export type EditKind = "reset" | "setMass" | "addPlanet" | "removeBody" | "loadPreset";
 export type EditResult = { ok: true } | { ok: false; code: FailureCode; message: string };
 /** `acked` is set by `edit ok`; the edit completes only when the following snapshot lands. */
 export type PendingEdit = { id: number; kind: EditKind; subject: string; acked: boolean };
@@ -23,6 +23,7 @@ export type SimState = {
   phase: Phase;
   snapshot: Snapshot | null;
   limits: Limits | null;
+  presets: readonly Preset[];
   /** Rate confirmed by the worker's latest snapshot. */
   rate: Rate;
   /** Rate the user chose that no snapshot has confirmed yet (e.g. changed while paused). */
@@ -51,6 +52,7 @@ const initialState: SimState = {
   phase: "loading",
   snapshot: null,
   limits: null,
+  presets: [],
   rate: 5,
   pendingRate: null,
   halt: null,
@@ -75,6 +77,8 @@ function editSuccessText(edit: PendingEdit): string {
       return "Nova added. Run restarted at day 0, paused.";
     case "removeBody":
       return `${edit.subject} removed. Run restarted at day 0, paused.`;
+    case "loadPreset":
+      return `${edit.subject} loaded. Run restarted at day 0, paused.`;
   }
 }
 
@@ -98,7 +102,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       pending: null,
       transport: null,
       completed: { id: edit.id, kind: edit.kind, subject: edit.subject },
-      customized: edit.kind !== "reset",
+      // A freshly loaded preset is its own default; Reset restores the current preset.
+      customized: edit.kind !== "reset" && edit.kind !== "loadPreset",
       announcement: announce(state, editSuccessText(edit)),
     };
   }
@@ -139,6 +144,7 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
       return {
         ...state,
         limits: e.limits,
+        presets: e.presets,
         phase: "loading",
         halt: null,
         pending: null,
@@ -340,6 +346,11 @@ export function useSim() {
     addPlanet: useCallback(
       (orbitM: number, massKg: number) =>
         edit("addPlanet", "Nova", (id) => ({ type: "addPlanet", id, orbitM, massKg })),
+      [edit],
+    ),
+    loadPreset: useCallback(
+      (preset: Preset) =>
+        edit("loadPreset", preset.name, (id) => ({ type: "loadPreset", id, preset: preset.id })),
       [edit],
     ),
     removeBody: useCallback(

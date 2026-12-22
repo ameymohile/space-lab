@@ -12,6 +12,7 @@ import {
   isNum,
   MAX_NUMBER_INPUT,
   parseDecimal,
+  SYSTEM_MASS_BODIES,
 } from "./format";
 import type { EditResult } from "./useSim";
 
@@ -49,6 +50,21 @@ function massLimits(body: Body, limits: Limits): [number, number] {
     : [limits.addMassMinKg, limits.addMassMaxKg];
 }
 
+/** What a mass edit does to the rest of the run, said before it is applied. */
+function massNote(body: Body, epoch: boolean): string {
+  const radius = body.generated
+    ? "Nova's radius follows Earth's bulk density, so it changes with the mass."
+    : "The radius stays fixed.";
+  const system =
+    epoch && !body.generated && SYSTEM_MASS_BODIES.has(body.name)
+      ? ` This is a system mass, so the edit scales ${body.name} and its moons together.`
+      : "";
+  const orbits = epoch
+    ? "The observed starting positions and velocities are kept and not recalculated, so orbits respond to the new mass from day 0."
+    : "Every orbit is rebuilt as an idealized circle at its starting distance, so starting speeds are recalculated.";
+  return `${radius}${system} ${orbits}`;
+}
+
 export function closedDraft(body: Body): MassDraft {
   return { open: false, text: draftText(body.massKg), exact: body.massKg, error: null };
 }
@@ -64,11 +80,13 @@ export function MassEditor({
   onCancel,
   onApply,
   announce,
+  epoch,
 }: {
   body: Body;
   index: number;
   limits: Limits;
   gate: Gate;
+  epoch: boolean;
   draft: MassDraft;
   onDraft: (draft: MassDraft) => void;
   onCancel: () => void;
@@ -187,8 +205,7 @@ export function MassEditor({
         </fieldset>
       )}
       <p id={`${uid}-note`} className="hint">
-        {body.generated ? "" : "The radius stays fixed. "}Every orbit is rebuilt as an idealized
-        circle at its starting distance, so starting speeds are recalculated. {lossText(gate.days)}
+        {massNote(body, epoch)} {lossText(gate.days)}
       </p>
       <div className="form-actions">
         <button type="submit" className="btn btn-primary" disabled={disabled}>
@@ -278,7 +295,9 @@ export function NovaPanel({
   onAdd,
   onSelectNova,
   announce,
+  epoch,
 }: {
+  epoch: boolean;
   bodies: readonly Body[];
   limits: Limits;
   earthKg: number | null;
@@ -329,9 +348,11 @@ export function NovaPanel({
         Add a planet <Tag kind="Generated" />
       </h3>
       <p className="hint">
-        You can add one generated planet, Nova. It starts on an idealized circular orbit at a
-        synthetic phase. This lab keeps to one added planet so every run stays small enough to
-        compare.
+        {`You can add one generated planet, Nova. It starts on an idealized circular orbit ${
+          epoch
+            ? "around the Sun in the reference plane, not from observations"
+            : "at a synthetic phase"
+        }. Its radius follows Earth's bulk density. This lab keeps to one added planet so every run stays small enough to compare.`}
       </p>
       {hasNova ? (
         <>

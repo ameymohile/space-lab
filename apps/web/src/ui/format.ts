@@ -155,3 +155,36 @@ export function inRange(v: number, min: number, max: number): boolean {
 export function clampRoundoff(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
+
+/** Julian date of the Unix epoch, 1970-01-01T00:00. */
+const JD_UNIX_EPOCH = 2440587.5;
+
+/**
+ * Calendar date and time of a TDB Julian date, as "2026-01-01 00:00 TDB". This is calendar
+ * arithmetic on the TDB time scale itself (no conversion to UTC), so it is labelled TDB.
+ */
+export function tdbCalendar(jdTdb: number | null | undefined): string {
+  if (!isNum(jdTdb)) return DASH;
+  const d = new Date(Math.round((jdTdb - JD_UNIX_EPOCH) * 86_400_000));
+  if (Number.isNaN(d.getTime())) return DASH;
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} TDB`;
+}
+
+/** Date of the run's current instant for an epoch preset: epoch plus elapsed simulated time. */
+export function runDateJd(
+  epochJdTdb: number | null | undefined,
+  elapsedS: number | null | undefined,
+) {
+  return isNum(epochJdTdb) && isNum(elapsedS) ? epochJdTdb + elapsedS / SECONDS_PER_DAY : null;
+}
+
+/** Bodies whose Horizons preset value is a whole-system GM (docs/DATA_SOURCES.md). */
+export const SYSTEM_MASS_BODIES: ReadonlySet<string> = new Set([
+  "Mars",
+  "Jupiter",
+  "Saturn",
+  "Uranus",
+  "Neptune",
+  "Pluto",
+]);

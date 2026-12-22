@@ -1,5 +1,5 @@
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
-import { daysText, elapsedDays } from "./format";
+import { daysText, elapsedDays, runDateJd, tdbCalendar } from "./format";
 import type { Transport as Pending, Phase } from "./useSim";
 
 export const PLAY_BUTTON_ID = "play-button";
@@ -7,6 +7,8 @@ export const PLAY_BUTTON_ID = "play-button";
 type Props = {
   phase: Phase;
   elapsedS: number | null;
+  /** TDB Julian date at t = 0 for epoch presets; null for idealized starts. */
+  epochJdTdb: number | null;
   rate: Rate;
   transport: Pending;
   busy: boolean;
@@ -30,6 +32,7 @@ const STATE_TEXT: Record<Phase, string> = {
 export function Transport({
   phase,
   elapsedS,
+  epochJdTdb,
   rate,
   transport,
   busy,
@@ -58,7 +61,7 @@ export function Transport({
       ? "Available once the engine is running."
       : running || transport === "play"
         ? "Pause to reset."
-        : "Restarts at day 0 with catalog masses.";
+        : "Restarts this system at day 0 with its default values.";
   // While the worker confirms Play or Pause the button stays focusable but inert (aria-disabled),
   // so keyboard focus is not dropped and a second press cannot race the first.
   const waiting = transport !== null;
@@ -89,6 +92,15 @@ export function Transport({
           <span className="clock-state">{STATE_TEXT[phase]}</span>
           <span className="clock-days">
             <span className="num">{daysText(elapsedDays(elapsedS))}</span> simulated days
+            <span className="sub clock-date">
+              {epochJdTdb === null ? (
+                "No calendar date (synthetic starting phases)"
+              ) : (
+                <>
+                  Date <span className="num">{tdbCalendar(runDateJd(epochJdTdb, elapsedS))}</span>
+                </>
+              )}
+            </span>
             {stale && <span className="sub">Last values received, now stale</span>}
           </span>
         </p>

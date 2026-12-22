@@ -1,7 +1,15 @@
 import type { Body, Snapshot } from "../model";
 import { Sci, Tag } from "./bits";
 import { FieldHelp } from "./FieldHelp";
-import { AU_M, distanceBetween, fixed, isNum, norm, significant } from "./format";
+import {
+  AU_M,
+  distanceBetween,
+  fixed,
+  isNum,
+  norm,
+  SYSTEM_MASS_BODIES,
+  significant,
+} from "./format";
 
 const FRAME = "Barycentric inertial frame, origin at the starting barycenter";
 
@@ -11,12 +19,16 @@ export function Readout({
   bodies,
   earthKg,
   sunKg,
+  epoch,
 }: {
   body: Body;
   bodies: readonly Body[];
   earthKg: number | null;
   sunKg: number | null;
+  /** True for an epoch preset (observed initial vectors), false for idealized starts. */
+  epoch: boolean;
 }) {
+  const systemMass = epoch && !body.generated && SYSTEM_MASS_BODIES.has(body.name);
   const sun = bodies.find((b) => b.name === "Sun");
   const isSun = body === sun;
   const fromSun = sun && !isSun ? distanceBetween(body.positionM, sun.positionM) : null;
@@ -39,6 +51,7 @@ export function Readout({
                   : "Derived from JPL GM and G"
             }
           />
+          {systemMass && <Tag kind="System mass" />}
           <FieldHelp field="mass" label="mass" />
         </dt>
         <dd>
@@ -46,6 +59,11 @@ export function Readout({
           <span className="sub">
             <span className="num">{significant(relative.value, 4, true)}</span> {relative.unit}
           </span>
+          {systemMass && (
+            <span className="sub">
+              System mass: the total for {body.name} and its moons, placed at {body.name}'s center.
+            </span>
+          )}
           {edited && (
             <span className="sub">
               Catalog: <Sci value={body.catalogMassKg} unit="kg" /> (derived from JPL GM and G)
@@ -62,7 +80,9 @@ export function Readout({
         <dd>
           <span className="num">{fixed(body.radiusM / 1000, 0)}</span> km
           <span className="sub">
-            {body.generated ? "Set when Nova was added." : "Fixed. Mass edits do not change it."}
+            {body.generated
+              ? "From Earth's bulk density, so it changes with Nova's mass."
+              : "Fixed. Mass edits do not change it."}
           </span>
         </dd>
       </div>
@@ -70,7 +90,8 @@ export function Readout({
       {!isSun && (
         <div className="fact">
           <dt>
-            Starting orbit radius <Tag kind="Idealized" />
+            {epoch ? "Starting distance from the Sun" : "Starting orbit radius"}{" "}
+            <Tag kind={epoch && !body.generated ? "Observed (JPL Horizons)" : "Idealized"} />
             <FieldHelp field="distanceFromSun" label="starting orbit radius" />
           </dt>
           <dd>
@@ -78,8 +99,10 @@ export function Readout({
             <span className="sub">
               <span className="num">{fixed(body.orbitM / 1000, 0)}</span> km.{" "}
               {body.generated
-                ? "Chosen when Nova was added."
-                : "Catalog semi-major axis, used as a circular orbit."}
+                ? "Chosen when Nova was added, on an idealized circular orbit."
+                : epoch
+                  ? "At the epoch, from JPL Horizons state vectors."
+                  : "Catalog semi-major axis, used as a circular orbit."}
             </span>
           </dd>
         </div>

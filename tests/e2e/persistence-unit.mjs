@@ -236,6 +236,38 @@ test("limits: 80 code points, 64 edits, no holes or extra array keys", () => {
   invalid({ ...base, edits: Object.assign([], { extra: 1 }) });
 });
 
+test("displayed-name safety (SECURITY-0087 L1): bidi controls, separators, blank names", async () => {
+  const controls = [
+    ..."\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069\u2028\u2029",
+  ];
+  assert.equal(controls.length, 14);
+  for (const c of controls) {
+    invalid({ ...base, name: `Homework ${c}txt.exe` }, /text-direction control or line break/);
+  }
+  for (const blank of ["\u200B", "\u200B \u2060", "\u{E0041}\u{E0042}", "\u00AD", "\u2061\u200D"]) {
+    invalid({ ...base, name: blank }, /no visible characters/);
+  }
+  // Right-to-left scripts, ZWJ emoji and a ZWNJ inside a word stay valid.
+  for (const name of ["مدار الأرض", "כוכב לכת", "👩‍🚀 crew", "می\u200Cخواهم"]) {
+    assert.ok(parseScenario({ ...base, name }).ok, name);
+  }
+  // The SECURITY-0087 reproduction is refused on import with a readable reason.
+  const file = JSON.stringify({ ...base, name: "Homework \u202Etxt.exe" });
+  const imported = await importScenario(new File([file], "x.json"));
+  assert.equal(imported.ok, false);
+  assert.match(imported.message, /^The scenario name contains a text-direction control/);
+  // Body names in edits follow the same rule, and quoted text never carries a raw control.
+  const message = invalid({ ...base, edits: [{ ...mass, name: "\u202Eevil" }] });
+  assert.match(message, /^Edit 1 names a body that contains a text-direction control/);
+  const quoted = invalid({ ...base, edits: [{ ...mass, name: "Sun\u200B\u0085" }] });
+  assert.match(quoted, /"Sun\\u\{200B\}\\u\{85\}", which is not in the system/);
+  const key = invalid({ ...base, "a\u2067b": 1 });
+  assert.match(key, /"a\\u\{2067\}b"/);
+  for (const text of [message, quoted, key]) {
+    assert.doesNotMatch(text, /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u, JSON.stringify(text));
+  }
+});
+
 test("file input: cap before reading, lying sizes, deep nesting, bad UTF-8, non-JSON", async () => {
   const json = JSON.stringify({ ...base, name: "🌍" });
   const padding = " ".repeat(65536 - Buffer.byteLength(json));
@@ -399,7 +431,10 @@ class FakeTransaction {
         ),
       delete: (key) =>
         op(true, () => {
-          this.rows.delete(key);
+          // IndexedDB compares array keys by value, not identity.
+          const same = (k) =>
+            k === key || (Array.isArray(k) && JSON.stringify(k) === JSON.stringify(key));
+          for (const k of [...this.rows.keys()]) if (same(k)) this.rows.delete(k);
         }),
     };
   }
@@ -835,7 +870,6 @@ test("store validates writes and ids, and survives unreadable rows", async () =>
   idb.seed({ id: 8, scenario: { ...base, name: 42 } });
   idb.seed({ id: 9, nope: true });
   idb.seed({ id: AUTOSAVE_KEY, scenario: { ...base, edits: [remove("Sun")] } });
-  idb.seed({ id: "stray", scenario: base });
   const { saved, unreadable } = await store.list();
   assert.deepEqual(
     saved.map((s) => s.id),
@@ -853,6 +887,52 @@ test("store validates writes and ids, and survives unreadable rows", async () =>
     (await store.list()).unreadable.map((u) => u.id),
     [7, 9],
   );
+});
+
+test("store lists rows under odd keys as unreadable and deletes them (SECURITY-0087 L4)", async () => {
+  const idb = new FakeIndexedDB();
+  const store = createIndexedDbStore(() => idb);
+  const good = await store.put(base);
+  await store.saveAutosave({ ...base, name: "Recovery" });
+  idb.seed({ id: "hidden-string-key", scenario: base });
+  idb.seed({ id: 1.5, scenario: base });
+  idb.seed({ id: [1], scenario: base });
+  idb.seed({ id: "\u202Espoof", scenario: base });
+  const listed = await store.list();
+  assert.deepEqual(
+    listed.saved.map((s) => s.id),
+    [good],
+  );
+  const odd = listed.unreadable.map((u) => u.id);
+  assert.equal(odd.length, 4, "every odd-key row is listed, the autosave is not");
+  for (const { id, message } of listed.unreadable) {
+    assert.equal(typeof id, "object");
+    assert.match(message, /key Space Lab never uses/);
+    assert.doesNotMatch(id.label, /[\p{Cc}\p{Cf}]/u, "labels are safe to display");
+  }
+  assert.equal(new Set(odd.map((id) => id.token)).size, 4, "tokens are unique");
+  // Numbered in key order (the fake orders keys more loosely than IndexedDB, so compare as a set).
+  assert.deepEqual(odd.map((id) => id.label.replace(/^entry \d /, "")).sort(), [
+    "with a list key",
+    'with key "\\u{202E}spoof"',
+    'with key "hidden-string-key"',
+    "with number key 1.5",
+  ]);
+  assert.deepEqual(
+    odd.map((id) => id.label.split(" ")[1]),
+    ["1", "2", "3", "4"],
+  );
+  // Only handles from list() delete; a forged look-alike is refused.
+  await rejectsWith(store.delete({ label: odd[0].label, token: odd[0].token }), "invalid");
+  for (const id of odd) await store.delete(id);
+  const after = await store.list();
+  assert.deepEqual(after.unreadable, []);
+  assert.deepEqual(
+    after.saved.map((s) => s.id),
+    [good],
+  );
+  assert.equal((await store.getAutosave()).name, "Recovery", "the autosave slot is untouched");
+  assert.equal(idb.connections, 0);
 });
 
 test("store reports success only after commit; an aborted write changes nothing", async () => {

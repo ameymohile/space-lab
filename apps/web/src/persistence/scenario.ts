@@ -129,6 +129,14 @@ const TOP_KEYS = [...HEADER_KEYS, "view"];
 const V1_EDITS = ["setMass", "addPlanet", "removeBody"];
 // C0/C1 controls and unpaired UTF-16 surrogates have no business in a display name.
 const BAD_TEXT = /[\p{Cc}\p{Cs}]/u;
+// scenario-v1 "displayed-name safety" (SECURITY-0087 L1): bidirectional controls and line or
+// paragraph separators can reorder or break the sentences a name is shown in.
+const BIDI_OR_BREAK = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069\p{Zl}\p{Zp}]/u;
+// A name of only whitespace and format characters (U+200B, U+2060, tag characters) shows as
+// blank. Hangul fillers (U+3164, Lo) are letters to Unicode and stay outside the contract rule.
+const BLANK_TEXT = /^[\s\p{Cf}]*$/u;
+// Characters escaped when untrusted text is quoted into a message.
+const UNSAFE_QUOTED = /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/gu;
 
 /** Thrown for invalid input. Its message is a user-readable sentence. */
 export class ScenarioError extends Error {
@@ -139,10 +147,26 @@ function fail(message: string): never {
   throw new ScenarioError(message);
 }
 
-/** Quote untrusted text for an error message: short, escaped, no control characters. */
-function quote(text: string): string {
+/**
+ * Quote untrusted text for an error message: short, escaped, no control characters. Format
+ * characters (bidi controls included) and separators are shown as \u{…} so they cannot reorder
+ * or break the sentence around the quote.
+ */
+export function quote(text: string): string {
   const short = [...text].slice(0, 24).join("");
-  return JSON.stringify(short.length < text.length ? `${short}…` : short);
+  return JSON.stringify(short.length < text.length ? `${short}…` : short).replace(
+    UNSAFE_QUOTED,
+    (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`,
+  );
+}
+
+/** Why a display name breaks the displayed-name safety rule, or null if it is safe. */
+function unsafeName(value: string): string | null {
+  if (BIDI_OR_BREAK.test(value)) {
+    return "contains a text-direction control or line break, which could disguise it";
+  }
+  if (BLANK_TEXT.test(value)) return "has no visible characters";
+  return null;
 }
 
 function isPlainObject(value: unknown): value is object {
@@ -243,6 +267,8 @@ function presentBody(value: unknown, staged: Staged, where: string): string {
   if (value.length > 2 * MAX_BODY_NAME_CHARS || [...value].length > MAX_BODY_NAME_CHARS) {
     fail(`${where} names a body with more than ${MAX_BODY_NAME_CHARS} characters.`);
   }
+  const unsafe = unsafeName(value);
+  if (unsafe) fail(`${where} names a body that ${unsafe}.`);
   if (!staged.bodies.has(value)) {
     fail(`${where} names ${quote(value)}, which is not in the system then.`);
   }
@@ -424,6 +450,8 @@ function readName(value: unknown): string {
   if (typeof value !== "string" || value.length > 2 * MAX_NAME_CHARS) fail(message);
   if (!value.trim() || [...value].length > MAX_NAME_CHARS) fail(message);
   if (BAD_TEXT.test(value)) fail("The scenario name contains control or invalid characters.");
+  const unsafe = unsafeName(value);
+  if (unsafe) fail(`The scenario name ${unsafe}.`);
   return value;
 }
 

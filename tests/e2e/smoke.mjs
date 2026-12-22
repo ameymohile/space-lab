@@ -26,6 +26,7 @@ import { runOverlayTests } from "./overlays.mjs";
 import { runReflowTests } from "./reflow.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runReviewAppFixTests } from "./review-app-fixes.mjs";
+import { runSecurityTests, watchCsp } from "./security.mjs";
 import { runStarsTests } from "./stars.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
@@ -91,6 +92,9 @@ try {
   console.log("e2e smoke: FAIL (launch)");
   process.exit(1);
 }
+
+// TASK-0090: every context created from here on records CSP violations (checked at the end).
+const csp = watchCsp(browser);
 
 const server = await preview({
   root,
@@ -253,6 +257,8 @@ try {
   if (ready) await runUiPerfTests({ browser, url, step }); // TASK-0062 render cost, scroll, focus
   if (ready) await runReviewAppFixTests({ browser, url, step }); // CODEX-APP-M1c #1, #2, #4
   if (ready) await runUndoTests({ browser, url, step, axeSource }); // TASK-0074 undo and redo
+  // TASK-0090: SECURITY-0087 fixes; last, so its CSP check covers the whole run.
+  if (ready) await runSecurityTests({ browser, url, step, csp });
 } finally {
   await browser.close();
   await server.close();

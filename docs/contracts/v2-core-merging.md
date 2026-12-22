@@ -9,3 +9,17 @@ System::step_merging(&mut self) -> Result<Vec<Merge>, Error>
 - After merging, the step is retried from the merged state. A bounded number of merges per step (≤ N−2) is allowed before giving up. The run must keep ≥ 2 bodies. A merge that would leave 1 body returns `Ok` with the merge applied, and every later step returns `InvalidInput` (document this), or choose a better rule and justify it.
 - Fast *receding* pairs that trip the drift guard still return `CloseEncounter`. Merging is only for approaches (relative radial velocity < 0) or actual contact.
 - Atomic: on Err the state is unchanged.
+
+## Proposed v2.1: encounter substepping (TASK-0020, pending orchestrator approval)
+Additive only. `step()`, `step_merging()` and `new()` keep their v1 and v2 behaviour.
+```rust
+pub const MAX_SUBSTEP_DEPTH: u32 = 12;
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepStats { pub substeps: u32, pub min_substep_s: f64 }
+System::with_substeps(bodies: Vec<Body>, step_s: f64) -> Result<Self, Error> // phase guard at h/4096
+System::step_substepped(&mut self) -> Result<(Vec<Merge>, StepStats), Error>
+```
+- Advances exactly h. Wherever a guard trips it recursively bisects the interval into velocity Verlet substeps, down to h/4096. Contact uses the exact straight drift path in place of the gap guard.
+- Merges only on contact at substep resolution: overlap at a substep start, or a touching drift path at h/4096. It then retries that substep. A pair still unresolved at h/4096 returns `CloseEncounter`. A lone remnant drifts to the end of the interval, and later steps return `InvalidInput`. It is atomic.
+- `StepStats.substeps == 1` and the result equals `step()` whenever h passes the guards.
+- Adapter follow-up: expose `step_substepped` and its stats, and budget at most 4096 substeps (8191 trials) per interval in the worker.

@@ -44,6 +44,14 @@ function title(members: readonly Marker[]) {
   return `${names[0]} + ${names.length - 1} more`;
 }
 
+/**
+ * Canvas text scale: the root font size over the 16 px default, so canvas labels follow the
+ * user's text size like the DOM does (WCAG 1.4.4, HCI-M1a F6). Clamped to 1 to 3.
+ */
+export function textScale(rootPx: number) {
+  return Number.isFinite(rootPx) && rootPx > 0 ? Math.min(3, Math.max(1, rootPx / 16)) : 1;
+}
+
 type Box = { left: number; top: number; width: number; height: number };
 function overlaps(a: Box, b: Box) {
   return (
@@ -61,6 +69,7 @@ export function annotate(
   markers: readonly Marker[],
   groups: readonly (readonly Marker[])[],
   selected: number,
+  scale = 1,
 ) {
   ctx.clearRect(0, 0, width, height);
   const bounds = markers.map(({ x, y, radius: r }) => ({
@@ -122,22 +131,24 @@ export function annotate(
     const name = title(members);
     // Moons and small bodies get a lighter, smaller label than planets and stars.
     const weight = active ? 650 : minor ? 400 : 500;
-    const size = (width < 480 ? 12 : 14) - (minor ? 2 : 0);
+    const size = ((width < 480 ? 12 : 14) - (minor ? 2 : 0)) * scale;
     ctx.font = `${weight} ${size}px system-ui`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const w = ctx.measureText(name).width + 12;
+    const w = ctx.measureText(name).width + 12 * scale;
+    // Label box: 22 px tall at default text, growing with the text scale.
+    const lh = 22 * scale;
     const vertical = (dy: number) => ({
       left: Math.max(0, Math.min(width - w, x - w / 2)),
-      top: y + dy * (r + 16) - 11,
+      top: y + dy * (r + 5 + lh / 2) - lh / 2,
       width: w,
-      height: 22,
+      height: lh,
     });
     const side = (dx: number) => ({
       left: x + dx * (r + 6 + w / 2) - w / 2,
-      top: y - 11,
+      top: y - lh / 2,
       width: w,
-      height: 22,
+      height: lh,
     });
     const candidates = [vertical(1), vertical(-1), side(1), side(-1)];
     const box = candidates.find(
@@ -145,7 +156,7 @@ export function annotate(
         b.left >= 0 &&
         b.left + w <= width &&
         b.top > 0 &&
-        b.top + 22 < height &&
+        b.top + lh < height &&
         !bounds.some((a) => overlaps(a, b)),
     );
     if (!box) continue;
@@ -154,9 +165,9 @@ export function annotate(
     ctx.lineWidth = 4;
     ctx.strokeStyle = "#080b12c0";
     ctx.lineJoin = "round";
-    ctx.strokeText(name, box.left + w / 2, box.top + 11);
+    ctx.strokeText(name, box.left + w / 2, box.top + lh / 2);
     ctx.fillStyle = active ? "#ffc36b" : "#e6ebf3";
-    ctx.fillText(name, box.left + w / 2, box.top + 11);
+    ctx.fillText(name, box.left + w / 2, box.top + lh / 2);
   }
   const pick = (x: number, y: number) => {
     const label = labels.find(({ box }) => overlaps(box, { left: x, top: y, width: 1, height: 1 }));

@@ -22,10 +22,10 @@ Totals: **10 fixed, 3 partly fixed, 1 open.**
 | F2 | Field errors not announced | **Fixed** | Mass "lots" announces "Not applied. Enter a number…" and focus stays in the field. An invalid Nova announces both errors and focuses the orbit field. The Library name field repeats the bug (N3). |
 | F3 | Editing below the fold | **Fixed** | "Change starting conditions" sits directly under the body heading. `#mass-trigger` is at y=491 at 1440×900 (`01-ready-1440.png`). |
 | F4 | Comparing needs memory | **Fixed** | "Compare all bodies" is a `<table>` with sortable `aria-sort` headers and row buttons that select the body (`34-compare.png`). |
-| F5 | 320 px: clock and values apart | **Partly fixed** | The transport now shows "Earth: 29.785 km/s, 1.000 AU from the Sun". But the first 640 px screen still holds no orbit: the canvas starts at y=481 and Play at y=941 (N9). |
-| F6 | 200% text: legend covers bodies, canvas text fixed | **Open (worse)** | The legend is now in flow, but the camera dock overlaps it and the orbital view collapses to 6 px (N1). Canvas labels are still a fixed 14/12 px (`labels.ts:125`). |
+| F5 | 320 px: clock and values apart | **Partly fixed** (viewport part fixed in TASK-0040; App part open) | The transport now shows "Earth: 29.785 km/s, 1.000 AU from the Sun". But the first 640 px screen still holds no orbit: the canvas starts at y=481 and Play at y=941 (N9). |
+| F6 | 200% text: legend covers bodies, canvas text fixed | **Fixed (TASK-0040)**, was Open (worse) | The legend is now in flow, but the camera dock overlaps it and the orbital view collapses to 6 px (N1). Canvas labels are still a fixed 14/12 px (`labels.ts:125`). |
 | F7 | Mass editor ignores Escape, loses draft | **Fixed** | Escape closes the editor and focuses the trigger. "1e25" survives Earth → Mars → Earth. |
-| F8 | Tilt mapping ambiguous | **Partly fixed** | The glyphs became "Tilt −" and "Tilt +", but the meaning of 0° and the direction live only in `title` tooltips. Keyboard and touch users can't see them. The visible "View tilt 50°" never says what 0° is. |
+| F8 | Tilt mapping ambiguous | **Fixed (TASK-0040)**, was Partly fixed | The glyphs became "Tilt −" and "Tilt +", but the meaning of 0° and the direction live only in `title` tooltips. Keyboard and touch users can't see them. The visible "View tilt 50°" never says what 0° is. |
 | F9 | Reset button shifts | **Partly fixed** | Reset no longer moves sideways (x=777 both ways). The whole transport now moves 21 px down on Play (N6). |
 | F10 | Rate 5 d/s before load | **Fixed** | No rate is checked on the load-failed screen. |
 | F11 | Picker arrows not spatial | **Fixed** | The picker is one column (all `li` at x=1105). |

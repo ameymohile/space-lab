@@ -19,8 +19,10 @@
   justify-items: center;
   padding: 20px;
 }
-/* Camera and view groups wrap onto a second row on narrow plates. */
+/* Camera and view groups wrap onto a second row on narrow plates. Groups wrap between their
+   parts, never inside a word (.stage sets overflow-wrap: anywhere). */
 .plate-dock {
+  overflow-wrap: normal;
   position: absolute;
   left: 16px;
   right: 16px;
@@ -36,6 +38,9 @@
 .plate-tools {
   pointer-events: auto;
   display: flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  box-sizing: border-box;
   align-items: center;
   margin: 0;
   padding: 0;
@@ -45,7 +50,7 @@
 }
 .plate-tools span {
   color: #f5f1e8;
-  font: 500 12px system-ui;
+  font: 500 0.75rem system-ui;
   font-variant-numeric: tabular-nums;
   width: 48px;
   text-align: center;
@@ -53,13 +58,13 @@
 .plate-tools button {
   display: grid;
   place-content: center;
-  width: 44px;
-  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
   border: 0;
   border-radius: 7px;
   color: inherit;
   background: transparent;
-  font: 400 22px / 1 system-ui;
+  font: 400 1.375rem / 1 system-ui;
   cursor: pointer;
   padding: 0;
 }
@@ -69,6 +74,7 @@
   color: #aab7c9;
 }
 .plate-options button {
+  flex: none;
   width: auto;
   min-width: 44px;
   padding: 0 12px;
@@ -89,16 +95,8 @@
 .plate-options button:last-child {
   border-radius: 0 7px 7px 0;
 }
-.plate-camera button:is(:first-child, :last-child) {
-  font-size: 24px;
-}
-.plate-camera button:nth-child(2) {
-  border-right: 1px solid #697b91;
-  border-radius: 0;
-}
-.plate-camera button:last-child {
-  border-left: 1px solid #697b91;
-  border-radius: 0 7px 7px 0;
+.plate-camera .zoom-step {
+  font-size: 1.5rem;
 }
 /* Pressed: filled amber with dark ink, plus a check mark so state is not color-only. */
 .plate-options button[aria-pressed="true"] {
@@ -237,7 +235,7 @@
   background: #111824;
   border: 1px solid #697b91;
   border-radius: 9px;
-  font: 500 12px / 1.2 system-ui;
+  font: 500 0.75rem / 1.2 system-ui;
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
@@ -274,7 +272,8 @@
   right: 12px;
   box-sizing: border-box;
   width: min(320px, calc(100% - 24px));
-  max-height: calc(100% - 96px);
+  /* Within the view: clear of the dock, and of the legend when the plate is in flow. */
+  max-height: calc(100% - var(--canvas-top, 0px) - var(--dock-h, 72px) - 24px);
   overflow: auto;
   padding: 10px 12px;
   display: grid;
@@ -375,16 +374,41 @@
 .place-actions {
   flex-wrap: wrap;
 }
-/* Tilt: worded steps and a state label wide enough for "View tilt 70°". */
+/* Tilt (F8): worded steps that name their direction, and a state that names what 0° is. */
 .plate-camera .tilt-step {
   width: auto;
   padding: 0 10px;
-  font: 500 0.8125rem / 1 system-ui;
-  white-space: nowrap;
+  font: 500 0.8125rem / 1.1 system-ui;
 }
 .plate-tools .tilt-state {
-  width: 92px;
-  white-space: nowrap;
+  width: auto;
+  padding: 2px 6px;
+  font-size: 0.8125rem;
+  line-height: 1.15;
+}
+/* Second line of the tilt state: what 0 degrees means, so the steps' words have a reference. */
+.plate-tools .tilt-state .tilt-zero {
+  display: block;
+  width: auto;
+  color: #aab7c9;
+  font-size: 0.6875rem;
+}
+/* Zoom and tilt are each kept on one line; the camera group wraps between them. */
+.plate-camera .cam-group {
+  display: flex;
+  align-items: center;
+}
+.plate-camera .cam-group + :is(.cam-group, button) {
+  border-left: 1px solid #697b91;
+  border-radius: 0;
+}
+.plate-camera > button.tilt-step:last-child {
+  border-radius: 0 7px 7px 0;
+}
+.plate-camera .option-label {
+  width: auto;
+  padding: 0 4px 0 12px;
+  color: #aab7c9;
 }
 /* ---------- TASK-0033 science overlays ---------- */
 /* Three checkboxes in the dock. State is the native check mark, not colour. Static: nothing
@@ -397,7 +421,7 @@
   float: left;
   padding: 0 4px 0 12px;
   color: #aab7c9;
-  font: 500 12px system-ui;
+  font: 500 0.75rem system-ui;
 }
 .plate-overlays label {
   display: flex;
@@ -442,6 +466,60 @@
 .legend-lagrange {
   flex: none;
   color: #f5f1e8;
-  font: 600 12px / 1.35 system-ui;
+  font: 600 0.75rem / 1.35 system-ui;
   letter-spacing: 1px;
+}
+
+/* ---------- TASK-0040: narrow or enlarged-text plates in normal flow (HCI-M1b N1, M1a F6) ----------
+   The frame sizes to the plate: the plate fills it, and when the plate is in flow (below) the
+   frame grows with it instead of clipping it to 320 px. These two frame rules belong in
+   styles.css; TASK-0040 in docs/tasks carries the patch that moves them there. */
+.viewport-frame:has(> .orbit-plate) {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .viewport-frame:has(> .orbit-plate) {
+    height: auto;
+    min-height: max(320px, 60vh);
+  }
+}
+.orbit-plate {
+  position: relative;
+  inset: auto;
+  flex: 1 0 auto;
+}
+/* When the frame is narrow for its text (narrow screens, or 200 % text, since container em
+   units follow the computed font size), nothing overlays the view: the canvas comes first with
+   at least 40 % of the viewport height, then the camera dock, then the legend, all in flow.
+   Uses the plate-frame container that styles.css declares on .viewport-frame. Selectors carry
+   an extra class or type so they win over the older TASK-0024 block in styles.css. */
+@container plate-frame (max-width: 48em) {
+  .orbit-plate {
+    display: flex;
+    flex-direction: column;
+  }
+  .orbit-plate > div.plate-view[aria-hidden] {
+    position: relative;
+    order: 1;
+    flex: 1 0 auto;
+    min-height: max(240px, 40vh);
+  }
+  .orbit-plate > div.plate-dock {
+    position: static;
+    order: 2;
+    padding: 12px;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    pointer-events: auto;
+  }
+  .orbit-plate > ul.plate-legend {
+    position: static;
+    order: 3;
+    flex: none;
+    max-width: none;
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
 }

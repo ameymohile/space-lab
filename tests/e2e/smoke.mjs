@@ -13,6 +13,7 @@ import { runAgeTests } from "./age.mjs";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
+import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
@@ -213,6 +214,8 @@ try {
   if (ready) await runAgeTests({ browser, url, step });
   // TASK-0045: HCI-M1b panel findings (preset buttons, focus, announcements, stability).
   if (ready) await runHciUiTests({ browser, url, step });
+  // TASK-0040: viewport HCI-M1b findings (in-flow plate, scaled labels, camera controls).
+  if (ready) await runHciSceneTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

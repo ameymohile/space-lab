@@ -480,3 +480,44 @@ node tests/e2e/perf-experiences.mjs nav --dists=<base>,dist --runs=5 \
 node tests/e2e/perf-experiences.mjs load --dists=<base>,dist --runs=5 \
   --routes=solar,relativity,kerr,stars-life,stars,galaxies,wormhole
 ```
+
+## Click-only lab switching (TASK-0105)
+
+**Hold the click.** TASK-0099's preload needs a hover, focus or touch before the click. A click
+without one (a script's `element.click()`, some assistive-technology activation paths) mounted the
+page before its chunk arrived and showed React's Suspense fallback for at least 300 ms. Now
+`LabsNav` cancels such a click when the lab's chunk has not loaded (`routes.ts` `ready()`), starts
+the load, and changes the hash once it arrives, or after `NAV_HOLD_MS` (1 s) at most, when the
+fallback shows as before. A failed load changes the hash at once, so the page's error boundary
+shows the failure. Clicks with a modifier key, and clicks on a lab already loaded, keep the link's
+default. The old page stays while the chunk loads; focus moves to the new page's h1 and the change
+is announced on arrival, as for any navigation. A later click or a Back press during the hold wins.
+`nav.mjs` checks that a click-only switch shows no fallback (fails on the base) and that a chunk
+slowed to 3 s changes the hash after about 1 s (measured 1012 ms) with the fallback then shown.
+
+Base is 7104c69 (built from 1e601f0, which adds only task files); after is the TASK-0105 build.
+Same probe and machine as TASK-0099 (Apple M4, Chrome 159.0.8154.113 headless, 1440×900),
+builds alternated run by run, 5 runs, all six routes. 1-minute load average 3.69 → 4.11 over the
+click runs and 3.86 → 4.01 over the hover runs (10 cores, shared with four other agents).
+
+### First visit through LabsNav, median of 5 (base → after), ms
+
+| Route | to, click only | back to #/, click only | to, hover 150 ms | back, hover |
+|---|---|---|---|---|
+| #/relativity | **395.6 → 67.2** | **386.6 → 66.0** | 92.6 → 92.7 | 77.5 → 77.1 |
+| #/relativity (Kerr) | **399.5 → 68.3** | **386.1 → 67.9** | 92.7 → 92.7 | 81.0 → 80.3 |
+| #/stars-life | **342.9 → 20.3** | **391.4 → 76.3** | 67.9 → 50.2 | 98.9 → 99.2 |
+| #/stars | **362.0 → 34.8** | **396.3 → 84.2** | 61.2 → 61.5 | 74.7 → 76.3 |
+| #/galaxies | **353.0 → 34.4** | **385.3 → 68.9** | 58.0 → 57.6 | 93.4 → 91.9 |
+| #/wormhole | **368.2 → 49.5** | **393.8 → 70.0** | 75.3 → 74.3 | 97.0 → 96.9 |
+
+Click-only ranges, after (base): to 18.6–82.5 (338.7–400.4), back 61.6–94.4 (362.4–400.3): every
+after run was faster than every base run, on every route, in both directions. Hover runs are
+unchanged (the chunk has loaded by the click, so the link keeps its default). First-load JS gzip
+-9: `LabsNav` 0.85 → 1.00 KB and `App` +0.1 KB, so #/ grows by about 0.25 KB (294.8 → about
+295.1 KB, under the 300 KB line); other chunks unchanged.
+
+```
+node tests/e2e/perf-experiences.mjs nav --nav=click --runs=5 --dists=<base>,dist
+node tests/e2e/perf-experiences.mjs nav --nav=hover --runs=5 --dists=<base>,dist
+```

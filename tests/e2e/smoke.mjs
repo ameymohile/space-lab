@@ -15,6 +15,7 @@ import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runExperimentTests } from "./experiments.mjs";
 import { runFastTimeTests } from "./fast-time.mjs";
+import { runGalaxyTests } from "./galaxies.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
@@ -230,6 +231,7 @@ try {
   // TASK-0047: rates up to 1 Myr/s, achieved rate and its reason.
   if (ready) await runFastTimeTests({ browser, url, step });
   if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav
+  if (loaded) await runGalaxyTests({ browser, url, step, axeSource }); // TASK-0058 galaxies
 } finally {
   await browser.close();
   await server.close();

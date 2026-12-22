@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-// TASK-0052: one navigation across the four experiences, used in every page header.
+// TASK-0052: one navigation across the experiences (TASK-0058 added Galaxy collisions), used in every page header.
 // The patterns mirror the routes in main.tsx (#/stars-life before #/stars); anything else is
 // the solar system lab.
-export type LabId = "solar" | "relativity" | "stellar" | "stars";
+export type LabId = "solar" | "relativity" | "stellar" | "stars" | "galaxies";
 const LABS: readonly { id: LabId; href: string; label: string; pattern: RegExp | null }[] = [
   { id: "solar", href: "#/", label: "Solar system lab", pattern: null },
   {
@@ -14,6 +14,12 @@ const LABS: readonly { id: LabId; href: string; label: string; pattern: RegExp |
   },
   { id: "stellar", href: "#/stars-life", label: "Life of a star", pattern: /^#\/stars-life(\/|$)/ },
   { id: "stars", href: "#/stars", label: "Nearby stars", pattern: /^#\/stars(\/|$)/ },
+  {
+    id: "galaxies",
+    href: "#/galaxies",
+    label: "Galaxy collisions",
+    pattern: /^#\/galaxies(\/|$)/,
+  },
 ];
 const labFor = (hash: string): LabId => LABS.find((l) => l.pattern?.test(hash))?.id ?? "solar";
 

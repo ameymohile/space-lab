@@ -1,4 +1,4 @@
-// TASK-0052: one navigation across the four experiences. Called from smoke.mjs with its browser,
+// TASK-0052: one navigation across the experiences. Called from smoke.mjs with its browser,
 // URL, step() and the axe source. Every page reaches every other by keyboard, aria-current marks
 // the current page, focus lands on the new page's h1, and the change is announced once.
 const LABS = {
@@ -6,23 +6,23 @@ const LABS = {
   relativity: { label: "Black hole lab", hash: "#/relativity", h1: /Black hole up close/ },
   stellar: { label: "Life of a star", hash: "#/stars-life", h1: /Life of a star/ },
   stars: { label: "Nearby stars", hash: "#/stars", h1: /Nearby stars/ },
+  galaxies: { label: "Galaxy collisions", hash: "#/galaxies", h1: /Galaxy collisions/ },
 };
-// Visits every ordered pair of labs exactly once (12 keyboard moves).
-const TOUR = [
-  "solar",
-  "relativity",
-  "stellar",
-  "stars",
-  "solar",
-  "stellar",
-  "relativity",
-  "stars",
-  "stellar",
-  "solar",
-  "stars",
-  "relativity",
-  "solar",
-];
+// Visits every ordered pair of labs exactly once: an Eulerian circuit of the complete directed
+// graph (Hierholzer), starting and ending at the solar lab. Adding a lab extends it automatically.
+function eulerTour(keys) {
+  const unused = new Map(keys.map((k) => [k, keys.filter((o) => o !== k)]));
+  const stack = [keys[0]];
+  const tour = [];
+  while (stack.length > 0) {
+    const top = stack[stack.length - 1];
+    const next = unused.get(top);
+    if (next.length > 0) stack.push(next.shift());
+    else tour.push(stack.pop());
+  }
+  return tour.reverse();
+}
+const TOUR = eulerTour(Object.keys(LABS));
 
 export async function runNavTests({ browser, url, step, axeSource }) {
   const assert = (ok, message) => {
@@ -105,9 +105,11 @@ export async function runNavTests({ browser, url, step, axeSource }) {
             axed.add(to);
           }
         }
-        assert(axed.size === 4, `axe ran on ${[...axed].join(", ")}`);
+        assert(axed.size === Object.keys(LABS).length, `axe ran on ${[...axed].join(", ")}`);
         assert(errors.length === 0, errors.join(" | "));
-        console.log("  nav: 12 keyboard moves, axe clean on all four labs at 1440 px");
+        console.log(
+          `  nav: ${TOUR.length - 1} keyboard moves, axe clean on all ${Object.keys(LABS).length} labs at 1440 px`,
+        );
       } finally {
         await context.close();
       }

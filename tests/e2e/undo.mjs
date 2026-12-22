@@ -3,22 +3,26 @@
 // but the last (scenario-v2 recipe); Redo sends the undone edit again.
 
 // Records commands, and keeps the worker's message handler so a test can deliver an event the
-// UI cannot stage quickly (a contact merge). Same pattern as state-fixes-ui.mjs.
+// UI cannot stage quickly (a contact merge). Same pattern as state-fixes-ui.mjs. `__mangle`
+// rewrites an outgoing command, so a test can make the worker refuse a step for real.
 const INSTRUMENT = () => {
   window.__sent = [];
+  window.__mangle = null;
   window.Worker = class extends Worker {
     set onmessage(fn) {
       window.__deliver = (data) => fn(new MessageEvent("message", { data }));
       super.onmessage = fn;
     }
     postMessage(cmd) {
+      if (window.__mangle) cmd = window.__mangle(cmd);
       window.__sent.push(cmd);
       super.postMessage(cmd);
     }
   };
 };
 
-const NOTHING_UNDO = "Nothing to undo since the last reset or system load.";
+const NOTHING_UNDO =
+  "Nothing to undo. Changes are counted from the last Reset or change of starting system.";
 const NOTHING_REDO = "Nothing to redo.";
 const MERGED = /Undo and redo are off: this run includes a collision/;
 const EDIT_TYPES = [
@@ -57,7 +61,7 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
     if (!ok) throw new Error(message);
   };
   const live = (page) => page.locator('.sr-only[aria-live="polite"]').innerText();
-  const waitLive = async (page, pattern) => {
+  const waitLive = async (page, pattern, timeout = 8000) => {
     try {
       await page.waitForFunction(
         (src) =>
@@ -65,6 +69,7 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
             new RegExp(src).test(n.textContent ?? ""),
           ),
         pattern.source,
+        { timeout },
       );
     } catch {
       throw new Error(`live region never said ${pattern}; it says "${await live(page)}"`);
@@ -436,6 +441,175 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
       await context.close();
     }
   });
+
+  const importAndLoad = async (page, recipe) => {
+    await page.locator('.library input[type="file"]').setInputFiles({
+      name: "scenario.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(recipe)),
+    });
+    await button(page, `Load ${recipe.name}`).click();
+    await waitLive(page, new RegExp(`Loaded “${recipe.name}”`), 30_000);
+  };
+  const scenario = (name, preset, edits) => ({
+    schema: "space-lab/scenario",
+    version: 2,
+    name,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    appVersion: "test",
+    preset,
+    edits,
+  });
+
+  await step(
+    "undo (CODEX-0074 M1): a run over 64 changes can undo back under the cap",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        const edits = Array.from({ length: 64 }, (_, k) => ({
+          type: "setMass",
+          name: "Venus",
+          massKg: 4.8e24 + k * 1e21,
+        }));
+        await importAndLoad(page, scenario("Sixty-four", 0, edits));
+        // Wording: a library load's own edits can be undone one by one.
+        assert((await label(undoBtn(page))) === "Undo change Venus's mass", "after a library load");
+        await removeBody(page, "Mercury");
+        await removeBody(page, "Mars");
+        assert(!(await disabled(undoBtn(page))), `66 changes: ${await description(undoBtn(page))}`);
+        assert((await label(undoBtn(page))) === "Undo remove Mars", "Undo label at 66 changes");
+        await page
+          .locator(".library")
+          .getByText(/more than 64 changes/)
+          .first()
+          .waitFor();
+        await clickUndo(page, /Undid: remove Mars\. .* with 65 changes\./);
+        await clickUndo(page, /Undid: remove Mercury\. .* with 64 changes\./);
+        // Back under the cap: autosave writes the 64-edit recipe again.
+        await waitAutosave(page, 0, Array(64).fill("setMass"));
+        assert((await names(page)).includes("Mars"), "Mars not restored");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step("undo (CODEX-0074 L1): two activations in one task start one replay", async () => {
+    const { context, page, errors } = await open();
+    try {
+      await removeBody(page, "Mercury");
+      await removeBody(page, "Venus");
+      await addNova(page);
+      const from = await mark(page);
+      await page.evaluate(() => {
+        const u = document.getElementById("undo-button");
+        u.click();
+        u.click();
+      });
+      await waitLive(page, /Undid: add Nova/);
+      await page.waitForTimeout(500);
+      const sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,removeBody,removeBody", `sent ${sent}`);
+      const bodies = await names(page);
+      assert(bodies.includes("Earth") && !bodies.includes("Nova"), `bodies ${bodies}`);
+      assert((await label(undoBtn(page))) === "Undo remove Venus", "next Undo label");
+      assert((await label(redoBtn(page))) === "Redo add Nova", "Redo label");
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "undo (CODEX-0074 L2): Undo while Play is pending pauses, keeps the stack",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await removeBody(page, "Mercury");
+        await addNova(page);
+        await clickUndo(page, /Undid: add Nova/);
+        const from = await mark(page);
+        await page.evaluate(() => {
+          document.getElementById("play-button").click();
+          document.getElementById("undo-button").click();
+        });
+        await waitLive(page, /Undid: remove Mercury\. .* with 0 changes\.|Could not undo/);
+        const said = await live(page);
+        assert(/Undid: remove Mercury/.test(said), `undo failed: ${said}`);
+        const sent = await page.evaluate((f) => window.__sent.slice(f).map((c) => c.type), from);
+        assert(sent.slice(0, 3).join() === "play,pause,loadPreset", `sent ${sent}`);
+        await button(page, /^\W*play$/i).waitFor();
+        assert((await label(redoBtn(page))) === "Redo remove Mercury", "redo stack dropped");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step("undo (CODEX-0074 L3): focus lands on the picker when undo removes it", async () => {
+    const { context, page, errors } = await open();
+    try {
+      await addNova(page);
+      await page.locator("#body-Nova").focus();
+      await page.keyboard.press("Control+z");
+      await waitLive(page, /Undid: add Nova/);
+      await page.waitForTimeout(200);
+      const where = await page.evaluate(() => {
+        const a = document.activeElement;
+        return { tag: a?.tagName, id: a?.id, checked: a?.checked === true };
+      });
+      assert(
+        where.tag === "INPUT" && where.id.startsWith("body-") && where.checked,
+        `focus on ${where.tag}#${where.id}`,
+      );
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "undo (CODEX-0074 L4, L2): a failed undo or redo is shown in the bar; nothing applied keeps redo",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await removeBody(page, "Mercury");
+        await removeBody(page, "Venus");
+        await clickUndo(page, /Undid: remove Venus/);
+        // A refused preset load: nothing applied, the run and the log are unchanged.
+        await page.evaluate(() => {
+          window.__mangle = (c) => (c.type === "loadPreset" ? { ...c, preset: 99 } : c);
+        });
+        await clickUndo(page, /Could not undo remove Mercury/);
+        await page.evaluate(() => {
+          window.__mangle = null;
+        });
+        const error = page.locator(".undo-bar .undo-error");
+        await error.getByText(/Could not undo remove Mercury/).waitFor();
+        assert(await error.isVisible(), "undo failure not visible");
+        assert((await label(redoBtn(page))) === "Redo remove Venus", "redo stack dropped");
+        // A refused redo is shown too.
+        await page.evaluate(() => {
+          window.__mangle = (c) => (c.type === "removeBody" ? { ...c, index: 99 } : c);
+        });
+        await redoBtn(page).click();
+        await waitLive(page, /Could not redo remove Venus/);
+        await page.evaluate(() => {
+          window.__mangle = null;
+        });
+        await error.getByText(/Could not redo remove Venus/).waitFor();
+        // The next successful change clears it.
+        await redoBtn(page).click();
+        await waitLive(page, /Redid: remove Venus/);
+        assert((await error.count()) === 0, "failure text left after a successful redo");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
 
   await step("undo: axe-core finds no serious or critical violations", async () => {
     const { context, page, errors } = await open();

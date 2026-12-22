@@ -139,7 +139,7 @@ test("catalogue schema: valid, sourced, finite, unique, within 5 pc", () => {
     }
   }
   for (const s of Object.values(cat.sources)) assert.ok(s.licence.length > 0);
-  assert.match(cat.sources["gaia-dr3"].licence, /CC BY-SA 3\.0 IGO/);
+  assert.match(cat.sources["gaia-dr3"].licence, /CC BY-NC 3\.0 IGO/);
   // Brown dwarfs are present and marked as such.
   assert.ok(cat.rows.filter((r) => r.kind === "brown dwarf").length >= 4);
 });

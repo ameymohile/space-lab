@@ -6,6 +6,7 @@ export type Marker = {
   radius: number;
   massKg: number;
   generated: boolean;
+  minor: boolean; // moon or small body (wasm-v1.3 kind): lighter, smaller label
 };
 
 /** Markers closer than this (or inside the larger marker) share one label. */
@@ -114,12 +115,15 @@ export function annotate(
       Number(b.some((m) => m.index === selected)) - Number(a.some((m) => m.index === selected)),
   );
   for (const members of ordered) {
-    const { x, y, index, radius } = members[0] as Marker;
+    const { x, y, index, radius, minor } = members[0] as Marker;
     if (x < 0 || x > width || y < 0 || y > height) continue;
     const active = members.some((m) => m.index === selected);
     const r = radius + (index === selected ? 7 : 0);
     const name = title(members);
-    ctx.font = `${active ? 650 : 500} ${width < 480 ? 12 : 14}px system-ui`;
+    // Moons and small bodies get a lighter, smaller label than planets and stars.
+    const weight = active ? 650 : minor ? 400 : 500;
+    const size = (width < 480 ? 12 : 14) - (minor ? 2 : 0);
+    ctx.font = `${weight} ${size}px system-ui`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const w = ctx.measureText(name).width + 12;

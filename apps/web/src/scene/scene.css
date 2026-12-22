@@ -181,6 +181,21 @@
   border-radius: 2px;
   background: linear-gradient(90deg, #f5f1e800, #f5f1e8);
 }
+.legend-star,
+.legend-hole {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+/* Swatches: a cool-to-warm blackbody ramp, and a dark disc with a bright rim. */
+.legend-star {
+  background: linear-gradient(90deg, #a2bbff, #fff1ea, #ffaa51);
+}
+.legend-hole {
+  background: #000;
+  box-shadow: 0 0 0 1.5px #fff1e0;
+}
 .legend-diamond {
   width: 9px;
   height: 9px;

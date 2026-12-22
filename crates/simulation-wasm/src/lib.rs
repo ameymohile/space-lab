@@ -15,6 +15,7 @@ mod horizons;
 pub mod lab;
 pub mod overlays;
 mod rel;
+mod wormhole;
 
 pub use lab::{Lab, Preset, Status};
 
@@ -369,3 +370,4 @@ mod exports {
 pub use astro::*;
 pub use exports::*;
 pub use rel::*;
+pub use wormhole::*;

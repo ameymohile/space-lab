@@ -1,7 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ViewportProps } from "../model";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import type { Placement, Vec3, ViewportProps } from "../model";
+import type { Aim } from "./aim";
+import { conicPoints } from "./conic";
+import {
+  type Cursor,
+  type Frame,
+  offsetFromDrag,
+  SNAP,
+  type Solution,
+  solve,
+  toPlane,
+} from "./placement";
 import { type Camera, createPlate, type Layers } from "./plate";
 import {
+  AU,
   baseOf,
   extentOf,
   fitAll,
@@ -21,6 +33,30 @@ const TAP_SLOP_PX = 10;
 
 type Status = "ok" | "lost" | "failed";
 
+const au = (m: number) => (m / AU).toFixed(3);
+const kms = (ms: number) => (ms / 1000).toFixed(1);
+const signed = (ms: number) => `${ms >= 0 ? "+" : "\u2212"}${kms(Math.abs(ms))}`;
+const whereText = (c: Cursor, s: Solution) =>
+  `x ${au(c.at[0])} au, y ${au(c.at[1])} au` +
+  (s.hostName ? `, ${au(s.distanceM)} au from ${s.hostName}` : "");
+function velocityText(s: Solution) {
+  const speed = Math.hypot(...s.velocityRel);
+  const rel = s.hostName ? ` relative to ${s.hostName}` : "";
+  if (!s.circ) return `${kms(speed)} km/s${rel}`;
+  if (s.snapped) return `circular, ${kms(speed)} km/s${rel}`;
+  return `${signed(s.along)} km/s prograde, ${signed(s.out)} km/s outward from circular; ${kms(speed)} km/s${rel}`;
+}
+function orbitText(s: Solution) {
+  const c = s.conic;
+  if (!s.hostName) return "No host: free placement, no preview";
+  if (s.inside) return `Inside ${s.hostName}: move the cursor out`;
+  if (!c) return "No preview (radial or invalid state)";
+  const inside = c.periapsisM <= s.hostRadiusM ? `; periapsis inside ${s.hostName}` : "";
+  if (c.bound)
+    return `${c.kind === "circle" ? "circle" : "ellipse"}, e ${c.e.toFixed(3)}, periapsis ${au(c.periapsisM)} au, apoapsis ${au(c.apoapsisM)} au${inside}`;
+  return `escapes (${c.kind}, e ${c.e.toFixed(3)}, periapsis ${au(c.periapsisM)} au)${inside}`;
+}
+
 // Camera changes are applied instantly (no easing), so the view already respects
 // prefers-reduced-motion. There is deliberately no wheel or drag camera control: every camera
 // operation is a button, and page scroll and pinch zoom stay with the browser.
@@ -34,12 +70,108 @@ export function Viewport(props: ViewportProps) {
   const [trails, setTrails] = useState(true);
   const [merged, setMerged] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  // Placement cursor (view state only): set by hover, press-and-drag or the keyboard.
+  const [cursor, setCursor] = useState<Cursor | null>(null);
+  const [said, setSaid] = useState("");
+  const panel = useRef<HTMLDivElement>(null);
+  const { placement } = props;
+  const active = placement !== undefined;
+  const solution = placement && cursor ? solve(props.snapshot.bodies, placement, cursor) : null;
+  const aim = aimOf(cursor, solution, props.snapshot.bodies, camera.span);
   const layers: Layers = { trails };
-  const latest = useRef({ props, camera, layers });
+  const latest = useRef({ props, camera, layers, aim, cursor });
   useLayoutEffect(() => {
-    latest.current = { props, camera, layers: { trails } };
-    plate.current?.draw(props, camera, { trails });
-  }, [props, camera, trails]);
+    latest.current = { props, camera, layers: { trails }, aim, cursor };
+    plate.current?.draw(props, camera, { trails }, aim);
+  }, [props, camera, trails, aim, cursor]);
+
+  // Entering placement starts the cursor half a view radius from the host (or at the view
+  // centre) and focuses the placement panel for the keyboard; leaving it clears the cursor.
+  useEffect(() => {
+    if (!active) {
+      setCursor(null);
+      return;
+    }
+    const { props: p, camera: c } = latest.current;
+    const host = p.placement?.host;
+    const h = host !== null && host !== undefined ? p.snapshot.bodies[host] : undefined;
+    const r = 0.5 * (c.span ?? extentOf(p.snapshot.bodies));
+    const centre = plate.current?.frame()?.centre ?? [0, 0, 0];
+    const at: Vec3 = h?.positionM.every(Number.isFinite)
+      ? [h.positionM[0] + r, h.positionM[1], 0]
+      : [centre[0], centre[1], 0];
+    setCursor({ at, along: 0, out: 0 });
+    setSaid("");
+    panel.current?.focus({ preventScroll: true });
+  }, [active]);
+
+  // Escape also cancels while focus is on nothing in particular (after a click on the plate).
+  useEffect(() => {
+    if (!active) return;
+    function onEscape(e: globalThis.KeyboardEvent) {
+      if (e.key !== "Escape" || document.activeElement !== document.body) return;
+      setSaid("Placement cancelled.");
+      latest.current.props.placement?.onCancel();
+    }
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [active]);
+
+  function commit(p: Placement, c: Cursor, how: string) {
+    const s = solve(latest.current.props.snapshot.bodies, p, c);
+    if (s.inside) {
+      setSaid(`Cannot place inside ${s.hostName}. Move the cursor out.`);
+      return;
+    }
+    setSaid(`Placed ${p.label} at ${whereText(c, s)}${how}; ${velocityText(s)}.`);
+    p.onPlace([c.at[0], c.at[1], 0], s.velocityMS);
+  }
+  const place = useRef(commit);
+  place.current = commit;
+
+  function keys(e: KeyboardEvent<HTMLElement>) {
+    if (!placement || !cursor) return;
+    const onButton = e.target instanceof HTMLButtonElement;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setSaid("Placement cancelled.");
+      placement.onCancel();
+      return;
+    }
+    if (e.key === "Enter" && !onButton) {
+      e.preventDefault();
+      commit(placement, cursor, "");
+      return;
+    }
+    const dir = (
+      { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] } as Record<
+        string,
+        [number, number]
+      >
+    )[e.key];
+    if (!dir || e.altKey || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const bodies = props.snapshot.bodies;
+    let next: Cursor;
+    if (e.shiftKey) {
+      const s = solve(bodies, placement, cursor);
+      // Velocity step: a tenth of the circular speed (outside the snap band), or a tenth of
+      // the drag scale without a host. Up/Down: prograde; Right/Left: outward/inward.
+      const k = s.vc > 0 ? 0.1 * s.vc : s.scale / 10;
+      next = { ...cursor, along: s.along + dir[1] * k, out: s.out + dir[0] * k };
+    } else {
+      // Cursor step: 5 % of the view radius, so it scales with zoom.
+      const d = 0.05 * (camera.span ?? extentOf(bodies));
+      next = { ...cursor, at: [cursor.at[0] + dir[0] * d, cursor.at[1] + dir[1] * d, 0] };
+    }
+    const s = solve(bodies, placement, next);
+    setCursor(next);
+    setSaid(
+      e.shiftKey
+        ? `Velocity ${velocityText(s)}. ${orbitText(s)}.`
+        : `Cursor ${whereText(next, s)}. ${orbitText(s)}.`,
+    );
+  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: generation remounts the canvases.
   useEffect(() => {
@@ -47,7 +179,8 @@ export function Viewport(props: ViewportProps) {
     const names = overlay.current;
     if (!view || !names) return;
     function redraw() {
-      plate.current?.draw(latest.current.props, latest.current.camera, latest.current.layers);
+      const { props: p, camera: c, layers: l, aim: a } = latest.current;
+      plate.current?.draw(p, c, l, a);
     }
     function lost(e: Event) {
       // preventDefault tells the browser we will handle webglcontextrestored.
@@ -58,22 +191,66 @@ export function Viewport(props: ViewportProps) {
       setStatus("ok");
       redraw();
     }
-    let down: { id: number; x: number; y: number } | null = null;
+    let down: { id: number; x: number; y: number; at: Vec3 | null } | null = null;
+    // Placement: the plane point under the pointer, from the last drawn frame.
+    const planeAt = (e: PointerEvent) => {
+      const f: Frame | null | undefined = plate.current?.frame();
+      return f ? toPlane(f, e.offsetX, e.offsetY) : null;
+    };
+    // Press-and-drag: the cursor stays at the press point and the drag sets the velocity
+    // offset. Within the tap slop it is a click, which places on a circular orbit.
+    function dragged(e: PointerEvent, start: NonNullable<typeof down>, p: Placement): Cursor {
+      const at = start.at as Vec3;
+      const length = Math.hypot(e.offsetX - start.x, e.offsetY - start.y);
+      const B = planeAt(e);
+      if (length <= TAP_SLOP_PX || !B) return { at, along: 0, out: 0 };
+      const s = solve(latest.current.props.snapshot.bodies, p, { at, along: 0, out: 0 });
+      return { at, ...offsetFromDrag(s, at, B, length) };
+    }
     function press(e: PointerEvent) {
-      down = e.isPrimary && e.button === 0 ? { id: e.pointerId, x: e.offsetX, y: e.offsetY } : null;
+      down =
+        e.isPrimary && e.button === 0
+          ? { id: e.pointerId, x: e.offsetX, y: e.offsetY, at: null }
+          : null;
+      if (!down || !latest.current.props.placement) return;
+      down.at = planeAt(e);
+      if (!down.at) {
+        down = null;
+        return;
+      }
+      names?.setPointerCapture(e.pointerId);
+      setCursor({ at: down.at, along: 0, out: 0 });
     }
     function release(e: PointerEvent) {
       const start = down;
       down = null;
       if (!start || start.id !== e.pointerId) return;
+      const p = latest.current.props.placement;
+      if (p) {
+        if (!start.at) return;
+        const c = dragged(e, start, p);
+        setCursor(c);
+        place.current(p, c, c.along === 0 && c.out === 0 ? " (click)" : " (drag)");
+        return;
+      }
       if (Math.hypot(e.offsetX - start.x, e.offsetY - start.y) > TAP_SLOP_PX) return;
       const index = plate.current?.pick(e.offsetX, e.offsetY);
       if (index !== undefined) latest.current.props.onSelect(index);
     }
     function cancel() {
+      if (down?.at) setCursor({ at: down.at, along: 0, out: 0 });
       down = null;
     }
     function hover(e: PointerEvent) {
+      const p = latest.current.props.placement;
+      if (p) {
+        if (down?.at && down.id === e.pointerId) setCursor(dragged(e, down, p));
+        else if (!down && e.pointerType !== "touch") {
+          const at = planeAt(e);
+          if (at) setCursor({ at, along: 0, out: 0 });
+        }
+        return;
+      }
       if (e.pointerType !== "mouse" || !names) return;
       names.style.cursor =
         plate.current?.pick(e.offsetX, e.offsetY) === undefined ? "default" : "pointer";
@@ -158,7 +335,7 @@ export function Viewport(props: ViewportProps) {
   const sunOk = snapshot.bodies[origin]?.positionM.every(Number.isFinite) ?? false;
   const centred = follow && sunOk && target?.positionM.every(Number.isFinite) ? target : undefined;
   return (
-    <div className="orbit-plate" key={generation}>
+    <div className={active ? "orbit-plate placing" : "orbit-plate"} key={generation}>
       <div aria-hidden="true">
         <canvas ref={canvas} />
         <canvas ref={overlay} />
@@ -229,6 +406,70 @@ export function Viewport(props: ViewportProps) {
             Restart 3D view
           </button>
         </div>
+      )}
+      <p className="plate-live" role="status" aria-live="polite">
+        {said}
+      </p>
+      {placement && (
+        <section className="plate-place" aria-label={`Place ${placement.label}`} onKeyDown={keys}>
+          <h2>
+            Placing {placement.label}
+            {solution?.hostName ? ` around ${solution.hostName}` : ""}
+          </h2>
+          <p className="place-help" id="place-help">
+            Click: circular orbit. Press and drag: set velocity. Keys: arrows move the cursor,
+            Shift+arrows change velocity (Up/Down prograde, Right/Left outward), Enter places,
+            Escape cancels.
+          </p>
+          {/* The keyboard focus target: arrows go to the cursor, not to page scrolling. */}
+          <div
+            ref={panel}
+            className="place-cursor"
+            role="application"
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: a 2D cursor widget that takes arrow keys (role application).
+            tabIndex={0}
+            aria-roledescription="placement cursor"
+            aria-label={`${placement.label} placement cursor`}
+            aria-describedby="place-help"
+          >
+            {cursor && solution && (
+              <dl className="place-readout">
+                <dt>Cursor</dt>
+                <dd>{whereText(cursor, solution)}</dd>
+                <dt>Velocity</dt>
+                <dd>
+                  {velocityText(solution)}
+                  {solution.circ && solution.snapped && (
+                    <span className="place-circular">
+                      <span aria-hidden="true">✓ </span>Circular
+                    </span>
+                  )}
+                </dd>
+                <dt>Orbit</dt>
+                <dd>Two-body preview (ignores other bodies): {orbitText(solution)}</dd>
+                <dt>Drag</dt>
+                <dd className="place-scale">
+                  <span className="scale-bar" style={{ width: "100px" }} aria-hidden="true" />
+                  {kms(solution.scale)} km/s per 100 px
+                  {solution.circ ? `; snaps to circular within \u00b1${SNAP * 100}%` : ""}
+                </dd>
+              </dl>
+            )}
+          </div>
+          <div className="place-actions">
+            <button
+              type="button"
+              className="plate-action"
+              disabled={!cursor || solution?.inside}
+              onClick={() => cursor && commit(placement, cursor, "")}
+            >
+              Place here
+            </button>
+            <button type="button" className="plate-action" onClick={placement.onCancel}>
+              Cancel
+            </button>
+          </div>
+        </section>
       )}
       <div className="plate-dock">
         <fieldset className="plate-tools plate-camera" aria-label="Camera">
@@ -345,4 +586,43 @@ export function Viewport(props: ViewportProps) {
       </div>
     </div>
   );
+}
+
+// Overlay description of the placement cursor: the conic is sampled out to four view radii
+// (or twice the cursor distance) from the host and moved to absolute metres.
+function aimOf(
+  cursor: Cursor | null,
+  s: Solution | null,
+  bodies: ViewportProps["snapshot"]["bodies"],
+  span: number | null,
+): Aim | null {
+  if (!cursor || !s) return null;
+  let path: Float64Array | null = null;
+  if (s.conic && s.hostPos && !s.inside) {
+    const reach = Math.max(4 * (span ?? extentOf(bodies)), 2 * s.distanceM);
+    path = conicPoints(s.conic, reach);
+    const [hx, hy, hz] = s.hostPos;
+    for (let i = 0; i < path.length; i += 3) {
+      path[i] = (path[i] as number) + hx;
+      path[i + 1] = (path[i + 1] as number) + hy;
+      path[i + 2] = (path[i + 2] as number) + hz;
+    }
+  }
+  const a = s.circ?.along ?? [0, 1, 0];
+  const o = s.circ?.out ?? [1, 0, 0];
+  const moved = s.along !== 0 || s.out !== 0;
+  return {
+    cursor: cursor.at,
+    host: s.hostPos,
+    prograde: s.circ ? [a[0], a[1]] : null,
+    offset: moved
+      ? {
+          x: s.along * a[0] + s.out * o[0],
+          y: s.along * a[1] + s.out * o[1],
+          pxPerMS: 100 / s.scale,
+        }
+      : null,
+    path,
+    snapped: s.circ !== null && s.snapped,
+  };
 }

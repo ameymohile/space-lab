@@ -98,14 +98,14 @@ export async function runCompareTests({ browser, url, step }) {
       try {
         await page.goto(url);
         await ready(page);
-        // Eccentric observed orbits, so the 3-decimal readings visibly change at 60 d/s.
+        // Eccentric observed orbits, so the 3-decimal readings visibly change at 60 days/s.
         await page.getByRole("button", { name: /^Load Solar System/ }).click();
         await page.getByRole("button", { name: "Load and restart" }).click();
         await page.waitForFunction(
           () => document.querySelectorAll('.picker input[type="radio"]').length === 11,
         );
         await openTable(page);
-        await page.getByText("60 d/s").click();
+        await page.getByText("60 days/s", { exact: true }).click();
         const body = table(page).locator("tbody");
         await play(page);
         const seen = [];

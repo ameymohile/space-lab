@@ -7,7 +7,7 @@
 // - a fatal `halted`/`load` makes the retained snapshot stale, settles pending edits and ignores
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
-import type { Snapshot, Vec3 } from "../model";
+import type { RateLimit, Snapshot, Vec3 } from "../model";
 import type { HistoryEntry } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type {
@@ -21,7 +21,7 @@ import type {
   Rate,
   WorkerEvent,
 } from "../sim/protocol";
-import { daysText, elapsedDays } from "./format";
+import { DAYS_PER_YEAR, daysText, elapsedDays, rateLimitText, rateLong } from "./format";
 
 export type Phase = "loading" | "paused" | "running" | "halted" | "load-failed";
 export type EditKind =
@@ -97,7 +97,22 @@ export type SimState = {
   merges: { list: readonly Merge[]; seq: number; latest: readonly Merge[] };
   /** Text for the single polite live region. `seq` lets an identical message be re-announced. */
   announcement: { text: string; seq: number };
+  /** TASK-0047 (worker-v1.7): whether the running clock keeps up with the requested rate. */
+  rateStatus: RateStatus;
 };
+
+/**
+ * `short` starts when the 1 s achieved rate drops below 90% of the request and ends at 95%
+ * (hysteresis, so a rate hovering near the line is not announced over and over). `limit` is the
+ * worker's reason while short. Paused, measuring or freshly changed rates are never short.
+ */
+export type RateStatus = Readonly<{
+  achieved: number | null;
+  short: boolean;
+  limit: RateLimit | null;
+  stepS: number | null;
+}>;
+const IDLE_RATE: RateStatus = { achieved: null, short: false, limit: null, stepS: null };
 
 type Action =
   | { type: "event"; event: WorkerEvent }
@@ -126,6 +141,7 @@ export const initialState: SimState = {
   recipe: { preset: 0, history: [], rev: 0 },
   merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
+  rateStatus: IDLE_RATE,
 };
 
 function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
@@ -153,9 +169,43 @@ export function ageClampedText(code: AgeClamped, star: string): string {
     : `${star}'s age was reset to 0 because its mass is now outside the model's range (0.1 to 100 solar masses).`;
 }
 
-/** "1 simulated day per second", "5 simulated days per second" (HCI-M1b N12). */
+/**
+ * "1 simulated day per second", "5 simulated days per second" (HCI-M1b N12), and from one year
+ * on (TASK-0047) "1 simulated year per second", "10 thousand simulated years per second".
+ */
 export function rateText(rate: number): string {
-  return `${rate} simulated ${rate === 1 ? "day" : "days"} per second`;
+  if (rate < DAYS_PER_YEAR) return `${rate} simulated ${rate === 1 ? "day" : "days"} per second`;
+  return rateLong(rate).replace(/ (years?) per second$/, " simulated $1 per second");
+}
+
+/** Folds one snapshot into the rate status (see RateStatus). */
+export function nextRateStatus(
+  prev: RateStatus,
+  snapshot: Snapshot,
+  running: boolean,
+  rate: number,
+): RateStatus {
+  const stepS = Number.isFinite(snapshot.stepS) ? snapshot.stepS : null;
+  const achieved = running ? (snapshot.achievedDaysPerS ?? null) : null;
+  if (achieved === null) return { achieved: null, short: false, limit: null, stepS };
+  const short = prev.short ? achieved < 0.95 * rate : achieved < 0.9 * rate;
+  return { achieved, short, limit: short ? (snapshot.limit ?? null) : null, stepS };
+}
+
+/** The sentence for a change of rate status, or null when nothing worth saying changed. */
+export function rateStatusText(
+  prev: RateStatus,
+  next: RateStatus,
+  snapshot: Snapshot,
+  rate: number,
+): string | null {
+  if (next.achieved === null) return null;
+  if (next.short && (!prev.short || prev.limit !== next.limit)) {
+    const reason = rateLimitText(next.limit, snapshot.bodies, next.stepS ?? 3600);
+    return `Requested ${rateLong(rate)}, achieving ${rateLong(next.achieved)}${reason ? `, ${reason}` : ""}.`;
+  }
+  if (!next.short && prev.short) return `Now achieving the requested ${rateLong(rate)}.`;
+  return null;
 }
 
 function announce(state: SimState, text: string): SimState["announcement"] {
@@ -209,6 +259,7 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
     snapshot: e.snapshot,
     rate: e.rate,
     pendingRate: state.pendingRate === e.rate ? null : state.pendingRate,
+    rateStatus: nextRateStatus(state.rateStatus, e.snapshot, e.running, e.rate),
   };
 
   // The rebuilt snapshot of an acknowledged edit: commit everything at once.
@@ -251,6 +302,8 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
   const phase: Phase = e.running ? "running" : "paused";
   const settled =
     (state.transport === "play" && e.running) || (state.transport === "pause" && !e.running);
+  // TASK-0047: a shortfall is announced once when it starts, changes reason or ends.
+  const shortfall = rateStatusText(state.rateStatus, next.rateStatus, e.snapshot, e.rate);
   return {
     ...next,
     phase,
@@ -261,7 +314,9 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
         : state.transport === "play" && e.running
           ? // HCI-M1b N12: a rate chosen while Play was pending is the one in effect.
             announce(state, `Running at ${rateText(next.pendingRate ?? e.rate)}.`)
-          : state.announcement,
+          : shortfall
+            ? announce(state, shortfall)
+            : state.announcement,
   };
 }
 
@@ -353,6 +408,8 @@ export function reducer(state: SimState, action: Action): SimState {
       return {
         ...state,
         pendingRate: action.rate === state.rate ? null : action.rate,
+        // The worker measures the new request afresh; the old shortfall no longer applies.
+        rateStatus: IDLE_RATE,
         announcement: announce(state, `Rate set to ${rateText(action.rate)}.`),
       };
     case "editStart":

@@ -13,6 +13,17 @@ import {
   TICK_MS,
 } from "./abi";
 import {
+  achievedDaysPerS,
+  chooseStep,
+  createPace,
+  holdAfterEncounter,
+  limitOf,
+  observe,
+  resetPace,
+  restartMeter,
+  STEP_LADDER_S,
+} from "./pace";
+import {
   type BuilderOption,
   type Command,
   type Limits,
@@ -64,16 +75,34 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   let announce = false;
   /** Set after a step failure; cleared by any successful edit. Play is refused while set. */
   let halt: { code: "encounter" | "numerical"; message: string } | null = null;
+  /** worker-v1.7: the step ladder position, measured speed and the achieved-rate window. */
+  const pace = createPace();
 
   const stopTimer = (): void => {
     if (timer !== null) deps.clearInterval(timer);
     timer = null;
   };
 
-  const sendSnapshot = (snapshot: Snapshot): void => {
+  const sendSnapshot = (base: Snapshot): void => {
+    const now = deps.now();
+    // worker-v1.7: the achieved rate and its limit only describe a running clock.
+    const snapshot: Snapshot = running
+      ? { ...base, achievedDaysPerS: achievedDaysPerS(pace), limit: limitOf(pace, rate, now) }
+      : { ...base, achievedDaysPerS: null, limit: null };
     lastGood = snapshot;
     announce = false;
     deps.post({ type: "snapshot", snapshot, running, rate });
+  };
+
+  /** Moves the engine to the ladder step `index`; on refusal the engine keeps its current h. */
+  const applyStep = (current: Lab, index: number): boolean => {
+    const hS = STEP_LADDER_S[index] as number;
+    const before = current.stepS();
+    if (before === hS) return true;
+    if (!current.setStepS(hS).ok) return false;
+    // The fractional carry is in steps of the old h.
+    carry = (carry * before) / hS;
+    return true;
   };
 
   /** Stops the run and reports a failure, after re-sending the last good state as paused. */
@@ -141,6 +170,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       running = false;
       carry = 0;
       halt = null;
+      resetPace(pace);
       deps.post({ type: "ready", limits: freshLimits, presets: freshPresets, ...builder });
       sendSnapshot(snapshot);
     } catch (err) {
@@ -157,12 +187,28 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
   const tick = (): void => {
     if (!running || lab === null || limits === null) return;
     const now = deps.now();
-    const plan = planTick(carry, rate, limits.stepS, now - lastTick, limits.maxStepsPerCall);
-    lastTick = now;
-    carry = plan.carry;
     const current = lab;
     try {
+      // worker-v1.7: pick h for this frame from the measured cost, then plan whole steps of it.
+      const pairs = ((n) => (n * (n - 1)) / 2)(lastGood?.bodies.length ?? 2);
+      const wanted = chooseStep(pace, rate, pairs, now, TICK_MS);
+      if (!applyStep(current, wanted)) {
+        pace.index = Math.max(0, (STEP_LADDER_S as readonly number[]).indexOf(current.stepS()));
+      }
+      let stepS = current.stepS();
+      const plan = planTick(carry, rate, stepS, now - lastTick);
+      lastTick = now;
+      carry = plan.carry;
       if (plan.steps === 0) {
+        observe(pace, {
+          nowMs: now,
+          ms: 0,
+          work: 0,
+          maxSubsteps: 0,
+          minSubstepS: null,
+          dropped: false,
+          elapsedS: current.elapsedS(),
+        });
         if (announce) report(current);
         return;
       }
@@ -172,16 +218,59 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       const merges: Merge[] = [];
       let remaining = plan.steps;
       let failure: Outcome | null = null;
+      let work = 0;
+      let maxSubsteps = 0;
+      let minSubstepS: number | null = null;
       while (remaining > 0) {
-        const { outcome, taken, merges: found } = current.step(remaining);
+        const {
+          outcome,
+          taken,
+          merges: found,
+        } = current.step(Math.min(remaining, limits.maxStepsPerCall));
         merges.push(...found);
         remaining -= taken;
+        work += current.lastWork() || 0;
+        const sub = current.substeps();
+        maxSubsteps = Math.max(maxSubsteps, sub.max);
+        if (sub.minS !== null) minSubstepS = Math.min(minSubstepS ?? sub.minS, sub.minS);
         if (!outcome.ok) {
+          // worker-v1.7: an unresolvable pass at a large h is retried at the next lower h, which
+          // is then kept for ENCOUNTER_HOLD_MS. Only a failure at 3600 s halts the run.
+          if (outcome.code === "encounter" && pace.index > 0) {
+            const leftS = remaining * stepS + carry * stepS;
+            let index = pace.index;
+            let lowered = false;
+            while (index > 0 && !lowered) {
+              index -= 1;
+              lowered = current.setStepS(STEP_LADDER_S[index] as number).ok;
+            }
+            if (lowered) {
+              holdAfterEncounter(pace, index, deps.now());
+              stepS = current.stepS();
+              remaining = Math.floor(leftS / stepS);
+              carry = leftS / stepS - remaining;
+              if (!current.runnable() || deps.now() - now >= TICK_BUDGET_MS) break;
+              continue;
+            }
+          }
           failure = outcome;
           break;
         }
         if (taken === 0 || !current.runnable() || deps.now() - now >= TICK_BUDGET_MS) break;
       }
+      observe(pace, {
+        nowMs: deps.now(),
+        ms: deps.now() - now,
+        work,
+        maxSubsteps,
+        minSubstepS,
+        // Compute-limited: planned steps were left over, or the tick overran its time budget.
+        dropped:
+          failure === null &&
+          current.runnable() &&
+          (remaining > 0 || deps.now() - now >= TICK_BUDGET_MS),
+        elapsedS: current.elapsedS(),
+      });
       if (merges.length > 0) {
         // worker-v1.5: a merge can clamp or reset an aged star's age (max code over the call).
         const ageClamped = current.ageClamped();
@@ -227,6 +316,7 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
     running = true;
     carry = 0;
     lastTick = deps.now();
+    restartMeter(pace);
     timer = deps.setInterval(tick, TICK_MS);
     try {
       report(lab);
@@ -254,10 +344,12 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
       // The old rate applies up to now; the new rate only from now on. The next tick runs the
       // accrued steps under the usual per-tick cap and announces the new rate once.
       const now = deps.now();
-      carry = accrue(carry, rate, limits.stepS, now - lastTick);
+      carry = accrue(carry, rate, lab?.stepS() ?? limits.stepS, now - lastTick);
       lastTick = now;
       rate = daysPerS;
       announce = true;
+      // worker-v1.7: the achieved rate is measured afresh for the new request.
+      restartMeter(pace);
       return;
     }
     // While paused, always acknowledge with one snapshot, even for the current rate.
@@ -301,6 +393,8 @@ export function createRuntime(deps: RuntimeDeps): Runtime {
         return;
       }
       halt = null;
+      // wasm-v1.10: the rebuilt run starts at the default h, so pacing starts over.
+      resetPace(pace);
       // worker-v1.5: only a mass edit can clamp or reset an aged star's age; 0 is omitted.
       const ageClamped = current.ageClamped();
       deps.post({ type: "edit", id, ok: true, ...(ageClamped ? { ageClamped } : {}) });

@@ -564,3 +564,58 @@ test("TASK-0044 rogue planet: unbound, passes ~1.4 au from the Sun and leaves", 
     `  rogue closest approach ${(closest / AU).toFixed(3)} au; Earth a now ${(named(s, "Earth").derived.semiMajorAxisM / AU).toFixed(5)} au`,
   );
 });
+
+// ---------- wasm-v1.10 / worker-v1.7 fast time (TASK-0047) ----------
+
+test("wasm-v1.10: setStepS changes h without a reset; edits restore 3600 s", async () => {
+  const { lab } = await load();
+  lab.reset();
+  assert.equal(lab.stepS(), 3600);
+  assert.equal(lab.setStepS(10).code, "invalid");
+  assert.equal(lab.setStepS(Number.NaN).code, "invalid");
+  lab.step(2);
+  assert.deepEqual(lab.setStepS(86_400), { ok: true });
+  assert.equal(lab.elapsedS(), 7200);
+  lab.step(3);
+  assert.equal(lab.elapsedS(), 7200 + 3 * 86_400);
+  assert.equal(lab.lastWork(), 3 * 10 * 2, "five bodies, ten pairs, two sweeps per step");
+  assert.equal(lab.snapshot().stepS, 86_400);
+  lab.reset();
+  assert.equal(lab.stepS(), 3600);
+});
+
+test("worker-v1.7: at 1 Myr/s on the real engine the worker climbs above 3600 s and says why", async () => {
+  const { raw } = await load();
+  const events = [];
+  let timer = null;
+  const runtime = createRuntime({
+    load: async () => raw,
+    post: (e) => events.push(e),
+    now: () => performance.now(),
+    setInterval: (fn) => {
+      timer = fn;
+      return 1;
+    },
+    clearInterval: () => {
+      timer = null;
+    },
+  });
+  await runtime.handle({ type: "init" });
+  await runtime.handle({ type: "setRate", daysPerS: 365_250_000 });
+  await runtime.handle({ type: "play" });
+  const end = performance.now() + 2500;
+  while (performance.now() < end && timer) {
+    timer();
+    await new Promise((r) => setTimeout(r, 33));
+  }
+  await runtime.handle({ type: "pause" });
+  const running = events.filter((e) => e.type === "snapshot" && e.running);
+  const last = running.at(-1).snapshot;
+  console.log(
+    `  real engine, preset 0 at 1 Myr/s: h = ${last.stepS} s, achieved ${last.achievedDaysPerS?.toFixed(0)} d/s, limit ${last.limit}`,
+  );
+  assert.ok(last.stepS > 3600, `h stayed at ${last.stepS}`);
+  assert.ok(last.achievedDaysPerS > 0 && last.achievedDaysPerS < 365_250_000);
+  assert.equal(last.limit, "budget");
+  assert.ok(!events.some((e) => e.type === "halted"));
+});

@@ -4,7 +4,7 @@
 
 ## State and evolution
 
-Use a right-handed inertial Cartesian frame with a fixed origin, SI binary64 scalars and no external fields or periodic boundaries. Supply 2–16 positive masses (kg), positive exclusion radii (m), positions (m), velocities (m/s) at elapsed time zero and a fixed positive step h (s). Body order fixes summation order. The browser uses h = 3600 s. Repeat with identical inputs, build, target and step count for reproducibility.
+Use a right-handed inertial Cartesian frame with a fixed origin, SI binary64 scalars and no external fields or periodic boundaries. Supply 2–16 positive masses (kg), positive exclusion radii (m), positions (m), velocities (m/s) at elapsed time zero and a fixed positive step h (s). Body order fixes summation order. The browser uses h = 3600 s by default, and up to 30 days at fast rates (see Fast time below). Repeat with identical inputs, build, target, step sequence and step count for reproducibility.
 
 For each unordered pair let d = xⱼ − xᵢ and r = |d|. Accumulate aᵢ += G mⱼ d/r³ and aⱼ −= G mᵢ d/r³. G = 6.67430 × 10⁻¹¹ m³ kg⁻¹ s⁻² ([JPL, CODATA 2018](https://ssd.jpl.nasa.gov/astro_par.html), uncertainty ±0.00015 in the mantissa). Compute velocity Verlet by two half kicks around a drift.
 
@@ -56,6 +56,48 @@ E₀ here is the small positive hyperbolic energy, about one sixth of the peak k
 A circular Earth–Moon pair at 38,440 km (ten times closer than the Moon) has local phase 0.30 at h and 0.076 at h/4. Every interval takes exactly four 900 s substeps, bit-identical to `step()` at h = 900 s, with peak |ΔE/E₀| = 8.2e-6 over ten revolutions. The five-body inner-system year takes one substep per interval and matches `step()` exactly, so the common case costs nothing extra.
 
 **Cost.** One interval accepts at most 4096 substeps and runs at most 8191 trials, plus one retry per merge (≤ N − 1). Each trial is two O(N²) force sweeps. A two-body binary forced to full depth took 0.56 ms per interval (fixed-step Verlet at h/4096 took 0.35 ms for the same work). A 16-body system with that binary took 6.4 ms per interval. The worker must budget for this when encounters occur.
+
+## Fast time (TASK-0047, wasm-v1.10, worker-v1.7)
+
+**Classification.** Numerical approximation. Larger steps trade accuracy for speed; the diagnostics panel (energy, momentum and angular momentum drift, and the step size) stays authoritative for every run.
+
+The browser offers rates from 1 simulated day per second to 1 million years per second. The worker picks the external step h from the ladder 1 h, 6 h, 1 d, 5 d, 30 d: the smallest h whose planned steps for one ~33 ms frame are predicted to cost at most 8 ms of measured wall time. The prediction uses the measured wall time per trial pair evaluation (`lab_last_work`) and the substeps core needed recently (`lab_last_substeps`, `lab_last_min_substep_s`). If no rung fits, the worker takes the rung that is cheapest per simulated day, the smaller h when two are within 10%. An orbit that forces substeps makes a larger h no cheaper, only less accurate. A tick still stops calling the engine after 25 ms; planned steps it cannot finish are dropped, so the run falls behind wall clock. It never takes longer steps than the chosen h. Changing h does not reset the run, and every edit restarts at h = 3600 s. h = 3600 s is bit-identical to the run before this change (`crates/simulation-wasm/tests/fasttime.rs`).
+
+Every interval still goes through `step_substepped` (above), which bisects the interval to h/4096 wherever a guard trips. At 30 d the finest substep is 633 s, against 0.879 s at 1 h. A pass that needs more than 12 bisections at the chosen h returns ENCOUNTER. The worker then retries the frame at the next lower rung and keeps that h for 10 s of wall time. Only an ENCOUNTER at 3600 s halts the run. The UI says "a close pass needs smaller steps" while this happens.
+
+### Measured energy drift at large h
+
+Native release build, rustc 1.100.1, aarch64-apple-darwin. Peak |ΔE/E₀| sampled every 100 steps. Run `cargo test --release -p simulation-wasm --test fasttime -- --nocapture --include-ignored`.
+
+| System | h | Span | Peak \|ΔE/E₀\| | Max substeps | Test bound |
+|---|---|---|---:|---:|---:|
+| Sun + 4 giants, observed DE441 vectors (preset 1 without the inner planets, Moon, Pluto) | 30 d | 100 yr | 4.809e-5 | 1 | 1e-4 |
+| same | 1 d | 100 yr | 5.408e-8 | 1 | (900× smaller: second order) |
+| same | 30 d | 100,000 yr | 5.517e-5 (final 2.523e-5) | 1 | 1e-4 (ignored test) |
+| Builder Sun + 4 giant templates, circular orbits at J2000 a | 30 d | 100 yr | 1.307e-6 | 1 | 3e-6 |
+| same | 1 d | 100 yr | 1.062e-9 | 1 | |
+| Sun, Mercury–Mars and the Moon, observed vectors | 30 d | 10 yr | 5.304e-6 | 127 (shortest substep 20,250 s) | 1e-4 |
+| same | 1 h | 10 yr | 1.490e-7 | 1 | |
+
+The observed giants' larger drift comes from their real eccentricities (Jupiter's perihelion phase increment is larger than on a circle). The bound stays near 5e-5 over 100,000 years, as expected of a symplectic step with no encounters. That bounds the energy, not the orbital phase, and phase error still accumulates. With the Moon, core splits each 30 d interval into 128 substeps of 5.6 h. The Moon stays bound at about 384,000 km, so the result is a substepped solution, not silent garbage. A grazing two-star pass at 30 d raises ENCOUNTER and keeps the last state, and the same pass resolves at 1 h.
+
+### Measured achieved rates in Chrome
+
+Chrome 159.0.8154.113 (headless) on an Apple-silicon Mac, production build, 3 s per rate, achieved rate = 1 s moving average. Run with `node tests/e2e/fast-time.mjs` after `npm run build`. The numbers depend on the machine; the UI shows the live value.
+
+| Requested | Preset 0 (Sun + 4 inner planets): achieved, h | JPL Horizons (11 bodies incl. Moon): achieved, h | Builder outer (Sun + 4 giants): achieved, h |
+|---|---|---|---|
+| 1 day/s | 1.02 d/s, 1 h | 1.02 d/s, 1 h | 1.02 d/s, 1 h |
+| 60 days/s | 60.0 d/s, 1 h | 60.0 d/s, 1 h | 60.0 d/s, 1 h |
+| 1 yr/s | 1.00 yr/s, 1 h | 1.00 yr/s, 1 h | 1.00 yr/s, 1 h |
+| 10 yr/s | 10.0 yr/s, 1 h | 10.0 yr/s, 1 h | 10.0 yr/s, 1 h |
+| 100 yr/s | 100 yr/s, 6 h | 100 yr/s, 6 h | 100 yr/s, 6 h |
+| 1 kyr/s | 1.0 kyr/s, 1 d | 756 yr/s, 6 h (budget) | 1.0 kyr/s, 1 d |
+| 10 kyr/s | 9.1 kyr/s, 1 d | 750 yr/s, 6 h (budget) | 10.0 kyr/s, 5 d |
+| 100 kyr/s | 9.9 kyr/s, 1 d (budget) | 750 yr/s, 6 h (budget) | 100 kyr/s, 30 d |
+| 1 Myr/s | 8.3 kyr/s, 1 d (budget) | 756 yr/s, 6 h (budget) | 273 kyr/s, 30 d (budget) |
+
+5 and 20 days/s were reached exactly in all three systems. 1 Myr/s is not reached in any system on this machine. The outer planets reach 27%. With Mercury (88 d) a 30 d step needs 32 substeps, so 1 d steps are cheaper. With the Moon (27 d) 6 h steps are cheapest. The transport then shows, for example, "Requested 1 Myr/s, achieving 10 kyr/s, limited by the shortest orbit (Mercury, 88 d)". The shortest orbit is named when its period is under 2π/0.1 × 30 d ≈ 5.2 years, the period below which the phase guard splits a 30 d step. Otherwise the reason is "limited by computing speed". Energy drift at the end of each 3 s measurement stayed below 1e-6 in every case.
 
 ## Regression contract
 

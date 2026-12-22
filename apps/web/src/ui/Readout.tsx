@@ -12,6 +12,7 @@ import {
   SECONDS_PER_DAY,
   SYSTEM_MASS_BODIES,
   significant,
+  stepText,
 } from "./format";
 
 const FRAME = "Barycentric inertial frame, origin at the starting barycenter";
@@ -225,6 +226,18 @@ export function Diagnostics({ snapshot }: { snapshot: Snapshot | null }) {
             <Sci value={snapshot?.angularDrift} />
             <span className="sub">
               |L − L₀| / |L₀|. L is total angular momentum about the origin.
+            </span>
+          </dd>
+        </div>
+        {/* TASK-0047 (worker-v1.7): the external step the latest steps used. */}
+        <div className="fact">
+          <dt>Step size</dt>
+          <dd>
+            <span className="num">{snapshot ? stepText(snapshot.stepS) : "—"}</span>
+            <span className="sub">
+              {snapshot && snapshot.stepS > 3600
+                ? "Larger steps: energy drift grows; see the energy drift above. Close passes are still split into smaller substeps."
+                : "One hour per velocity Verlet step, split into substeps only for close passes."}
             </span>
           </dd>
         </div>

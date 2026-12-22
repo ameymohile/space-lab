@@ -188,3 +188,94 @@ export const SYSTEM_MASS_BODIES: ReadonlySet<string> = new Set([
   "Neptune",
   "Pluto",
 ]);
+
+// ---------- TASK-0047 fast time (worker-v1.7): rates in words ----------
+
+export const DAYS_PER_YEAR = 365.25;
+const RATE_UNITS = [
+  { years: 1e6, short: "Myr/s", long: "million years per second" },
+  { years: 1e3, short: "kyr/s", long: "thousand years per second" },
+  { years: 1, short: "yr/s", long: "years per second" },
+] as const;
+
+/** Rounds to `digits` significant figures and drops trailing zeros ("42", "1.5", "0.31"). */
+function sig(v: number, digits: number): string {
+  return String(Number(v.toPrecision(digits)));
+}
+
+/**
+ * A rate in simulated days per real second, short: "1 day/s", "60 days/s", "1 yr/s", "10 kyr/s",
+ * "1 Myr/s". Below one year per second it stays in days. Two significant figures for measured
+ * values; exact for the offered rates.
+ */
+export function rateShort(daysPerS: number): string {
+  if (!Number.isFinite(daysPerS)) return DASH;
+  const years = daysPerS / DAYS_PER_YEAR;
+  for (const u of RATE_UNITS) {
+    if (years >= u.years * 0.995) return `${sig(years / u.years, 2)} ${u.short}`;
+  }
+  const d = sig(daysPerS, 2);
+  return `${d} ${d === "1" ? "day" : "days"}/s`;
+}
+
+/** The same rate in words for screen readers and announcements: "1 thousand years per second". */
+export function rateLong(daysPerS: number): string {
+  if (!Number.isFinite(daysPerS)) return "an unknown rate";
+  const years = daysPerS / DAYS_PER_YEAR;
+  for (const u of RATE_UNITS) {
+    if (years >= u.years * 0.995) {
+      const n = sig(years / u.years, 2);
+      return u.years === 1 && n === "1" ? "1 year per second" : `${n} ${u.long}`;
+    }
+  }
+  const d = sig(daysPerS, 2);
+  return `${d} ${d === "1" ? "day" : "days"} per second`;
+}
+
+/** A period as "27 d" below two years, else "11.9 yr". */
+export function periodShort(periodS: number): string {
+  const days = periodS / SECONDS_PER_DAY;
+  return days < 2 * DAYS_PER_YEAR ? `${sig(days, 2)} d` : `${sig(days / DAYS_PER_YEAR, 3)} yr`;
+}
+
+/** "1 hour", "6 hours", "1 day", "30 days": the engine's external step h. */
+export function stepText(stepS: number): string {
+  if (!(stepS > 0)) return DASH;
+  if (stepS < SECONDS_PER_DAY) {
+    const h = sig(stepS / 3600, 3);
+    return `${h} ${h === "1" ? "hour" : "hours"}`;
+  }
+  const d = sig(stepS / SECONDS_PER_DAY, 3);
+  return `${d} ${d === "1" ? "day" : "days"}`;
+}
+
+/** Largest step the worker uses (worker-v1.7 ladder top), and core's local phase limit (rad). */
+export const MAX_STEP_S = 30 * SECONDS_PER_DAY;
+const MAX_LOCAL_PHASE = 0.1;
+
+/**
+ * Why the achieved rate falls short, in words (worker-v1.7). "budget": if some orbit is short
+ * enough that the 30-day step must be split into substeps (period below 2π/0.1 x 30 d, about
+ * 5.2 years), the shortest orbit is named; otherwise it is computing speed. "encounter": a close
+ * pass lowered the step. Null when there is no known reason.
+ */
+export function rateLimitText(
+  limit: "budget" | "encounter" | null,
+  bodies: readonly Body[],
+  stepS: number,
+): string | null {
+  if (limit === "encounter") return "a close pass needs smaller steps for a few seconds";
+  if (limit !== "budget") return null;
+  let shortest: Body | null = null;
+  for (const b of bodies) {
+    const p = b.derived.periodS;
+    if (p !== null && p > 0 && (shortest === null || p < (shortest.derived.periodS ?? p))) {
+      shortest = b;
+    }
+  }
+  const limitS = ((2 * Math.PI) / MAX_LOCAL_PHASE) * MAX_STEP_S;
+  if (shortest?.derived.periodS && shortest.derived.periodS < limitS) {
+    return `limited by the shortest orbit (${shortest.name}, ${periodShort(shortest.derived.periodS)})`;
+  }
+  return `limited by computing speed (${bodies.length} bodies at ${stepText(stepS)} steps)`;
+}

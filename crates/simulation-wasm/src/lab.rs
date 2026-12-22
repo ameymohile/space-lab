@@ -29,8 +29,11 @@ impl From<Error> for Status {
 
 /// IAU 2012 Resolution B1 astronomical unit in m.
 pub const AU_M: f64 = 149_597_870_700.0;
-/// Fixed integration step in s.
+/// Default integration step in s (wasm-v1.10 makes it settable).
 pub const STEP_S: f64 = 3600.0;
+/// wasm-v1.10 `lab_set_step_s` range: 60 s to 30 days.
+pub const MIN_STEP_S: f64 = 60.0;
+pub const MAX_STEP_S: f64 = 30.0 * 86_400.0;
 pub const MAX_STEPS_PER_CALL: u32 = 20_000;
 pub const MASS_SCALE_MIN: f64 = 0.1;
 pub const MASS_SCALE_MAX: f64 = 10.0;
@@ -718,6 +721,10 @@ pub struct Lab {
     merges: Vec<MergeRecord>,
     last_substeps: u32,
     last_min_substep_s: f64,
+    /// wasm-v1.10: the external step h of later `step` calls, and the trial
+    /// pair evaluations (upper bound) of the most recent `step` call.
+    step_s: f64,
+    last_work: u64,
     /// wasm-v1.7 `lab_star_age_clamped` of the most recent committed edit or
     /// step call.
     age_outcome: u32,
@@ -808,6 +815,8 @@ impl Lab {
             merges: Vec::new(),
             last_substeps: 0,
             last_min_substep_s: f64::NAN,
+            step_s: STEP_S,
+            last_work: 0,
             age_outcome: AGE_KEPT,
         };
         lab.rebuild(entries)?;
@@ -889,8 +898,42 @@ impl Lab {
         self.merges.clear();
         self.last_substeps = 0;
         self.last_min_substep_s = f64::NAN;
+        // wasm-v1.10: every rebuild from t = 0 starts again at the default h.
+        self.step_s = STEP_S;
+        self.last_work = 0;
         self.age_outcome = AGE_KEPT;
         Ok(())
+    }
+
+    /// wasm-v1.10 `lab_set_step_s`: the external step h for later `step`
+    /// calls, 60 s to 30 days. The run is neither rebuilt nor reset: the
+    /// current state continues at the new h. The new interval must pass the
+    /// substep constructor's guard at h/4096 (ENCOUNTER otherwise, h kept).
+    pub fn set_step_s(&mut self, h_s: f64) -> Result<(), Status> {
+        // NaN fails `contains`, so it is rejected here too.
+        if !(MIN_STEP_S..=MAX_STEP_S).contains(&h_s) {
+            return Err(Status::Invalid);
+        }
+        if let Some(sim) = self.sim.as_mut() {
+            if sim.system.bodies().len() >= 2 {
+                // The core system holds only bodies and h, so this keeps the
+                // state bit for bit and changes nothing else.
+                sim.system = System::with_substeps(sim.system.bodies().to_vec(), h_s)?;
+            }
+        }
+        self.step_s = h_s;
+        Ok(())
+    }
+
+    /// wasm-v1.10 `lab_step_s`.
+    pub fn step_s(&self) -> f64 {
+        self.step_s
+    }
+
+    /// wasm-v1.10 `lab_last_work`: trial pair evaluations (an upper bound,
+    /// as budgeted) used by the most recent `step` call.
+    pub fn last_work(&self) -> f64 {
+        self.last_work as f64
     }
 
     pub fn set_mass(&mut self, index: usize, mass_kg: f64) -> Result<(), Status> {
@@ -1241,6 +1284,7 @@ impl Lab {
         self.merges.clear();
         self.last_substeps = 0;
         self.last_min_substep_s = f64::NAN;
+        self.last_work = 0;
         self.age_outcome = AGE_KEPT;
         if count > MAX_STEPS_PER_CALL {
             return Err(Status::Invalid);
@@ -1261,8 +1305,9 @@ impl Lab {
             // and per merge retry, each over n(n−1)/2 pairs.
             let trials = 4 * u64::from(stats.substeps) - 2 + 2 * events.len() as u64;
             work += n * (n - 1) / 2 * trials;
+            self.last_work = work;
             self.steps_taken += 1;
-            self.elapsed_s += STEP_S;
+            self.elapsed_s += self.step_s;
             self.last_substeps = self.last_substeps.max(stats.substeps);
             self.last_min_substep_s = self.last_min_substep_s.min(stats.min_substep_s);
             for event in events {
@@ -1735,6 +1780,8 @@ mod tests {
             merges: Vec::new(),
             last_substeps: 0,
             last_min_substep_s: f64::NAN,
+            step_s: STEP_S,
+            last_work: 0,
             age_outcome: AGE_KEPT,
         }
     }

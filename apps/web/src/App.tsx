@@ -594,6 +594,7 @@ export function App() {
           resetNeedsConfirm={customized}
           selected={body}
           bodies={bodies}
+          rateStatus={sim.state.rateStatus}
         />
         {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
       </main>

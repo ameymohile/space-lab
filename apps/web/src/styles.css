@@ -1630,3 +1630,110 @@ details[open] > summary::before {
   color: var(--text);
   font: 400 0.875rem var(--sans);
 }
+
+/* ---------- TASK-0047: fast-time rate control (11 rates) and achieved-rate line ---------- */
+/* Same look and states as .seg. Wide: two rows chunked by unit (days, then years), seven
+   columns, so the transport stays two control rows tall. Narrow: a wrapping grid of equal cells
+   (2 columns at 320 px). Cells are 32 px tall (44 px on touch); borders are outlines in 1 px gaps. */
+.rate-options {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(4.5rem, auto));
+  gap: 1px;
+  max-width: 100%;
+  padding: 1px;
+}
+
+.rate-seg {
+  position: relative;
+  display: flex;
+  outline: 1px solid var(--edge);
+}
+
+.rate-seg input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.rate-label {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s1);
+  min-height: 32px;
+  padding: var(--s1) var(--s2);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.rate-seg:hover .rate-label {
+  background: var(--ink);
+}
+
+.rate-seg input:checked + .rate-label {
+  background: var(--accent);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rate-seg input:checked + .rate-label::before {
+  content: "✓";
+}
+
+.rate-seg input:focus-visible + .rate-label {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--ink);
+  position: relative;
+  z-index: 1;
+}
+
+.rate-seg input:disabled + .rate-label {
+  color: var(--text-2);
+  cursor: not-allowed;
+}
+
+.rates:disabled .rate-seg input:checked + .rate-label {
+  background: var(--surface);
+  color: var(--text-2);
+}
+
+@media (pointer: coarse) {
+  .rate-label {
+    min-height: 44px;
+  }
+}
+
+/* The fifth rate (1 yr/s) starts the years row on wide layouts. */
+.rate-options > .rate-seg:nth-child(5) {
+  grid-column: 1;
+}
+
+@media (max-width: 900px) {
+  .rate-options {
+    grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  }
+
+  .rate-options > .rate-seg:nth-child(5) {
+    grid-column: auto;
+  }
+}
+
+/* Last line of the clock; kept to the clock's width so the transport does not widen. */
+.rate-achieved {
+  max-width: 34ch;
+}
+
+.rate-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.rate-short {
+  color: var(--text);
+  border-left: 3px solid var(--focus);
+  padding-left: var(--s2);
+}

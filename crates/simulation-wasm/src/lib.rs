@@ -122,6 +122,23 @@ mod exports {
         edit(|lab| lab.step(count))
     }
 
+    // wasm-v1.10 fast time.
+
+    #[no_mangle]
+    pub extern "C" fn lab_set_step_s(h_s: f64) -> i32 {
+        edit(|lab| lab.set_step_s(h_s))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_step_s() -> f64 {
+        with_lab(f64::NAN, |lab| lab.step_s())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_last_work() -> f64 {
+        with_lab(f64::NAN, |lab| lab.last_work())
+    }
+
     #[no_mangle]
     pub extern "C" fn lab_steps_taken() -> u32 {
         with_lab(0, |lab| lab.steps_taken())

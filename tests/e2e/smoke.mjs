@@ -14,6 +14,7 @@ import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runExperimentTests } from "./experiments.mjs";
+import { runFastTimeTests } from "./fast-time.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
@@ -221,6 +222,8 @@ try {
   if (loaded) await runRelativityTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });
+  // TASK-0047: rates up to 1 Myr/s, achieved rate and its reason.
+  if (ready) await runFastTimeTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

@@ -137,3 +137,75 @@ node tests/e2e/perf.mjs                 # all sections at 1440×900 (about 4 min
 node tests/e2e/perf.mjs play --big      # play at 2560×1440, deviceScaleFactor 2
 node tests/e2e/perf.mjs load --loads=20
 ```
+
+## Panel render cost (TASK-0062)
+
+Same machine, Chrome and setup as above (main route, 16 bodies, every overlay, 60 d/s, 1440×900
+at DPR 1, 10 s window). Base is 76007ca; after is the TASK-0062 commit. `perf.mjs` itself needed
+one fix: TASK-0047 renamed the rate label "60 d/s" to "60 days/s", so the probe could no longer
+start play.
+
+**Method.** Both builds were kept side by side and run alternately (base, after, base, ...), so
+slow phases of the machine hit both. Two sets: 6 + 6 runs while other work ran on the machine,
+then 5 + 5 runs with nothing else running. The second set is the one reported; the first agrees.
+
+| Main thread during play, ms per s (median of 5; runs) | Base | After |
+|---|---|---|
+| Task (all main-thread work) | **146.3** (161.5, 124.6, 184.3, 120.2, 146.3) | **88.7** (78.8, 110.5, 88.7, 83.8, 123.2) |
+| Script | 90.9 | 47.8 |
+| Layout | 16.0 | 10.5 |
+| Long tasks > 50 ms / rAF p95 / draws per s | 0 / 16.7 ms / 30.3 | 0 / 16.7 ms / 30.3 |
+
+The first, busier set: task median 134.1 → 82.3 ms/s, script 83.5 → 44.1. In each of the 5
+alternating rounds, the after run was lower than the base run beside it. The reduction, about 40%
+of main-thread time, is larger than the variance between neighbouring runs. Frame pacing was
+already at 60 fps and stays there.
+
+**What the profile showed.** A CDP CPU profile of 8 s of play on an unminified build, plus a
+MutationObserver that counts DOM changes by inspector section. Base had about 42,500 DOM mutation
+records in 8 s (about 175 per snapshot), and most of them changed nothing on screen. React 19
+re-applies the `name` and `type` attributes of every `<input>` it re-renders (`updateInput`),
+whether or not they changed. Every snapshot re-rendered about 45 inputs: the 16 body radios, 11
+rate radios, 12 experiment prediction radios, the Body size and reference circle controls, the
+Sound and Library inputs and the Nova form. Each re-render cost three attribute writes, and the
+resulting style invalidation is then paid in the plate's `clientWidth` read (forced layout). In
+the profile, `updateProperties` (61 ms in 8 s) was the largest React cost, and component render
+time was led by Compare (9.3 ms, closed), Learn (6.7 ms) and Transport.
+
+**What changed** (`App.tsx`, `ui/`):
+- The snapshot goes into a context (`ui/snapshotContext.ts`). Only leaves that show live values
+  read it: the experiment observations (`Observations`) and the sonifier feed (`SoundFeed`, which
+  renders nothing). The panels around them are memoised.
+- Memoised, with stable props: Experiments and each card (a stable `getSim()` getter replaces the
+  per-render `sim` object, and a gate without the day count), Sound, Learn (compared on the fields
+  that choose its entry), Tour, LabsNav (wrapped in App), the rate radios (`RateOptions`), the
+  body picker (`BodyPicker` takes names; the list keeps its identity while names are unchanged),
+  Body size and reference circles, the starting-system buttons, the section index, `Tag` and
+  `Sci`.
+- Compare builds its table only while open. The sort order lives in the parent, so it survives
+  closing and reopening.
+- Library and the Nova form keep re-rendering, since they show values that change, but their
+  inputs are `StableInput` (a memoised `<input>`) with stable handlers.
+- In App, `gate` is memoised, `select` reads the bodies through a ref, `[]` for no bodies is one
+  constant, and the confirm dialogs read the day count only while open.
+
+After the change, 8 s of play has about 6,100 mutation records. Almost all of them are readout
+text, and 2,200 come from the view's own overlay checkboxes (`scene/Viewport`, outside this task,
+noted for TASK-0063). `tests/e2e/ui-perf.mjs` now fails if 2 s of play re-renders any inspector,
+mode bar or rate input. Base had 7,442 such attribute writes in 2 s with the default system.
+
+Still re-rendered with every snapshot, because they show live values: Transport (clock, rate
+achieved), Readout, DerivedFacts, Diagnostics, Graphs (it samples 4 times a second), Builder's
+"Bodies you added" list, and the mass editor's loss text. The Build forms, mass editor and star
+age inputs re-render while open during a run. They are closed by default, and the run must be
+paused to use them.
+
+**Page scroll at wide widths.** This was a bug, not a design choice. The inspector is a scroll
+container but was not positioned, so its `.sr-only` text (`position: absolute`) was laid out
+against the page, below the inspector's scrolled content. That alone gave the document a
+scrollHeight of 4687–4813 px at 1440×900. `.inspector { position: relative }` fixes it: 900 px at
+1440×900. At wide widths the page now scrolls only when the stage cannot fit (the plate keeps
+its 320 px minimum, for example 1277 px at 1024×768), which is intended. Below 900 px the panels
+stack in one scroll flow, as before.
+
+Reproduce: `node tests/e2e/perf.mjs play` against each build (five times each, alternating).

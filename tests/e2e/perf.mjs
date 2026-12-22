@@ -178,7 +178,8 @@ async function sixteen(page) {
   const overlays = page.getByRole("group", { name: "Overlays", exact: true });
   for (const c of await overlays.getByRole("checkbox").all())
     if (!(await c.isChecked())) await c.check();
-  await page.getByText("60 d/s").click();
+  // TASK-0047 renamed the rate labels ("60 d/s" became "60 days/s").
+  await page.getByText("60 days/s", { exact: true }).click();
   return n;
 }
 

@@ -1,8 +1,17 @@
-import { type ReactNode, useEffect, useId, useRef } from "react";
+import { type ComponentProps, memo, type ReactNode, useEffect, useId, useRef } from "react";
 import { DASH, scientific, superscript } from "./format";
 
-/** Scientific notation that reads correctly to screen readers ("5.972 times ten to the 24"). */
-export function Sci({ value, unit }: { value: number | null | undefined; unit?: string }) {
+/**
+ * Scientific notation that reads correctly to screen readers ("5.972 times ten to the 24").
+ * Memoised (TASK-0062): a value that a snapshot did not change is not formatted again.
+ */
+export const Sci = memo(function Sci({
+  value,
+  unit,
+}: {
+  value: number | null | undefined;
+  unit?: string;
+}) {
   const s = scientific(value);
   if (!s) return <span className="num">{DASH}</span>;
   const suffix = unit ? ` ${unit}` : "";
@@ -25,7 +34,7 @@ export function Sci({ value, unit }: { value: number | null | undefined; unit?: 
       </span>
     </span>
   );
-}
+});
 
 export type Classification =
   | "Measured (JPL/NASA)"
@@ -39,10 +48,19 @@ export type Classification =
   | "Visual exaggeration"
   | "Numerical check";
 
+/**
+ * An input that re-renders only when its own props change (TASK-0062). Panels that re-render with
+ * every snapshot use it with stable handlers: React re-sets the name and type attributes of each
+ * input it re-renders, which costs a style and layout pass.
+ */
+export const StableInput = memo(function StableInput(props: ComponentProps<"input">) {
+  return <input {...props} />;
+});
+
 /** Provenance is carried by text, never by colour alone. */
-export function Tag({ kind }: { kind: Classification }) {
+export const Tag = memo(function Tag({ kind }: { kind: Classification }) {
   return <span className="tag">{kind}</span>;
-}
+});
 
 type ConfirmProps = {
   open: boolean;

@@ -109,6 +109,10 @@ p {
 
 .inspector {
   grid-area: inspector;
+  /* TASK-0062: the containing block of its .sr-only (absolute) text. Without it that text is
+     placed against the page, below the inspector's scrolled content, and made the document
+     itself scroll (4687 px at 1440x900) at widths where only the inspector should. */
+  position: relative;
   overflow-y: auto;
   padding: var(--s4);
   background: var(--surface);

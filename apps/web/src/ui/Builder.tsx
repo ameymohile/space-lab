@@ -73,6 +73,22 @@ export type BuilderProps = {
   announce: (text: string) => void;
 };
 
+/**
+ * CODEX-APP-M1c #1: a form keeps its host by name, so an edit that reorders or removes bodies
+ * cannot retarget it. The name is resolved against the bodies shown now (render) and again at
+ * submit; a host that is gone is said at the field, never skipped silently.
+ */
+const goneText = (name: string) => `${name} is no longer in the system. Choose another host.`;
+
+/** A select's placeholder for a host that is gone, so the select does not show another body. */
+function GoneOption({ name }: { name: string }) {
+  return (
+    <option value={name} disabled>
+      {name} (no longer in the system)
+    </option>
+  );
+}
+
 function lossText(days: number | null): string {
   return isNum(days) && days > 0
     ? `Adding discards the current ${daysText(days)} simulated days and restarts at day 0, paused.`
@@ -288,9 +304,15 @@ function StarForm(p: BuilderProps & { close: () => void }) {
 function CompanionForm(p: BuilderProps & { close: () => void }) {
   const uid = useId();
   const hosts = companionHosts(p.bodies);
-  const [host, setHost] = useState(
-    hosts.includes(p.selected) ? p.selected : (hosts[0] ?? Number.NaN),
+  const nameOf = (i: number | undefined) => (i === undefined ? null : (p.bodies[i]?.name ?? null));
+  const [hostName, setHostName] = useState<string | null>(() =>
+    nameOf(hosts.includes(p.selected) ? p.selected : hosts[0]),
   );
+  const found = hostName === null ? -1 : p.bodies.findIndex((b) => b.name === hostName);
+  const host = hosts.includes(found) ? found : Number.NaN;
+  const gone = hostName !== null && Number.isNaN(host) ? goneText(hostName) : undefined;
+  const hostError =
+    gone ?? (hostName === null ? "Choose the star the companion orbits." : undefined);
   const [kind, setKind] = useState(p.starKinds[0]?.id ?? 0);
   const [sep, setSep] = useState("1");
   const [errors, setErrors] = useState<{ sep?: string; form?: string }>({});
@@ -299,7 +321,13 @@ function CompanionForm(p: BuilderProps & { close: () => void }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!option || !hostBody || !p.gate.editable) return;
+    if (!p.gate.editable) return;
+    if (!option || !hostBody || hostError) {
+      const message = hostError ?? "Choose a star kind.";
+      p.announce(`Not applied. ${message}`);
+      document.getElementById(buildFieldId("companion"))?.focus();
+      return;
+    }
     const au = parseDecimal(sep);
     const minAu = hostBody.radiusM / AU_M;
     if (au === null || !(au > minAu)) {
@@ -327,15 +355,21 @@ function CompanionForm(p: BuilderProps & { close: () => void }) {
       <select
         id={buildFieldId("companion")}
         className="field"
-        value={host}
-        onChange={(e) => setHost(Number(e.target.value))}
+        value={hostName ?? ""}
+        aria-invalid={hostError ? true : undefined}
+        aria-describedby={`${uid}-host-err`}
+        onChange={(e) => setHostName(e.target.value)}
       >
+        {gone && hostName && <GoneOption name={hostName} />}
         {hosts.map((i) => (
-          <option key={p.bodies[i]?.name} value={i}>
+          <option key={p.bodies[i]?.name} value={p.bodies[i]?.name}>
             {p.bodies[i]?.name}
           </option>
         ))}
       </select>
+      <p id={`${uid}-host-err`} className="field-error">
+        {hostError}
+      </p>
       <StarKindPicker kinds={p.starKinds} value={kind} onChange={setKind} firstId={`${uid}-k`} />
       <NumberField
         id={`${uid}-sep`}
@@ -369,10 +403,13 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
     p.templates.find((t) => t.name === "Super-Earth")?.id ?? p.templates[0]?.id ?? 0,
   );
   const option = p.templates.find((t) => t.id === template);
-  // null: follow the default for the selection and template; a number once the learner picks.
-  const [hostPick, setHostPick] = useState<number | null>(null);
-  const host = hostPick ?? defaultHost(p.bodies, p.selected, template) ?? 0;
-  const hostBody = p.bodies[host];
+  // null: follow the default for the selection and template; a body name once the learner picks.
+  const [hostPick, setHostPick] = useState<string | null>(null);
+  const picked = hostPick === null ? null : p.bodies.findIndex((b) => b.name === hostPick);
+  const gone = picked === -1 && hostPick !== null ? goneText(hostPick) : undefined;
+  const host = picked === null ? (defaultHost(p.bodies, p.selected, template) ?? 0) : picked;
+  const hostBody = gone ? undefined : p.bodies[host];
+  const hostError = gone ?? (hostBody ? undefined : "There is no body to orbit yet.");
   const [mass, setMass] = useState(option ? draftText(option.defaultKg) : "");
   const [orbit, setOrbit] = useState<string | null>(null);
   const orbitText = orbit ?? (isStar(hostBody) ? "1" : "0.003");
@@ -394,9 +431,17 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
     return kg;
   }
 
+  /** Says why the host cannot be used, at the field and in the live region; false if it can. */
+  function hostRefused(): boolean {
+    if (!hostError) return false;
+    p.announce(`Not applied. ${hostError}`);
+    document.getElementById(`${uid}-host`)?.focus();
+    return true;
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!option || !hostBody || !p.gate.editable) return;
+    if (!option || !p.gate.editable || hostRefused() || !hostBody) return;
     const kg = readMass();
     if (kg === false) return;
     const au = parseDecimal(orbitText);
@@ -413,7 +458,7 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
   }
 
   function placeInView() {
-    if (!option || !hostBody) return;
+    if (!option || hostRefused() || !hostBody) return;
     const kg = readMass();
     if (kg !== false) p.onPlaceBody(option, host, kg);
   }
@@ -467,19 +512,25 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
       <select
         id={`${uid}-host`}
         className="field"
-        value={host}
+        value={gone ? (hostPick ?? "") : (hostBody?.name ?? "")}
+        aria-invalid={hostError ? true : undefined}
+        aria-describedby={`${uid}-host-err`}
         onChange={(e) => {
-          setHostPick(Number(e.target.value));
+          setHostPick(e.target.value);
           setOrbit(null);
         }}
       >
-        {p.bodies.map((b, i) => (
-          <option key={b.name} value={i}>
+        {gone && hostPick && <GoneOption name={hostPick} />}
+        {p.bodies.map((b) => (
+          <option key={b.name} value={b.name}>
             {b.name}
             {isStar(b) ? " (star)" : ""}
           </option>
         ))}
       </select>
+      <p id={`${uid}-host-err`} className="field-error">
+        {hostError}
+      </p>
       {template === MOON_TEMPLATE && isStar(hostBody) && (
         <p className="hint">To add a moon, choose the planet it orbits.</p>
       )}

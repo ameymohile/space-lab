@@ -12,3 +12,10 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 ## v1.1 decisions (2026-12-22)
 - `pause` stops the timer and immediately sends one snapshot with `running: false`.
 - A halted run counts as paused, so edits are accepted. A successful edit clears the halt and sends a fresh t = 0 snapshot.
+
+## v1.2 presets (accepted 2026-12-22; TASK-0007 adds the types to protocol.ts and model.ts, TASK-0006 adds the UI)
+- `ready` gains `presets: readonly { id: number; name: string; epochJdTdb: number | null }[]`, read from `lab_preset_*` and `lab_epoch_jd_tdb` after loading each preset once at init. Then reload preset 0.
+- New edit command `{ type: "loadPreset"; id: number; preset: number }`. It follows the same rules as other edits (accepted when paused or halted; `edit` reply; then a t = 0 snapshot).
+- `Snapshot` gains `preset: number` and `epochJdTdb: number | null`. The UI shows the calendar date as epoch + elapsed (TDB, labelled as such) for epoch presets, and "Synthetic starting phases, no calendar date" for idealized ones.
+- Labelling under preset 1: "Initial state: JPL Horizons DE441 vectors at 2026-01-01 TDB (observed)"; positions after t > 0 are "Simulated (Newtonian point masses)"; giant planets, Mars and Pluto carry **system** masses. A mass edit keeps the observed initial positions and velocities and does not recompute velocities. Say so before applying.
+- Nova's radius follows the Earth-density rule and changes with its mass (M1a #4). Replace any "fixed radius" copy accordingly.

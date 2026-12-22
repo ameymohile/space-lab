@@ -32,7 +32,7 @@ const INSTRUMENT = () => {
         if (!ms && queue.length === 0) return fn(e);
         // Keep order: never deliver before an earlier, still-delayed event.
         queue.push({ e, due: Math.max(performance.now() + ms, queue.at(-1)?.due ?? 0) });
-        timer ??= setTimeout(pump, queue[0].due - performance.now());
+        if (timer === null) timer = setTimeout(pump, queue[0].due - performance.now());
       };
     }
     postMessage(cmd) {

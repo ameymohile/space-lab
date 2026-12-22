@@ -164,7 +164,8 @@ export async function replay(
         step: k + 2,
         steps,
         applied: k + 1,
-        message: `Could not ${describeEdit(edit)}. ${result.message}`,
+        // The engine's first sentence ("Nova could not be added.") repeats the prefix; drop it.
+        message: `Could not ${describeEdit(edit)}. ${result.message.replace(/^[^.]*could not be [a-z]+\.\s*/, "")}`,
       };
     }
   }

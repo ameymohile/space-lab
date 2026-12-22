@@ -1,8 +1,14 @@
 // TASK-0033: science overlays (worker-v1.4). In-viewport toggles, legend labelling text, that the
 // toggles change the drawn plate, and axe with every overlay on. Called from smoke.mjs with its
 // browser, URL and step(); runs against the real lab.wasm in Chrome.
+// TASK-0039: overlay planes and controlled state (pure helpers in Node), the Roche "inside the
+// enlarged marker" note, and placement keys from the first frame (in Chrome).
+import "./ts-hooks.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
+
+const { hzNormal, invariableNormal, overlayControl, pairNormal, rocheNormal, Z_NORMAL } =
+  await import("../../apps/web/src/scene/overlays.ts");
 
 const axeSource = readFileSync(
   createRequire(import.meta.url).resolve("axe-core/axe.min.js"),
@@ -19,7 +25,79 @@ export async function runOverlayTests({ browser, url, step }) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+  page.on("console", (msg) => msg.type() === "error" && errors.push(msg.text()));
   try {
+    await step("TASK-0039: overlay planes follow r x v, invariable plane, z = 0", async () => {
+      const AU = 1.495978707e11;
+      const near = (a, b, what) =>
+        assert(
+          a.every((x, k) => Math.abs(x - b[k]) < 1e-12),
+          `${what}: [${a.join(", ")}] vs [${b.join(", ")}]`,
+        );
+      const body = (massKg, positionM, velocityMS, host = null) => ({
+        massKg,
+        positionM,
+        velocityMS,
+        derived: { host },
+      });
+      // A satellite inclined 30 degrees about the x axis: normal (0, -sin 30, cos 30).
+      const i = Math.PI / 6;
+      const star = body(2e30, [AU, 2 * AU, 0], [100, 200, 0]);
+      const v = 3e4;
+      const planet = body(
+        6e24,
+        [2 * AU, 2 * AU, 0],
+        [100, 200 + v * Math.cos(i), v * Math.sin(i)],
+        0,
+      );
+      near(pairNormal([star, planet], 0, 1), [0, -Math.sin(i), Math.cos(i)], "pair");
+      near(rocheNormal([star, planet], 0, 1), [0, -Math.sin(i), Math.cos(i)], "roche");
+      near(hzNormal([star, planet], 0), [0, -Math.sin(i), Math.cos(i)], "HZ, own planet");
+      // Radial motion (degenerate): Roche falls back to z = 0.
+      const radial = body(6e24, [2 * AU, 2 * AU, 0], [100 + v, 200, 0], 0);
+      assert(pairNormal([star, radial], 0, 1) === null, "radial pair should be degenerate");
+      near(rocheNormal([star, radial], 0, 1), Z_NORMAL, "degenerate roche");
+      // A star with no orbiting body: the invariable plane of the rest of the system.
+      const lone = body(1e30, [-5 * AU, 0, 0], [0, 0, 0]);
+      const other = body(6e24, [-5 * AU, 0, AU], [0, 3e4, 0], null);
+      const sys = [lone, star, { ...planet, derived: { host: 1 } }, other];
+      const inv = invariableNormal(sys);
+      assert(inv !== null, "invariable plane missing");
+      near(hzNormal(sys, 0), inv, "HZ, no orbiting body");
+      assert(Math.abs(Math.hypot(...inv) - 1) < 1e-12, "invariable normal is not unit");
+      // Nothing moving: z = 0.
+      near(hzNormal([body(2e30, [0, 0, 0], [0, 0, 0])], 0), Z_NORMAL, "HZ, degenerate");
+    });
+
+    await step(
+      "TASK-0039: controlled overlay state uses the prop and reports toggles",
+      async () => {
+        const own = { hz: true, roche: false, lagrange: false };
+        const given = { hz: false, roche: true, lagrange: false };
+        const internal = [];
+        const reported = [];
+        const c = overlayControl(
+          given,
+          own,
+          (o) => internal.push(o),
+          (o) => reported.push(o),
+        );
+        assert(c.layers === given, "controlled: layers should come from the prop");
+        c.toggle("lagrange");
+        assert(internal.length === 0, "controlled: internal state must not change");
+        assert(
+          JSON.stringify(reported) === JSON.stringify([{ hz: false, roche: true, lagrange: true }]),
+          `controlled: reported ${JSON.stringify(reported)}`,
+        );
+        const u = overlayControl(undefined, own, (o) => internal.push(o));
+        assert(u.layers === own && own.hz, "uncontrolled: internal default (HZ on)");
+        u.toggle("hz");
+        assert(internal.length === 1 && internal[0].hz === false, "uncontrolled: internal update");
+      },
+    );
+
     await page.goto(url);
     await page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });
     const group = page.getByRole("group", { name: "Overlays", exact: true });
@@ -78,6 +156,49 @@ export async function runOverlayTests({ browser, url, step }) {
       );
       assert(/Earth and Sun; L4 and L5 filled, linearly stable/.test(text), text);
       await box("Habitable zone").check();
+    });
+
+    const hidden = "inside the enlarged marker; switch to true scale to see it";
+    await step(
+      "TASK-0039: Roche ring inside the enlarged Sun is noted; true scale clears it",
+      async () => {
+        // Earth's Roche limit about the Sun (about 0.007 au) is well inside the enlarged Sun.
+        await page.waitForFunction(
+          (t) => document.querySelector('[aria-label="View legend"]')?.textContent?.includes(t),
+          hidden,
+        );
+        await page.getByRole("radio", { name: "True scale" }).check();
+        await page.waitForFunction(
+          (t) => !document.querySelector('[aria-label="View legend"]')?.textContent?.includes(t),
+          hidden,
+        );
+        assert(
+          (await legend.innerText()).includes("Fluid Roche limit (approximation)"),
+          "Roche legend lost in true scale",
+        );
+        await page.getByRole("radio", { name: "Enhanced" }).check();
+        await page.waitForFunction(
+          (t) => document.querySelector('[aria-label="View legend"]')?.textContent?.includes(t),
+          hidden,
+        );
+      },
+    );
+
+    await step("TASK-0039: placement arrows and Escape work from the first frame", async () => {
+      const liveText = () => page.locator(".plate-live").innerText();
+      await page.getByRole("button", { name: "Add a planet, moon or small body…" }).click();
+      await page.getByRole("button", { name: "Place in view instead…" }).click();
+      const region = page.getByRole("region", { name: /^Place / });
+      await region.waitFor();
+      // No wait for the readout: the very first key must reach the cursor.
+      await page.keyboard.press("ArrowRight");
+      assert(/^Cursor x /.test(await liveText()), `arrow ignored: "${await liveText()}"`);
+      await page.keyboard.press("Escape");
+      await region.waitFor({ state: "detached" });
+    });
+
+    await step("TASK-0039: no console errors on the overlay page", async () => {
+      assert(errors.length === 0, errors.join(" | "));
     });
 
     await step(

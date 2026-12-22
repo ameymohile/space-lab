@@ -88,4 +88,7 @@ export type ViewportProps = {
   trueScale: boolean;
   guides: boolean;
   placement?: Placement;
+  /** Controlled overlay toggles; when absent the Viewport keeps its own (HZ on). */
+  overlays?: { hz: boolean; roche: boolean; lagrange: boolean };
+  onOverlaysChange?: (overlays: { hz: boolean; roche: boolean; lagrange: boolean }) => void;
 };

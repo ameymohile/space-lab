@@ -146,3 +146,12 @@ A kind 0–3 star with age > 0 keeps its age, clamped to t_MS at the new mass (c
 - Set to 2 M☉ at 4.57 Gyr: the age clamps to t_MS(2 M☉) = 1.1642 Gyr, code 1.
 - End states: 1 M☉ → 1, 8 M☉ → 2, 12 M☉ → 3, 30 M☉ → 4, present-day Sun → 1, black hole → 0.
 - Two aged 80 M☉ stars merged to 160 M☉: code 2, age 0, t_MS NaN, L NaN, end state 0.
+
+## v1.8 relativity, stateless (accepted 2026-12-22; TASK-0041; ADR-0003)
+These exports do not touch Lab state and work before lab_reset. Invalid input gives NaN. Every value comes from crates/relativity.
+- `rel_lorentz(beta) -> f64`, `rel_doppler(beta, cos_theta) -> f64`, `rel_aberration_cos(beta, cos_theta) -> f64`. θ is measured towards the source in the rest frame, per RELATIVITY.md.
+- `rel_deflection(rs_m, b_m) -> f64`: total deflection in rad from trace_light_ray; +∞ when captured. `rel_deflection_error(rs_m, b_m) -> f64` is its error estimate (0 when captured).
+- `rel_closest_approach(rs_m, b_m) -> f64`, in m (+∞ when captured, i.e. no turning point).
+- `rel_static_rate(rs_m, r_m)` dτ/dt for a static observer; `rel_orbit_rate(rs_m, r_m)` dτ/dt on a circular geodesic (NaN inside the photon sphere); `rel_redshift(rs_m, r_m)` gives z to infinity.
+- `rel_radial_tidal(gm, r_m, length_m) -> f64`: radial tidal acceleration difference 2GM·L/r³. This is exact for a radially infalling or static frame in Schwarzschild in proper units, per MTW §31.2. RELATIVITY.md must state the frame. `rel_spaghettification_radius(gm, length_m, max_accel)` solves r for a given tidal limit.
+- `rel_isco(rs_m)`, `rel_photon_sphere(rs_m)`, `rel_critical_b(rs_m)`, `rel_schwarzschild_radius(gm)`.

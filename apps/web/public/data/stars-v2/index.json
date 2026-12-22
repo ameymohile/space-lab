@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "retrieved": "2026-12-22",
+  "adql": "SELECT source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, radial_velocity FROM gaiadr3.gaia_source WHERE ((parallax >= 40 AND parallax_over_error >= 10) OR source_id IN (1637645127018395776, 1872046574983497216, 1926461164913660160, 2079073928612821760, 2154880616774131840, 2306965202564744064, 2358524597030794112, 2441630500517079808, 2452378776434477184, 2552928187080872832, 2603090003484152064, 2947050466531873024, 3139847906307949696, 35227046884571776, 3757613049856225792, 3796072592206250624, 385334230892516480, 3864972938605115520, 3902874650601954816, 4075141768785646848, 4330690742322011520, 4472832130942575872, 4752399493622045696, 4810594479418041856, 4848140361962951552, 5164707970261890560, 5254061535106490112, 5332606522595645952, 5393446658454453632, 5853498713190525696, 5951824121022278144, 625453654702751872, 6412595290592307840, 6439125097427143808, 6553614253923452800, 6562924609150908416, 6583272171336048640, 703790044252850688, 762815470562110464, 76868614540049408, 778947814402602752, 823773494718931968)) AND phot_g_mean_mag IS NOT NULL ORDER BY source_id",
+  "licence": "CC BY-NC 3.0 IGO (https://creativecommons.org/licenses/by-nc/3.0/igo/). ESA states: 'Gaia data are distributed under the CC BY-NC 3.0 IGO license.' (https://www.cosmos.esa.int/web/gaia-users/license, read 2026-12-22). Credit: ESA, Gaia DPAC. Commercial use needs prior ESA authorisation (https://www.cosmos.esa.int/web/esdc/terms-and-conditions).",
+  "citation": "Gaia Collaboration, Prusti et al. 2016, A&A 595, A1 (The Gaia mission); Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1 (Gaia DR3: Summary of the contents and survey properties). This work has made use of data from the European Space Agency (ESA) mission Gaia (https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC has been provided by national institutions, in particular the institutions participating in the Gaia Multilateral Agreement.",
+  "tiles": [
+    {
+      "file": "shell-0-5.json",
+      "minPc": 0,
+      "maxPc": 5,
+      "count": 50,
+      "sha256": "be8df57ed0d056fe87aa76152788d279dc4da0b21b71a5c5c7a029e7469ff680"
+    },
+    {
+      "file": "shell-5-10.json",
+      "minPc": 5,
+      "maxPc": 10,
+      "count": 263,
+      "sha256": "0fbe39b606216e2b16b33362f9f451831c165b506023af98300d5ade2257be95"
+    },
+    {
+      "file": "shell-10-15.json",
+      "minPc": 10,
+      "maxPc": 15,
+      "count": 754,
+      "sha256": "af030b902cf8992fe5da82abdcb66a595654f30ed2fcf2fc574fd34440fe9372"
+    },
+    {
+      "file": "shell-15-20.json",
+      "minPc": 15,
+      "maxPc": 20,
+      "count": 1553,
+      "sha256": "6cb5d31fe27b554f638939d291e6a30df4837b89ea29923a1ebc2484ce3996a9"
+    },
+    {
+      "file": "shell-20-25.json",
+      "minPc": 20,
+      "maxPc": 25,
+      "count": 2692,
+      "sha256": "9d3141237b05b94461e1e08831d742848036d86683d5324d4c50f89ace77521a"
+    }
+  ],
+  "columns": [
+    "source_id",
+    "ra_deg",
+    "dec_deg",
+    "parallax_mas",
+    "parallax_error_mas",
+    "pmra_masyr",
+    "pmdec_masyr",
+    "phot_g_mean_mag",
+    "bp_rp",
+    "radial_velocity_kms",
+    "name"
+  ]
+}

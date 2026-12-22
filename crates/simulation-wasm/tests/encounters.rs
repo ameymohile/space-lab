@@ -231,3 +231,148 @@ fn a_present_day_sun_that_grows_switches_to_the_zero_age_relation() {
     assert_eq!(lab.derived(0, 7), lab::SUN_TEFF_K);
     assert_eq!(lab.derived(0, 8), 0.0);
 }
+
+// ---- CODEX-SCIENCE-M1c fixes (TASK-0064) ----
+
+const SIGMA: f64 = 5.670_374_419e-8;
+const AU: f64 = 149_597_870_700.0;
+const BLACK_HOLE: u32 = 5;
+
+fn distance(lab: &Lab, i: usize, j: usize) -> f64 {
+    (0..3)
+        .map(|k| (lab.body_field(i, 2 + k) - lab.body_field(j, 2 + k)).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// T_eq = [L(1 − A)/(16πσd²)]^¼, computed here from an independent L.
+fn t_eq_from_l(l: f64, albedo: f64, d: f64) -> f64 {
+    (l * (1.0 - albedo) / (16.0 * std::f64::consts::PI * SIGMA * d * d)).powf(0.25)
+}
+
+/// HZ status from `astro_models::habitable_zone` at (L, T_eff, d); NaN
+/// outside its 2600–7200 K domain, as the adapter reports.
+fn hz_status(l: f64, teff: f64, d: f64) -> f64 {
+    let Ok(zone) = astro_models::habitable_zone(l, teff) else {
+        return f64::NAN;
+    };
+    if d < zone.inner_m.value {
+        -1.0
+    } else if d > zone.outer_m.value {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+/// H1: a mass-edited catalog Sun keeps R☉ as its contact radius, but T_eq
+/// follows the ZAMS L at the new mass, as HZ status (field 5) does. The
+/// review measured 166.17 K and 401.43 K before the fix; from L, 112.55 K
+/// and 509.39 K. A 2 M☉ ZAMS star is hotter than 7200 K, outside the
+/// Kopparapu domain, so HZ status is NaN there; ×1.2 checks agreement on
+/// the hot side instead.
+#[test]
+fn t_eq_follows_luminosity_after_a_catalog_sun_mass_edit() {
+    const EARTH: usize = 3;
+    for (scale, hand) in [(0.5, Some(112.55)), (2.0, Some(509.39)), (1.2, None)] {
+        let mut lab = Lab::new().unwrap();
+        let m = scale * lab.body_field(0, 9);
+        lab.set_mass(0, m).unwrap();
+        let zams = astro_models::zero_age_star(m, 0.02).unwrap();
+        let (l, teff) = (zams.luminosity_w.value, zams.effective_temperature_k.value);
+        assert_eq!(lab.derived(0, 6), l);
+        // The contact radius stays the observed R☉, not the ZAMS radius.
+        assert_ne!(lab.body_field(0, 1), zams.radius_m.value);
+        let d = distance(&lab, 0, EARTH);
+        let t = lab.derived(EARTH, 4);
+        let expected = t_eq_from_l(l, 0.294, d);
+        eprintln!("Sun x {scale}: T_eq = {t} K, from L {expected} K");
+        // Same formula, different operation order: rounding only, 1e-12.
+        assert!(rel(t, expected) < 1e-12, "{t} vs {expected}");
+        // The review's value to its printed 0.01 K.
+        if let Some(hand) = hand {
+            assert!((t - hand).abs() < 0.01, "{t} vs {hand}");
+        }
+        // T_eq and HZ status describe the same flux: cold and outside at
+        // 0.5 M☉ (112.6 K), hot and inside at 1.2 M☉, undefined at 2 M☉.
+        let status = lab.derived(EARTH, 5);
+        eprintln!("  T_eff = {teff} K, HZ status {status}");
+        assert_eq!(status.to_bits(), hz_status(l, teff, d).to_bits());
+        let want = match scale {
+            s if s < 1.0 => 1.0,
+            s if s < 1.5 => -1.0,
+            _ => f64::NAN,
+        };
+        assert_eq!(status.to_bits(), want.to_bits(), "scale {scale}");
+    }
+    // The unedited Sun is unchanged at 255.13 K (fields 1, 6, 7 consistent).
+    let lab = Lab::new().unwrap();
+    let t = lab.derived(EARTH, 4);
+    assert!((t - 255.13).abs() < 0.01, "unedited {t}");
+}
+
+/// H1: after a star–star merge, the survivor's radius is core's volume sum
+/// (2^⅓ × 0.888 R☉) while L follows the 2 M☉ ZAMS fit; T_eq must use L.
+/// The review measured 298.99 K before the fix against ≈ 358 K from L.
+#[test]
+fn t_eq_follows_luminosity_after_a_star_merge() {
+    let mut lab = empty();
+    lab.add_star(SUN_LIKE, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.add_star(SUN_LIKE, 2.0e9, 0.0, 0.0, 0.0).unwrap();
+    lab.add_body(EARTH_T, 0, 2.0 * AU, f64::NAN).unwrap();
+    let m = lab.body_field(0, 0);
+    lab.step(100).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    assert_eq!(lab.body_count(), 2);
+    let zams = astro_models::zero_age_star(2.0 * m, 0.02).unwrap();
+    let l = zams.luminosity_w.value;
+    assert_eq!(lab.derived(0, 6), l);
+    let r_sb = (l / (4.0 * std::f64::consts::PI * SIGMA)).sqrt()
+        / zams.effective_temperature_k.value.powi(2);
+    eprintln!("merged R / R_SB = {}", lab.body_field(0, 1) / r_sb);
+    assert!(
+        rel(lab.body_field(0, 1), r_sb) > 0.2,
+        "radius differs from L"
+    );
+    let d = distance(&lab, 0, 1);
+    let t = lab.derived(1, 4);
+    let expected = t_eq_from_l(l, 0.294, d);
+    eprintln!(
+        "merged: d = {} au, T_eq = {t} K, from L {expected} K",
+        d / AU
+    );
+    assert!(rel(t, expected) < 1e-12, "{t} vs {expected}");
+    let status = lab.derived(1, 5);
+    let teff = zams.effective_temperature_k.value;
+    eprintln!("  T_eff = {teff} K, HZ status {status}");
+    assert_eq!(status.to_bits(), hz_status(l, teff, d).to_bits());
+}
+
+/// M1: a black hole that absorbs a star keeps r_s = 2GM/c² at the merged
+/// mass, in the config and in core's live system (not the volume sum
+/// 6.18e8 m the review measured).
+#[test]
+fn a_black_hole_survivor_keeps_its_schwarzschild_radius() {
+    let mut lab = empty();
+    lab.add_star(BLACK_HOLE, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.add_star(SUN_LIKE, 2.0e9, 0.0, 0.0, 0.0).unwrap();
+    // A distant planet keeps the lab runnable after the merge.
+    lab.add_body(EARTH_T, 0, 5.0 * AU, f64::NAN).unwrap();
+    let total = lab.body_field(0, 0) + lab.body_field(1, 0);
+    lab.step(100).unwrap();
+    assert_eq!(lab.merge_count(), 1);
+    assert_eq!(lab.body_field(0, 11), 5.0, "survivor is the black hole");
+    assert_eq!(lab.body_field(0, 0), total);
+    let c = 299_792_458.0_f64;
+    let r_s = 2.0 * simulation_core::G * total / (c * c);
+    eprintln!("r_s(11 M_sun) = {r_s} m, radius {}", lab.body_field(0, 1));
+    // 11 M☉: 3.2486e4 m.
+    assert!((r_s - 3.2486e4).abs() < 1.0, "{r_s}");
+    assert_eq!(lab.body_field(0, 1), r_s);
+    assert_eq!(lab.bodies()[0].radius_m, r_s, "core system radius");
+    // It persists through later steps and a rebuild (builder edit).
+    lab.step(10).unwrap();
+    assert_eq!(lab.bodies()[0].radius_m, r_s);
+    lab.add_star(SUN_LIKE, 1.0e13, 0.0, 0.0, 0.0).unwrap();
+    assert_eq!(lab.body_field(0, 1), r_s);
+}

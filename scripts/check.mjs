@@ -141,6 +141,12 @@ const gates = [
     fn: nodeTest("tests/e2e/stellar-unit.mjs"),
   },
   {
+    id: "state-fixes",
+    name: "STATE-M1c regressions against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/state-fixes.mjs"),
+  },
+  {
     id: "vite-build",
     name: "vite build",
     after: ["tsc"],

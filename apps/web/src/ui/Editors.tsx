@@ -260,7 +260,7 @@ export function RemoveBody({
         Remove {body.name}…
       </button>
       <p id={`${uid}-why`} className={reason ? "hint gate" : "hint"}>
-        {reason ?? "Reset to catalog system brings removed catalog bodies back."}
+        {reason ?? "Reset to the starting system brings removed bodies back."}
       </p>
       <p id={`${uid}-err`} className="field-error">
         {error}
@@ -279,7 +279,7 @@ export function RemoveBody({
         <p>
           {body.generated
             ? "Your Nova settings are discarded. You can add Nova again afterwards."
-            : "Reset to catalog system brings it back."}
+            : "Reset to the starting system brings it back."}
         </p>
       </ConfirmDialog>
     </div>
@@ -364,7 +364,7 @@ export function NovaPanel({
       ) : earthKg === null ? (
         <p className="hint gate">
           Adding Nova is unavailable: its mass is entered in Earth masses, and Earth is not in this
-          run. Reset to catalog system to bring Earth back.
+          run. Reset to the starting system to bring Earth back.
         </p>
       ) : (
         <form className="edit-form" noValidate onSubmit={submit}>

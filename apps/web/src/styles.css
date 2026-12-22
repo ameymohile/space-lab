@@ -986,3 +986,195 @@ input[type="radio"] {
   }
 }
 /* ---------- end TASK-0014 ---------- */
+
+/* ---------- TASK-0024: compare table and HCI-M1a F5, F6, F9, F11 ---------- */
+.compare {
+  display: grid;
+  gap: var(--s2);
+}
+
+.compare summary {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 600;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+/* Scrolls inside itself at 200 % text rather than breaking names mid-word. */
+.compare-scroll {
+  overflow-x: auto;
+}
+
+.compare-table {
+  width: 100%;
+  overflow-wrap: normal;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.compare-table caption {
+  margin-bottom: var(--s2);
+  text-align: left;
+  font-weight: 600;
+}
+
+.compare-table caption .sub {
+  font-weight: 400;
+}
+
+.compare-table th,
+.compare-table td {
+  padding: 2px 0 2px var(--s2);
+  border-bottom: 1px solid var(--edge);
+  text-align: left;
+  vertical-align: baseline;
+}
+
+.compare-table thead th {
+  vertical-align: bottom;
+  color: var(--text-2);
+  font-weight: 400;
+}
+
+.compare-table .compare-num {
+  text-align: right;
+}
+
+.compare-sort,
+.compare-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s1);
+  min-height: 32px;
+  min-width: 24px;
+  padding: 0;
+  background: none;
+  border: 0;
+  text-align: inherit;
+  cursor: pointer;
+}
+
+.compare-sort {
+  display: flex;
+  width: 100%;
+  color: var(--text-2);
+  font-size: 0.8125rem;
+}
+
+.compare-num .compare-sort {
+  justify-content: flex-end;
+}
+
+.compare-table th:first-child,
+.compare-table td:first-child {
+  padding-left: var(--s1);
+}
+
+.compare-unit {
+  display: block;
+}
+
+.compare-arrow {
+  flex: none;
+  font-size: 0.625rem;
+}
+
+.compare-pick {
+  white-space: nowrap;
+  font-family: var(--serif);
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
+.compare-table tbody tr {
+  cursor: pointer;
+}
+
+.compare-table tbody tr:hover {
+  background: var(--ink);
+}
+
+.compare-table .compare-selected th {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.compare-selected .compare-pick {
+  font-weight: 600;
+}
+
+.compare-sort:hover,
+.compare-pick:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
+/* F5: the selected body's readings sit beside the clock only where the inspector is far away. */
+.transport-selection {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .transport-selection {
+    display: flex;
+    flex-basis: 100%;
+    flex-wrap: wrap;
+    gap: 0 0.5ch;
+    font-size: 0.875rem;
+    color: var(--text-2);
+  }
+
+  .transport-selection-name {
+    font-family: var(--serif);
+    color: var(--text);
+  }
+}
+
+/* F9: a fixed-width block so Reset does not move when its hint changes. */
+.transport-reset {
+  width: min(20rem, 100%);
+}
+
+/* F11: one column, so arrow keys move in the visual order. */
+.picker ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (pointer: coarse) {
+  .compare-sort,
+  .compare-pick {
+    min-height: 44px;
+  }
+}
+
+/* F6: when the plate is narrow for its text (narrow screens or enlarged text), the legend
+   moves out of the view into a band above it instead of covering bodies. Container em units
+   follow the frame's computed font size, so 200 % text triggers this as well. */
+.viewport-frame {
+  container: plate-frame / inline-size;
+}
+
+@container plate-frame (max-width: 48em) {
+  .orbit-plate {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .orbit-plate > div[aria-hidden="true"] {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    order: 2;
+  }
+
+  .orbit-plate > .plate-legend {
+    position: static;
+    order: 1;
+    flex: none;
+    max-width: none;
+    border-width: 0 0 1px;
+    border-radius: 0;
+  }
+}
+/* ---------- end TASK-0024 ---------- */

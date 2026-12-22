@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runCompareTests } from "./compare.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -193,6 +194,8 @@ try {
   }
   // Timing, recovery, focus and input regressions from the M1a reviews (fresh pages).
   if (ready) await runUiStateTests({ browser, url, step });
+  // TASK-0024: compare table and the remaining HCI-M1a items (fresh pages).
+  if (ready) await runCompareTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

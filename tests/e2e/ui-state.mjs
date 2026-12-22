@@ -125,7 +125,7 @@ export async function runUiStateTests({ browser, url, step }) {
       await page.locator("#body-Nova").waitFor();
       await page.locator("#body-heading", { hasText: "Nova" }).waitFor();
       await page.waitForFunction(() => document.activeElement?.id === "body-Nova");
-      await button(page, "Reset to catalog system…").click();
+      await button(page, "Reset to the starting system…").click();
       await button(page, "Reset and restart").click();
       await page.locator("#body-Nova").waitFor({ state: "detached" });
       await page.waitForFunction(() => document.activeElement?.id === "body-heading");
@@ -354,7 +354,7 @@ export async function runUiStateTests({ browser, url, step }) {
         await page.getByRole("button", { name: /Play$/ }).waitFor();
         assert((await days(page)) > 0, "no simulated time elapsed");
         assert(!/2026-01-01 00:00/.test(await date.innerText()), "date did not advance");
-        await button(page, /^Reset to catalog system/).click();
+        await button(page, /^Reset to the starting system/).click();
         if (await page.getByRole("dialog").isVisible())
           await button(page, "Reset and restart").click();
         await page.waitForFunction(() =>

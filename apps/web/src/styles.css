@@ -986,3 +986,104 @@ input[type="radio"] {
   }
 }
 /* ---------- end TASK-0014 ---------- */
+
+/* ---------- TASK-0023: Library and Sound ---------- */
+.lib-heading {
+  font: 400 1.5rem / 1.25 var(--serif);
+}
+
+.library > *,
+.sound > * {
+  max-width: 100%;
+}
+
+.lib-banner {
+  display: grid;
+  gap: var(--s2);
+  margin: 0 var(--s4) var(--s2);
+  padding: var(--s2) var(--s4);
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-left: 3px solid var(--accent);
+  border-radius: 4px;
+}
+
+.lib-banner .form-actions {
+  margin-top: 0;
+}
+
+.lib-summary,
+.lib-name {
+  overflow-wrap: anywhere;
+}
+
+.lib-name {
+  font-weight: 600;
+}
+
+.lib-file {
+  cursor: pointer;
+}
+
+.lib-file:focus-within {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px var(--ink);
+}
+
+.lib-progress {
+  display: grid;
+  gap: var(--s1);
+  width: 100%;
+}
+
+.lib-progress progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.lib-status:empty {
+  display: none;
+}
+
+.lib-list {
+  display: grid;
+  gap: var(--s4);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lib-row {
+  display: grid;
+  gap: var(--s1);
+  padding-bottom: var(--s4);
+  border-bottom: 1px solid var(--edge);
+}
+
+.sound-note {
+  padding: var(--s2);
+  background: var(--ink);
+  border-left: 3px solid var(--focus);
+  font-size: 0.875rem;
+}
+
+.sound-levels {
+  display: grid;
+  gap: var(--s2);
+  width: 100%;
+}
+
+.sound-slider {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+
+.sound-slider input[type="range"] {
+  flex: 1;
+  min-height: 44px;
+  accent-color: var(--accent);
+}
+/* ---------- end TASK-0023 ---------- */

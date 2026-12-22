@@ -10,7 +10,7 @@ System::step_merging(&mut self) -> Result<Vec<Merge>, Error>
 - Fast *receding* pairs that trip the drift guard still return `CloseEncounter`. Merging is only for approaches (relative radial velocity < 0) or actual contact.
 - Atomic: on Err the state is unchanged.
 
-## Proposed v2.1: encounter substepping (TASK-0020, pending orchestrator approval)
+## v2.1 (accepted 2026-12-22 by orchestrator): encounter substepping (TASK-0020, pending orchestrator approval)
 Additive only. `step()`, `step_merging()` and `new()` keep their v1 and v2 behaviour.
 ```rust
 pub const MAX_SUBSTEP_DEPTH: u32 = 12;

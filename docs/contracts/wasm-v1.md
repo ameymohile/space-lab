@@ -79,3 +79,11 @@ The adapter depends on `astro-models` by path. Every previous export and preset 
   - 6, 7: luminosity (W) and T_eff (K) for stars (NaN for others).
   Every field's classification is documented in ASTRO_MODELS.md and DATA_SOURCES.md.
 - The body cap stays 16 (core v1).
+
+## v1.4 encounters (accepted 2026-12-22, implemented after TASK-0021 by the same owner)
+- `lab_step` advances each interval with core `step_substepped`, so close passes are resolved by substeps and real contacts merge. Build the System with `with_substeps`.
+- `lab_merge_count() -> u32`: merges during the most recent `lab_step` call. `lab_merge(i, field) -> f64`: field 0 the survivor's name index *after* the call, 1 the simulated time of the merge (s), 2 the absorbed body's former catalog slot or index. `lab_merge_name_ptr/len(i)` give the absorbed body's name.
+- `lab_last_substeps() -> u32` (the maximum over that call) and `lab_last_min_substep_s() -> f64`.
+- `lab_step` stops early once the work budget is spent: at most 2,000,000 trial-force pair evaluations per call. It returns OK with `lab_steps_taken` < count, so the worker stays responsive. Document this.
+- A body count dropping to 1 is reported: `lab_runnable` becomes 0 and further steps return NOT_READY.
+- Snapshot identity: body indices can shift after a merge. The worker must re-read names every snapshot (it already does).

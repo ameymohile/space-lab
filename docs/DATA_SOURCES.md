@@ -306,7 +306,7 @@ One ADQL query on the ESA Gaia archive TAP service:
 - its parallax and parallax error equal a returned source to 4 decimals, and
 - its J2000 position lies within 0.06° of that source's epoch-2016.0 position. Barnard's Star, the fastest mover here, shifts 0.047° between the two epochs, and the Gaia positions were read rounded to 0.01°.
 
-Only parallax, parallax error and position are verified. Spectral type, magnitude, mass and companions stay index values on every row, and the page says so. The 42 verified rows (source_id, parallax ± error in mas, Gaia RA, Dec in degrees at epoch 2016.0) are below. `tests/e2e/stars-unit.mjs` (`ARCHIVE`) holds the same transcription and fails if the JSON drifts from it.
+Only parallax, parallax error and position are verified. Spectral type, magnitude, mass and companions stay index values on every row, and the page says so. The 42 rows checked against the archive (source_id, parallax ± error in mas, Gaia RA, Dec in degrees at epoch 2016.0) are below. Since the erratum of 2026-12-22 (below), 39 of them are `verified` and 3 (marked †) have status `companion`: the source is the named object's companion. `tests/e2e/stars-unit.mjs` (`ARCHIVE`) holds the same transcription and fails if the JSON drifts from it.
 
 | Row | Gaia DR3 source_id | Parallax (mas) | Gaia RA, Dec (°) |
 |---|---|---|---|
@@ -314,13 +314,13 @@ Only parallax, parallax error and position are verified. Spectral type, magnitud
 | Barnard's Star | 4472832130942575872 | 546.9759 ± 0.0401 | 269.45, 4.74 |
 | Wolf 359 | 3864972938605115520 | 415.1794 ± 0.0684 | 164.10, 7.00 |
 | Lalande 21185 | 762815470562110464 | 392.7529 ± 0.0321 | 165.83, 35.95 |
-| Sirius A | 2947050466531873024 | 374.4896 ± 0.2313 | 101.29, -16.72 |
+| Sirius A † | 2947050466531873024 (Sirius B) | 374.4896 ± 0.2313 | 101.29, -16.72 |
 | Ross 154 | 4075141768785646848 | 336.0266 ± 0.0317 | 282.46, -23.84 |
 | Ross 248 | 1926461164913660160 | 316.4812 ± 0.0444 | 355.48, 44.17 |
 | Epsilon Eridani | 5164707970261890560 | 310.5773 ± 0.1355 | 53.23, -9.46 |
 | Lacaille 9352 | 6553614253923452800 | 304.1354 ± 0.0200 | 346.50, -35.85 |
 | Ross 128 | 3796072592206250624 | 296.3053 ± 0.0302 | 176.94, 0.80 |
-| 61 Cygni A | 1872046574983497216 | 286.0054 ± 0.0289 | 316.75, 38.76 |
+| 61 Cygni A † | 1872046574983497216 (61 Cygni B) | 286.0054 ± 0.0289 | 316.75, 38.76 |
 | Struve 2398 A | 2154880616774131840 | 283.8401 ± 0.0220 | 280.68, 59.64 |
 | Groombridge 34 A | 385334230892516480 | 280.7068 ± 0.0203 | 4.61, 44.02 |
 | DX Cancri | 703790044252850688 | 279.2496 ± 0.0637 | 127.45, 26.77 |
@@ -343,7 +343,7 @@ Only parallax, parallax error and position are verified. Spectral type, magnitud
 | Gliese 674 | 5951824121022278144 | 219.6463 ± 0.0262 | 262.17, -46.90 |
 | LHS 292 | 3757613049856225792 | 219.3302 ± 0.0602 | 162.06, -11.34 |
 | Gliese 440 | 5332606522595645952 | 215.6753 ± 0.0181 | 176.46, -64.84 |
-| GJ 1245 A | 2079073928612821760 | 214.5745 ± 0.0476 | 298.48, 44.41 |
+| GJ 1245 A † | 2079073928612821760 (GJ 1245 B) | 214.5745 ± 0.0476 | 298.48, 44.41 |
 | Gliese 876 | 2603090003484152064 | 214.0380 ± 0.0356 | 343.32, -14.27 |
 | LHS 288 | 5254061535106490112 | 206.9698 ± 0.0448 | 161.09, -61.20 |
 | GJ 1002 | 2441630500517079808 | 206.3500 ± 0.0474 | 1.68, -7.55 |
@@ -374,7 +374,80 @@ Epsilon Eridani uses Gaia DR3 (310.5773 ± 0.1355 mas). The index gives Benedict
 - **Gliese 65**: the archive has two sources at this position, 5140693571158946048 (373.8443 ± 0.5009) and 5140693571158739840 (367.7119 ± 0.7418). Which one is A and which is B was not established, and they disagree by about 6 mas, as single-star solutions of a close binary can. The index's GRAVITY value is kept and marked unverified.
 
 ### Gaia DR3 sources in the response that the catalogue does not use
-Identified by position only (inferred, not checked against SIMBAD): 1872046609345556480 (285.9949 ± 0.0599, at 61 Cyg B); 2154880616774131712 (283.8378 ± 0.0287, Struve 2398 B); 385334196532776576 (280.6947 ± 0.0278, Groombridge 34 B); 6412596012146801152 (270.6580 ± 0.6896, G = 18.03, Epsilon Indi B pair unresolved); 3902874650602495232 (231.1185 ± 0.5119, Wolf 424 B; it disagrees with A by about 8 mas, so the binary solutions are suspect); 778947608243864320 (203.8323 ± 0.0500, Gliese 412 B). Beyond the 5 pc cut: 5955305209191546112 (199.6944, Gliese 682, 5.008 pc) and three sources at 40 Eridani (199.69, 199.61 and 199.45 mas). The catalogue places companions at their primary's position.
+Identified by position only (inferred, not checked against SIMBAD): 1872046609345556480 (285.9949 ± 0.0599; first written here as 61 Cyg B, which was wrong: it is 61 Cyg A, see the erratum below); 2154880616774131712 (283.8378 ± 0.0287, Struve 2398 B); 385334196532776576 (280.6947 ± 0.0278, Groombridge 34 B); 6412596012146801152 (270.6580 ± 0.6896, G = 18.03, Epsilon Indi B pair unresolved); 3902874650602495232 (231.1185 ± 0.5119, Wolf 424 B; it disagrees with A by about 8 mas, so the binary solutions are suspect); 778947608243864320 (203.8323 ± 0.0500, Gliese 412 B). Beyond the 5 pc cut: 5955305209191546112 (199.6944, Gliese 682, 5.008 pc) and three sources at 40 Eridani (199.69, 199.61 and 199.45 mas). The catalogue places companions at their primary's position.
+
+### Erratum 2026-12-22 (TASK-0094, review CLAUDE-0092 M1)
+Three verification records named the companion's Gaia DR3 source as the primary's. The parallax, parallax error and position checks were right, but both components of each system share one parallax, so those checks could not tell the components apart. A V-against-Gaia-photometry check (below) does:
+
+| Index row | Source checked in 2026-12-22 (TASK-0046) | That source is | The row's own Gaia DR3 source |
+|---|---|---|---|
+| Sirius A (V −1.46) | 2947050466531873024: G 8.524, BP − RP −0.278, predicted V 8.572 | Sirius B (DA2, index V 8.44) | None. Within 0.07° the archive has only faint sources without parallax (G 13.3–17.0, BP/RP excess factors 12–36). They look like artefacts around a V −1.46 star. |
+| 61 Cygni A (V 5.21) | 1872046574983497216: G 5.451, BP − RP 1.715, predicted V 6.016 | 61 Cygni B (K7.0V, index V 6.03) | 1872046609345556480: 285.9949 ± 0.0599 mas, G 4.767, BP − RP 1.463, predicted V 5.190 |
+| GJ 1245 A (V 13.46) | 2079073928612821760: G 11.908, BP − RP 3.823, predicted V 14.235 | GJ 1245 B (M6.0V, index V 14.01) | Most likely 2079074130463898624, 5.9″ away: a two-parameter solution (no parallax), G 11.535, BP − RP 3.701, predicted V 13.740. It may include the close companion GJ 1245 C. |
+
+Inference, not catalogue lookup: components were identified from photometry and relative brightness. SIMBAD was not consulted. For 61 Cygni the positions agree as well: the source matched first lies south-east of the other, and B is south-east of A.
+
+What changed: only those three `verification` records in `nearby-stars.json`, plus an erratum line in its `notes`. No index value changed. The rows still carry the companion's parallax, which is the system's parallax. Each record now has `status: "companion"`, with:
+- `parallaxSourceId` and `parallaxComponent`: the source the values were checked against, and which companion it is;
+- `componentSourceId`: the object's own source, or null;
+- `erratum`: the reason, with its date.
+
+The page labels these rows "Gaia DR3, companion's parallax (checked)" and explains them in the details panel. The catalog-v2 tiles were rebuilt with `scripts/catalog/build-tiles.mjs`. The rows are unchanged, except that 2947050466531873024, 1872046574983497216 and 2079073928612821760 no longer carry the names Sirius A, 61 Cygni A and GJ 1245 A. 39 rows are named. The tile sha256s in `index.json` changed with them. The view now labels those sources, and 1872046609345556480, as members of their systems.
+
+Not changed, but uncertain: Wolf 424 A (3902874650601954816) and Wolf 424 B (3902874650602495232) have the same photometry (G 11.240 and 11.235), as do the index V values (13.18 and 13.17). The check cannot say which source is A. Both have poor astrometry (RUWE 13.9 and 6.1), and their parallaxes differ by 7.6 mas.
+
+### Photometric check (catalog-v2 amendment 5)
+- Relation: G − V = −0.02704 + 0.01424 x − 0.2156 x² + 0.01426 x³, with x = BP − RP and σ = 0.03017 mag. Source: Gaia EDR3 documentation release 1.1, section 5.5.1, "Relationships with other photometric systems" (Carrasco & Bellazzini), Table 5.7, Johnson–Cousins. Validity −0.5 < BP − RP < 5.0 (Table 5.8). The fit used Stetson (2000) standards with G < 13. Read 2026-12-22 at https://gea.esac.esa.int/archive/documentation/GEDR3/Data_processing/chap_cu5pho/cu5pho_sec_photSystem/cu5pho_ssec_photRelations.html. DR3 photometry is EDR3's.
+- Test: residual = V(index) − (G − (G − V)(BP − RP)). It must satisfy |residual| ≤ **0.5 mag**. A source with BP − RP outside (−0.5, 5.0), with G ≥ 13, or with no V or BP − RP is "not tested" and is accepted. Code: `scripts/catalog/photometry.mjs`. `build-tiles.mjs` refuses to build, naming no row, if any verified index row is inconsistent. `tests/e2e/stars-v2-data.mjs` re-checks every named tile row.
+- Why 0.5 mag: the tolerance is empirical. The 36 tested rows that are not mix-ups lie within −0.353 to +0.060 mag. Red M dwarfs sit below the relation, and their V magnitudes vary. The mix-ups give −0.775, −0.806 and −10.03. Each companion's own V fits its source (Sirius B −0.13, 61 Cyg B +0.01, GJ 1245 B −0.23).
+- Audit of all 42 checked rows, against the source each was checked against: 36 consistent, 3 inconsistent (the erratum), 3 not tested. Of the three, SCR 1845−6357 A and DENIS J1048−3956 have BP − RP > 5. DENIS 0255−4700 has G 18.57, with archive `phot_bp_mean_flux_over_error` 6.0. Each of the three is the only Gaia source with a matching parallax within 0.2° of its index position.
+
+| Row | Gaia DR3 source_id | Index V | G | BP − RP | Predicted V | V − predicted | Result |
+|---|---|---|---|---|---|---|---|
+| Proxima Centauri | 5853498713190525696 | 11.09 | 8.985 | 3.805 | 11.293 | -0.203 | consistent |
+| Barnard's Star | 4472832130942575872 | 9.53 | 8.194 | 2.834 | 9.587 | -0.057 | consistent |
+| Wolf 359 | 3864972938605115520 | 13.44 | 11.038 | 4.185 | 13.737 | -0.297 | consistent |
+| Lalande 21185 | 762815470562110464 | 7.47 | 6.551 | 2.216 | 7.450 | 0.020 | consistent |
+| Sirius A | 2947050466531873024 | -1.46 | 8.524 | -0.278 | 8.572 | -10.032 | **inconsistent: source is Sirius B** |
+| Ross 154 | 4075141768785646848 | 10.43 | 9.126 | 2.834 | 10.520 | -0.090 | consistent |
+| Ross 248 | 1926461164913660160 | 12.29 | 10.379 | 3.529 | 12.415 | -0.125 | consistent |
+| Epsilon Eridani | 5164707970261890560 | 3.73 | 3.466 | 1.140 | 3.736 | -0.006 | consistent |
+| Lacaille 9352 | 6553614253923452800 | 7.34 | 6.522 | 2.098 | 7.337 | 0.003 | consistent |
+| Ross 128 | 3796072592206250624 | 11.13 | 9.601 | 3.033 | 11.171 | -0.041 | consistent |
+| 61 Cygni A | 1872046574983497216 | 5.21 | 5.451 | 1.715 | 6.016 | -0.806 | **inconsistent: source is 61 Cygni B** |
+| Struve 2398 A | 2154880616774131840 | 8.9 | 7.854 | 2.461 | 8.940 | -0.040 | consistent |
+| Groombridge 34 A | 385334230892516480 | 8.08 | 7.219 | 2.164 | 8.080 | -0.000 | consistent |
+| DX Cancri | 703790044252850688 | 14.78 | 12.167 | 4.398 | 15.089 | -0.309 | consistent |
+| Epsilon Indi A | 6412595290592307840 | 4.69 | 4.323 | 1.297 | 4.663 | 0.027 | consistent |
+| Tau Ceti | 2452378776434477184 | 3.49 | 3.300 | 1.051 | 3.534 | -0.044 | consistent |
+| GJ 1061 | 4848140361962951552 | 13.09 | 10.995 | 3.665 | 13.165 | -0.075 | consistent |
+| YZ Ceti | 2358524597030794112 | 12.02 | 10.437 | 3.197 | 12.156 | -0.136 | consistent |
+| Luyten's Star | 3139847906307949696 | 9.86 | 8.576 | 2.758 | 9.905 | -0.045 | consistent |
+| Teegarden's Star | 35227046884571776 | 15.14 | 12.263 | 4.529 | 15.323 | -0.183 | consistent |
+| Kapteyn's Star | 4810594479418041856 | 8.84 | 8.064 | 2.027 | 8.829 | 0.011 | consistent |
+| Lacaille 8760 | 6583272171336048640 | 6.67 | 5.984 | 1.854 | 6.635 | 0.035 | consistent |
+| SCR 1845−6357 A | 6439125097427143808 | 17.39 | 14.005 | 5.113 | 17.690 |  | not tested (BP − RP 5.11292 outside the relation's domain) |
+| DENIS J1048−3956 | 5393446658454453632 | 17.39 | 14.006 | 5.154 | 17.734 |  | not tested (BP − RP 5.153656 outside the relation's domain) |
+| Wolf 1061 | 4330690742322011520 | 10.07 | 8.802 | 2.732 | 10.108 | -0.038 | consistent |
+| Van Maanen's Star | 2552928187080872832 | 12.38 | 12.299 | 0.598 | 12.392 | -0.012 | consistent |
+| Gliese 1 | 2306965202564744064 | 8.55 | 7.682 | 2.186 | 8.560 | -0.010 | consistent |
+| TZ Arietis | 76868614540049408 | 12.27 | 10.681 | 3.188 | 12.392 | -0.122 | consistent |
+| Wolf 424 A | 3902874650601954816 | 13.18 | 11.240 | 3.498 | 13.245 | -0.065 | consistent |
+| Gliese 687 | 1637645127018395776 | 9.17 | 8.029 | 2.518 | 9.159 | 0.011 | consistent |
+| Gliese 674 | 5951824121022278144 | 9.38 | 8.336 | 2.465 | 9.425 | -0.045 | consistent |
+| LHS 292 | 3757613049856225792 | 15.6 | 12.837 | 4.581 | 15.953 | -0.353 | consistent |
+| Gliese 440 | 5332606522595645952 | 11.5 | 11.423 | 0.286 | 11.463 | 0.037 | consistent |
+| GJ 1245 A | 2079073928612821760 | 13.46 | 11.908 | 3.823 | 14.235 | -0.775 | **inconsistent: source is GJ 1245 B (G 208-45)** |
+| Gliese 876 | 2603090003484152064 | 10.17 | 8.875 | 2.809 | 10.247 | -0.077 | consistent |
+| LHS 288 | 5254061535106490112 | 13.9 | 11.859 | 3.681 | 14.045 | -0.145 | consistent |
+| GJ 1002 | 2441630500517079808 | 13.76 | 11.774 | 3.675 | 13.953 | -0.193 | consistent |
+| DENIS 0255−4700 | 4752399493622045696 | 22.92 | 18.573 | 4.873 | 22.000 |  | not tested (G 18.57293 outside the relation's domain) |
+| Groombridge 1618 | 823773494718931968 | 6.59 | 5.961 | 1.722 | 6.530 | 0.060 | consistent |
+| Gliese 412 A | 778947814402602752 | 8.77 | 7.913 | 2.104 | 8.731 | 0.039 | consistent |
+| AD Leonis | 625453654702751872 | 9.32 | 8.204 | 2.565 | 9.372 | -0.052 | consistent |
+| Gliese 832 | 6562924609150908416 | 8.66 | 7.740 | 2.240 | 8.657 | 0.003 | consistent |
+
+- Archive query for this audit: anonymous POST to `https://gea.esac.esa.int/tap-server/tap/sync` (`FORMAT=csv`, User-Agent `space-lab-catalog-fetch/1.0`, no credentials or personal data). Run at 2026-12-22T13:59:27Z: HTTP 200, 48 375 rows, sha256 `850d9f821310349ecfa4a9c284d472d5ab48ff85d754e403a042fc392dd1fbd4`. The response was kept in the session scratchpad, not committed. ADQL: `SELECT source_id, ra, dec, parallax, parallax_error, pmra, pmdec, phot_g_mean_mag, bp_rp, phot_bp_mean_flux_over_error, phot_rp_mean_flux_over_error, phot_bp_rp_excess_factor, ruwe, astrometric_params_solved FROM gaiadr3.gaia_source WHERE <one 1 = CONTAINS(POINT('ICRS', ra, dec), CIRCLE('ICRS', raDeg, decDeg, 0.07)) per index row, joined by OR> ORDER BY source_id`. The G, BP − RP and parallax values above are also in the TASK-0083 response that the tiles copy, and the two responses agree for all 43 sources named in this erratum. The exception is 2079074130463898624, which has no parallax and appears only in this audit query.
 
 ### Model choices (labelled in the UI)
 - Distance d = 1000/ϖ pc, with σ_d = d·σ_ϖ/ϖ to first order. The largest σ_ϖ/ϖ is 1.3% (WISE 1741+2553). 1 pc = 648000/π au (IAU 2015 B2), 1 au = 149 597 870 700 m (IAU 2012 B2), 1 ly = 365.25 × 86400 s × c, so 1 pc = 3.26156377716743 ly. These are exact definitions, derived here rather than quoted.
@@ -400,13 +473,13 @@ Data: `apps/web/public/data/stars-v2/index.json` plus five distance-shell tiles,
 - `parallax_over_error >= 10` was kept: the tiles are 427 KB gzip, well inside the 1.5 MB budget.
 
 ### Files
-- Rows are arrays in `index.columns` order: `source_id` (string, since 64-bit ids do not fit a JS number), `ra_deg`, `dec_deg` (ICRS, epoch 2016.0), `parallax_mas`, `parallax_error_mas`, `pmra_masyr`, `pmdec_masyr`, `phot_g_mean_mag`, `bp_rp` (null in 148 rows), `radial_velocity_kms` (null in 1657 rows), `name` (only on the 42 index matches; the row's `name` in nearby-stars.json). Numbers are the archive's CSV literals parsed as doubles, not rounded.
+- Rows are arrays in `index.columns` order: `source_id` (string, since 64-bit ids do not fit a JS number), `ra_deg`, `dec_deg` (ICRS, epoch 2016.0), `parallax_mas`, `parallax_error_mas`, `pmra_masyr`, `pmdec_masyr`, `phot_g_mean_mag`, `bp_rp` (null in 148 rows), `radial_velocity_kms` (null in 1657 rows), `name` (only on the 39 verified index matches that pass the photometric check; the row's `name` in nearby-stars.json; 42 before the 2026-12-22 erratum). Numbers are the archive's CSV literals parsed as doubles, not rounded.
 - Tile file: `{ "schema": 2, "minPc", "maxPc", "rows": [...] }`, written with `JSON.stringify(…, null, 2)` (which is also the Biome format the lint gate expects), rows nearest first. A row is in the shell with minPc < 1000/parallax ≤ maxPc. Counts: 0–5 pc 50, 5–10 pc 263, 10–15 pc 754, 15–20 pc 1553, 20–25 pc 2692.
 - Distance, absolute G and xyz are not stored; the view derives them from 1/ϖ with no bias correction.
-- Companions resolved by Gaia appear as their own unnamed rows (for example 61 Cyg B 1872046609345556480 and both Gliese 65 sources), unlike nearby-stars.json, which nests companions in their primary's row.
+- Companions resolved by Gaia appear as their own unnamed rows (for example 61 Cyg B 1872046574983497216, 61 Cyg A 1872046609345556480 and both Gliese 65 sources), unlike nearby-stars.json, which nests companions in their primary's row. The view labels them as members of their index system. The labels come from the companion records, or, for the rest, from the index row within 0.15° whose parallax agrees within 5% (`memberFinder` in `apps/web/src/stars/catalogV2.ts`). That gives 11 member rows in all.
 
 ### Cross-match with nearby-stars.json
-All 42 verified index rows are present by source_id. For each, the tile's parallax and error equal nearby-stars.json to 4 decimals (largest difference 4.9 × 10⁻⁵ mas), Gaia RA/Dec are within 0.005° of the transcribed 0.01° values, and the J2000 index position is within 0.06° (largest: Barnard's Star, 0.046°). `tests/e2e/stars-v2-data.mjs` enforces these on every run.
+All 42 sources checked in TASK-0046 are present by source_id: the 39 verified rows' sources, and the companion sources of the 3 erratum rows, which are now unnamed. For each, the tile's parallax and error equal nearby-stars.json to 4 decimals (largest difference 4.9 × 10⁻⁵ mas), Gaia RA/Dec are within 0.005° of the transcribed 0.01° values, and the J2000 index position is within 0.06° (largest: Barnard's Star, 0.046°). `tests/e2e/stars-v2-data.mjs` enforces these on every run.
 
 ## Galaxy encounters (galaxy-v1, TASK-0057)
 Model and validation in docs/models/GALAXY.md. No catalogue data: every initial condition is generated from the user's parameters and labelled "Restricted N-body approximation (Toomre & Toomre 1972)".

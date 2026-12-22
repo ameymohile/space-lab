@@ -25,7 +25,7 @@ import {
   passes,
   V2_LABEL,
 } from "./catalogV2";
-import { GaiaDetails, GaiaTable } from "./GaiaTable";
+import { GaiaCredit, GaiaDetails, GaiaTable } from "./GaiaTable";
 import { type MapPoints, type MapStar, StarMap } from "./StarMap";
 import "./stars.css";
 
@@ -238,7 +238,11 @@ export function StarsPage() {
         <h1>Nearby stars</h1>
         <p className="stars-sub">
           Every known star system within 5 parsecs (about 16.3 light-years) of the Sun, from
-          measured parallaxes. Observed catalogue data, not a simulation.
+          measured parallaxes
+          {v2.index
+            ? `, with ${v2.total.toLocaleString("en")} Gaia DR3 stars out to ${extentPc} parsecs (about ${Math.round(extentPc * 3.26156)} light-years)`
+            : ""}
+          . Observed catalogue data, not a simulation.
         </p>
         <LabsNav current="stars" />
       </header>
@@ -283,9 +287,10 @@ export function StarsPage() {
                 </li>
                 {points && (
                   <li>
-                    <span className="swatch swatch-gaia" aria-hidden="true" /> Gaia DR3 star not in
-                    the index (point). Size and brightness follow absolute G, {V2_LABEL}; faint
-                    distant points are hidden until you zoom in. No colour claimed.
+                    <span className="swatch swatch-gaia" aria-hidden="true" /> Gaia DR3 star without
+                    its own index row (point), including other members of index systems. Size and
+                    brightness follow absolute G, {V2_LABEL}; faint distant points are hidden until
+                    you zoom in. No colour claimed. {v2.index && <GaiaCredit index={v2.index} />}
                   </li>
                 )}
                 <li>
@@ -371,7 +376,9 @@ export function StarsPage() {
                 <p className="stars-help">
                   Generated from the Gaia DR3 archive (parallax ≥ 40 mas, parallax over error ≥ 10).
                   Distance and absolute G are {V2_LABEL}. Filter by distance shell or by whether the
-                  star matches a verified index system; choose a name to select it on the map.
+                  star matches a verified index system, belongs to an index system without its own
+                  row, or is Gaia only; choose a name to select it on the map.{" "}
+                  <GaiaCredit index={v2.index} />
                 </p>
                 <GaiaTable
                   index={v2.index}
@@ -493,6 +500,16 @@ function Details({ row, catalog }: { row: Row | null; catalog: Catalog }) {
                   Checked against the Gaia DR3 archive (source_id {row.verification.gaiaDr3SourceId}
                   ) on {catalog.verification.date}.
                 </>
+              ) : row.verification.status === "companion" ? (
+                <strong className="stars-unverified">
+                  This is the Gaia DR3 parallax of {row.verification.parallaxComponent} (source_id{" "}
+                  {row.verification.parallaxSourceId}), checked against the archive; the system
+                  shares one parallax.{" "}
+                  {row.verification.componentSourceId === null
+                    ? `${row.name} has no Gaia DR3 source of its own here.`
+                    : `${row.name} itself is Gaia DR3 ${row.verification.componentSourceId}.`}{" "}
+                  {row.verification.erratum}
+                </strong>
               ) : (
                 <strong className="stars-unverified">Unverified: {row.verification.reason}</strong>
               )}
@@ -542,13 +559,16 @@ function Details({ row, catalog }: { row: Row | null; catalog: Catalog }) {
 
 function Provenance({ catalog }: { catalog: Catalog }) {
   const verified = catalog.rows.filter((r) => r.verification.status === "verified").length;
+  const companion = catalog.rows.filter((r) => r.verification.status === "companion").length;
   return (
     <details className="stars-provenance">
       <summary>Sources, licences and what was checked</summary>
       <p>
         {verified} of {catalog.rows.length} rows have their parallax, parallax error and position
-        checked against the Gaia DR3 archive ({catalog.verification.date}). The rest are marked
-        unverified. {catalog.verification.method}
+        checked against the Gaia DR3 archive ({catalog.verification.date}).{" "}
+        {companion > 0 &&
+          `${companion} more carry a companion's checked Gaia DR3 parallax (erratum 2026-12-22). `}
+        The rest are marked unverified. {catalog.verification.method}
       </p>
       <p>{catalog.epoch}</p>
       <ul>

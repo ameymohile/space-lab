@@ -11,10 +11,12 @@ import { join } from "node:path";
 export const TAP_SYNC = "https://gea.esac.esa.int/tap-server/tap/sync";
 export const USER_AGENT = "space-lab-catalog-fetch/1.0";
 
-/** Gaia DR3 source_ids of the verified rows of the 53-row index (nearby-stars.json). */
+/** Gaia DR3 source_ids checked against the rows of the 53-row index (nearby-stars.json). */
 export function indexSourceIds(nearby) {
+  // TASK-0094: the companion sources of the erratum rows stay in the list, so a re-run sends the
+  // same ADQL as the 2026-12-22 run (all of them pass the parallax cut anyway).
   const ids = nearby.rows
-    .map((row) => row.verification?.gaiaDr3SourceId)
+    .map((row) => row.verification?.gaiaDr3SourceId ?? row.verification?.parallaxSourceId)
     .filter((id) => typeof id === "string");
   for (const id of ids) if (!/^\d+$/.test(id)) throw new Error(`bad source_id ${id}`);
   return [...new Set(ids)].sort();

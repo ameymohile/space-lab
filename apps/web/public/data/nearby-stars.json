@@ -7,7 +7,8 @@
   "notes": [
     "Facts only. See docs/DATA_SOURCES.md, 'Nearby stars (TASK-0046)', for every source, licence and the verification method.",
     "vMag is the V-band apparent magnitude. Brown dwarfs that the index lists only in the J band have vMag null and jMag set.",
-    "Masses are estimates as listed by the index; they were not checked against primary papers."
+    "Masses are estimates as listed by the index; they were not checked against primary papers.",
+    "Erratum 2026-12-22 (TASK-0094, review CLAUDE-0092 M1): the verification records of Sirius A, 61 Cygni A and GJ 1245 A named Gaia DR3 sources that are their companions (Sirius B, 61 Cygni B, GJ 1245 B), shown by a V against Gaia G and BP − RP check. Only those three records changed: they now have status 'companion', say whose parallax was checked (parallaxSourceId, parallaxComponent) and give the star's own Gaia DR3 source where one exists (componentSourceId). No index value changed. See docs/DATA_SOURCES.md, 'Erratum 2026-12-22'."
   ],
   "sources": {
     "gaia-dr3": {
@@ -346,12 +347,15 @@
       ],
       "indexSource": "wikipedia-index",
       "verification": {
-        "status": "verified",
+        "status": "companion",
         "against": "gaia-dr3-archive",
-        "gaiaDr3SourceId": "2947050466531873024",
+        "parallaxSourceId": "2947050466531873024",
+        "parallaxComponent": "Sirius B",
         "gaiaRaDeg2016": 101.29,
         "gaiaDecDeg2016": -16.72,
-        "fields": ["parallaxMas", "parallaxErrorMas", "position"]
+        "fields": ["parallaxMas", "parallaxErrorMas", "position"],
+        "componentSourceId": null,
+        "erratum": "Erratum 2026-12-22 (TASK-0094, review CLAUDE-0092 M1): until this date the row was marked verified against this source. The parallax, parallax error and position checks still hold, but the source is Sirius B (DA2, index V 8.44): its Gaia photometry (G 8.524, BP − RP −0.278: predicted V 8.572, vs Sirius A's index V −1.46) fits the companion and not this star (Gaia EDR3 G − V relation, docs/DATA_SOURCES.md 'Photometric check'). The index values are unchanged and are the companion's, which shares the system's parallax; no Gaia DR3 source of Sirius A itself was found within 0.07° (only faint sources without parallax, which look like artefacts around a V −1.46 star), so Sirius A has no componentSourceId."
       }
     },
     {
@@ -617,12 +621,15 @@
       ],
       "indexSource": "wikipedia-index",
       "verification": {
-        "status": "verified",
+        "status": "companion",
         "against": "gaia-dr3-archive",
-        "gaiaDr3SourceId": "1872046574983497216",
+        "parallaxSourceId": "1872046574983497216",
+        "parallaxComponent": "61 Cygni B",
         "gaiaRaDeg2016": 316.75,
         "gaiaDecDeg2016": 38.76,
-        "fields": ["parallaxMas", "parallaxErrorMas", "position"]
+        "fields": ["parallaxMas", "parallaxErrorMas", "position"],
+        "componentSourceId": "1872046609345556480",
+        "erratum": "Erratum 2026-12-22 (TASK-0094, review CLAUDE-0092 M1): until this date the row was marked verified against this source. The parallax, parallax error and position checks still hold, but the source is 61 Cygni B (K7.0V, index V 6.03): its Gaia photometry (G 5.451, BP − RP 1.715: predicted V 6.016, vs 61 Cygni A's index V 5.21) fits the companion and not this star (Gaia EDR3 G − V relation, docs/DATA_SOURCES.md 'Photometric check'). The index values are unchanged and are the companion's, which shares the system's parallax; 61 Cygni A is Gaia DR3 1872046609345556480 (285.9949 ± 0.0599 mas, G 4.767, BP − RP 1.463, predicted V 5.190 vs index V 5.21)."
       }
     },
     {
@@ -1519,12 +1526,15 @@
       ],
       "indexSource": "wikipedia-index",
       "verification": {
-        "status": "verified",
+        "status": "companion",
         "against": "gaia-dr3-archive",
-        "gaiaDr3SourceId": "2079073928612821760",
+        "parallaxSourceId": "2079073928612821760",
+        "parallaxComponent": "GJ 1245 B (G 208-45)",
         "gaiaRaDeg2016": 298.48,
         "gaiaDecDeg2016": 44.41,
-        "fields": ["parallaxMas", "parallaxErrorMas", "position"]
+        "fields": ["parallaxMas", "parallaxErrorMas", "position"],
+        "componentSourceId": "2079074130463898624",
+        "erratum": "Erratum 2026-12-22 (TASK-0094, review CLAUDE-0092 M1): until this date the row was marked verified against this source. The parallax, parallax error and position checks still hold, but the source is GJ 1245 B (M6.0V, index V 14.01): its Gaia photometry (G 11.908, BP − RP 3.823: predicted V 14.235, vs GJ 1245 A's index V 13.46) fits the companion and not this star (Gaia EDR3 G − V relation, docs/DATA_SOURCES.md 'Photometric check'). The index values are unchanged and are the companion's, which shares the system's parallax; GJ 1245 A is most likely Gaia DR3 2079074130463898624, 5.9″ away, a two-parameter solution with no parallax (G 11.535, BP − RP 3.701, predicted V 13.740 vs index V 13.46; it may include the close companion GJ 1245 C)."
       }
     },
     {

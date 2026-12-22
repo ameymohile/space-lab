@@ -3,8 +3,11 @@
 // aria-rowindex tell assistive technology the full size and each row's place in it.
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
+  compareGaiaRows,
   type Filter,
   type GaiaRow,
+  type GaiaSort,
+  type GaiaSortKey,
   gaiaId,
   type IndexV2,
   type Membership,
@@ -14,8 +17,8 @@ import {
   V2_LABEL,
 } from "./catalogV2";
 
-type SortKey = "name" | "distance" | "absG" | "gMag" | "bpRp" | "status";
-type Sort = { key: SortKey; dir: 1 | -1 };
+type SortKey = GaiaSortKey;
+type Sort = GaiaSort;
 
 /** Expected row height; the rendered height is measured and used once known. */
 export const ROW_PX = 40;
@@ -23,29 +26,23 @@ const VIEW_ROWS = 14;
 const OVERSCAN = 8;
 
 const displayName = (r: GaiaRow) => r.name ?? `Gaia DR3 ${r.sourceId}`;
-const KEYS: Record<SortKey, (r: GaiaRow) => number | string | null> = {
-  name: (r) => (r.name === null ? `~${r.sourceId}` : r.name),
-  distance: (r) => r.pc,
-  absG: (r) => r.absG,
-  gMag: (r) => r.gMag,
-  bpRp: (r) => r.bpRp,
-  status: membershipLabel,
-};
-
-function compare(a: GaiaRow, b: GaiaRow, { key, dir }: Sort) {
-  const x = KEYS[key](a);
-  const y = KEYS[key](b);
-  // Missing values sort last in both directions.
-  if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1;
-  const order = typeof x === "string" ? x.localeCompare(String(y)) : x - (y as number);
-  return order * dir || a.pc - b.pc;
-}
 
 const MEMBERSHIP: { value: Membership; label: string }[] = [
   { value: "all", label: "All" },
   { value: "verified", label: "Verified index systems" },
+  { value: "members", label: "Other members of index systems" },
   { value: "gaia", label: "Gaia only" },
 ];
+
+/** The visible Gaia credit line (CLAUDE-0092 L6), from the licence and citation of index.json. */
+export function GaiaCredit({ index, className }: { index: IndexV2; className?: string }) {
+  const licence = /CC BY-NC 3\.0 IGO/.test(index.licence) ? "CC BY-NC 3.0 IGO" : index.licence;
+  return (
+    <span className={`stars-gaia-credit${className ? ` ${className}` : ""}`}>
+      Gaia DR3 data: Credit: ESA, Gaia DPAC ({licence}).
+    </span>
+  );
+}
 
 type Props = {
   index: IndexV2;
@@ -60,6 +57,8 @@ export function GaiaTable({ index, rows, filter, onFilter, selectedId, onSelect 
   const [sort, setSort] = useState<Sort>({ key: "distance", dir: 1 });
   const [top, setTop] = useState(0);
   const [rowPx, setRowPx] = useState(ROW_PX);
+  // CLAUDE-0092 L4: the row whose button has focus stays mounted when it scrolls out of view.
+  const [focusedId, setFocusedId] = useState<string | null>(null);
   const body = useRef<HTMLTableSectionElement>(null);
   const shellCounts = useMemo(() => {
     const counts = index.tiles.map(() => 0);
@@ -67,7 +66,7 @@ export function GaiaTable({ index, rows, filter, onFilter, selectedId, onSelect 
     return counts;
   }, [index, rows]);
   const shown = useMemo(
-    () => rows.filter((r) => passes(r, filter)).sort((a, b) => compare(a, b, sort)),
+    () => rows.filter((r) => passes(r, filter)).sort((a, b) => compareGaiaRows(a, b, sort)),
     [rows, filter, sort],
   );
   // Spacer heights must match real rows exactly or long scrolls drift: measure one row.
@@ -78,7 +77,7 @@ export function GaiaTable({ index, rows, filter, onFilter, selectedId, onSelect 
   });
   const first = Math.max(0, Math.floor(top / rowPx) - OVERSCAN);
   const last = Math.min(shown.length, first + VIEW_ROWS + 2 * OVERSCAN);
-  const visible = shown.slice(first, last);
+  const focusedAt = focusedId === null ? -1 : shown.findIndex((r) => r.sourceId === focusedId);
 
   const toggleShell = (i: number) => {
     const shells = new Set(filter.shells);
@@ -161,58 +160,75 @@ export function GaiaTable({ index, rows, filter, onFilter, selectedId, onSelect 
               {header("status", "Index match")}
             </tr>
           </thead>
-          <tbody ref={body}>
-            {first > 0 && (
-              // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a spacer row holds nothing focusable; hiding it keeps it out of the row count.
-              <tr aria-hidden="true" className="stars-spacer">
-                <td colSpan={6} style={{ height: `${first * rowPx}px` }} />
-              </tr>
-            )}
-            {visible.map((r, i) => {
-              const id = gaiaId(r);
-              return (
-                <tr
-                  key={r.sourceId}
-                  aria-rowindex={first + i + 2}
-                  className={id === selectedId ? "is-selected" : undefined}
-                >
-                  <th scope="row">
-                    <button
-                      type="button"
-                      className="stars-pick"
-                      aria-pressed={id === selectedId}
-                      onClick={() => onSelect(id)}
-                    >
-                      {displayName(r)}
-                    </button>
-                  </th>
-                  <td className="num">
-                    {r.pc.toFixed(3)} ± {r.pcError.toPrecision(2)}
-                  </td>
-                  <td className="num">{r.absG.toFixed(2)}</td>
-                  <td className="num">{r.gMag.toFixed(3)}</td>
-                  <td className="num">
-                    {r.bpRp === null ? (
-                      <span className="stars-missing">none</span>
-                    ) : (
-                      r.bpRp.toFixed(3)
-                    )}
-                  </td>
-                  <td>{membershipLabel(r)}</td>
-                </tr>
-              );
-            })}
-            {last < shown.length && (
-              // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a spacer row holds nothing focusable; hiding it keeps it out of the row count.
-              <tr aria-hidden="true" className="stars-spacer">
-                <td colSpan={6} style={{ height: `${(shown.length - last) * rowPx}px` }} />
-              </tr>
-            )}
-          </tbody>
+          <tbody ref={body}>{bodyRows()}</tbody>
         </table>
       </section>
     </>
   );
+
+  /**
+   * The window's rows plus, when it has scrolled out, the focused row at its true place, with
+   * spacer rows for the gaps. Rows keep their keys and relative order, so React never has to move
+   * the focused row's node (moving a focused node would drop focus to <body>).
+   */
+  function bodyRows() {
+    const at = Array.from({ length: last - first }, (_, i) => first + i);
+    if (focusedAt >= 0 && (focusedAt < first || focusedAt >= last)) {
+      at.push(focusedAt);
+      at.sort((x, y) => x - y);
+    }
+    const out: React.ReactNode[] = [];
+    let cursor = 0;
+    const gap = (to: number) => {
+      if (to > cursor)
+        out.push(
+          // biome-ignore lint/a11y/noAriaHiddenOnFocusable: a spacer row holds nothing focusable; hiding it keeps it out of the row count.
+          <tr key={`gap-${out.length}`} aria-hidden="true" className="stars-spacer">
+            <td colSpan={6} style={{ height: `${(to - cursor) * rowPx}px` }} />
+          </tr>,
+        );
+    };
+    for (const i of at) {
+      gap(i);
+      out.push(renderRow(shown[i] as GaiaRow, i));
+      cursor = i + 1;
+    }
+    gap(shown.length);
+    return out;
+  }
+
+  function renderRow(r: GaiaRow, at: number) {
+    const id = gaiaId(r);
+    return (
+      <tr
+        key={r.sourceId}
+        aria-rowindex={at + 2}
+        className={id === selectedId ? "is-selected" : undefined}
+      >
+        <th scope="row">
+          <button
+            type="button"
+            className="stars-pick"
+            aria-pressed={id === selectedId}
+            onClick={() => onSelect(id)}
+            onFocus={() => setFocusedId(r.sourceId)}
+            onBlur={() => setFocusedId((f) => (f === r.sourceId ? null : f))}
+          >
+            {displayName(r)}
+          </button>
+        </th>
+        <td className="num">
+          {r.pc.toFixed(3)} ± {r.pcError.toPrecision(2)}
+        </td>
+        <td className="num">{r.absG.toFixed(2)}</td>
+        <td className="num">{r.gMag.toFixed(3)}</td>
+        <td className="num">
+          {r.bpRp === null ? <span className="stars-missing">none</span> : r.bpRp.toFixed(3)}
+        </td>
+        <td>{membershipLabel(r)}</td>
+      </tr>
+    );
+  }
 }
 
 /** Details for a Gaia-only star (index-matched rows use the index details instead). */

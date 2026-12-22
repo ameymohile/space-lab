@@ -10,13 +10,43 @@
 // - "real": no interception; the build's own files from TASK-0083 (skipped if not present).
 // Set STARS_V2_SHOT=<dir> to also save screenshots there.
 import "./ts-hooks.mjs";
-import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { generateFixture } from "./fixtures/stars-v2/generate.mjs";
 
 const { LABS, ROUTES } = await import("../../apps/web/src/routes.ts");
 const REAL_INDEX = fileURLToPath(new URL("../../dist/data/stars-v2/index.json", import.meta.url));
+
+/**
+ * TASK-0094 (CLAUDE-0092 L2): a name-only match is never "verified", so the fixture's index rows
+ * get the real Gaia source_ids of the verified index rows (the other rows stay name-only matches).
+ * The tile sha256s in index.json are recomputed. Still served only by request interception.
+ */
+function withVerifiedIds(fixture) {
+  const nearby = JSON.parse(
+    readFileSync(new URL("../../apps/web/public/data/nearby-stars.json", import.meta.url), "utf8"),
+  );
+  const ids = new Map(
+    nearby.rows
+      .filter((r) => r.verification.status === "verified")
+      .map((r) => [r.name, r.verification.gaiaDr3SourceId]),
+  );
+  const files = new Map(fixture.files);
+  const index = JSON.parse(files.get("index.json"));
+  const at = index.columns.indexOf("source_id");
+  const nameAt = index.columns.indexOf("name");
+  for (const t of index.tiles) {
+    const tile = JSON.parse(files.get(t.file));
+    for (const row of tile.rows) if (ids.has(row[nameAt])) row[at] = ids.get(row[nameAt]);
+    const text = JSON.stringify(tile);
+    files.set(t.file, text);
+    t.sha256 = createHash("sha256").update(text).digest("hex");
+  }
+  files.set("index.json", JSON.stringify(index));
+  return { ...fixture, files };
+}
 
 const assert = (ok, message) => {
   if (!ok) throw new Error(message);
@@ -27,7 +57,7 @@ const pct = (xs, p) => {
 };
 
 export async function runStarsV2Tests({ browser, url, step, axeSource }) {
-  const fixture = generateFixture({ count: 5000 });
+  const fixture = withVerifiedIds(generateFixture({ count: 5000 }));
   const total = fixture.rows;
   const totalText = total.toLocaleString("en");
   const shotDir = process.env.STARS_V2_SHOT ?? null;
@@ -48,6 +78,7 @@ export async function runStarsV2Tests({ browser, url, step, axeSource }) {
       await page.route("**/data/stars-v2/*", async (route) => {
         const name = new URL(route.request().url()).pathname.split("/").pop();
         log.push(name);
+        if (mode === "netfail") return route.abort("internetdisconnected");
         const body = mode === "fixture" ? fixture.files.get(name) : undefined;
         if (body === undefined) return route.fulfill({ status: 404, body: "not found" });
         if (name !== "index.json" && tileDelayMs > 0)
@@ -301,7 +332,28 @@ export async function runStarsV2Tests({ browser, url, step, axeSource }) {
       if (shotDir) await page.screenshot({ path: join(shotDir, "stars-v2-real-1440.png") });
       await page.getByRole("radio", { name: "Verified index systems" }).check();
       const verified = await rowCount(page);
-      assert(verified >= 40 && verified <= 53, `${verified} verified index systems`);
+      assert(verified === 39, `${verified} verified index systems`);
+      // TASK-0094 (CLAUDE-0092 M1): no Gaia row is called Sirius A, 61 Cygni A or GJ 1245 A.
+      for (const name of ["Sirius A", "61 Cygni A", "GJ 1245 A"]) {
+        const n = await gaiaTable(page).getByRole("button", { name, exact: true }).count();
+        assert(n === 0, `${name} still names a Gaia row`);
+      }
+      // L3: members of index systems are labelled and filtered as members, not "Gaia only".
+      await page.getByRole("radio", { name: "Other members of index systems" }).check();
+      const members = await rowCount(page);
+      assert(members === 11, `${members} member rows`);
+      const memberText = await gaiaTable(page).locator("tbody").innerText();
+      assert(/Member of the 61 Cygni system \(61 Cygni A\)/.test(memberText), memberText);
+      assert(/Gliese 65 system/.test(memberText), "Gliese 65 members not labelled");
+      await page.getByRole("radio", { name: "Gaia only" }).check();
+      const onlyText = await gaiaTable(page).locator("tbody").innerText();
+      assert(!/5140693571158946048|5140693571158739840/.test(onlyText), "Gliese 65 in Gaia only");
+      // L6: the credit and licence are visible without opening the details.
+      const credit = page.locator(".stars-gaia-credit").first();
+      assert(await credit.isVisible(), "Gaia credit not visible");
+      const creditText = await credit.innerText();
+      assert(/Credit: ESA, Gaia DPAC \(CC BY-NC 3\.0 IGO\)/.test(creditText), creditText);
+      await page.getByRole("radio", { name: "Verified index systems" }).check();
       // A verified match selects the index row (shared id) and keeps the index details.
       await gaiaTable(page).getByRole("button", { name: "Proxima Centauri", exact: true }).click();
       assert((await selected(page)) === "proxima-centauri", `selected ${await selected(page)}`);
@@ -316,6 +368,126 @@ export async function runStarsV2Tests({ browser, url, step, axeSource }) {
       await context.close();
     }
   });
+
+  await step("stars v2: name sort puts unnamed rows last (CLAUDE-0092 L1)", async () => {
+    const { context, page } = await open();
+    try {
+      await loaded(page);
+      const table = gaiaTable(page);
+      const firstName = () => table.locator("tbody th[scope=row] button").first().innerText();
+      await table.getByRole("button", { name: /^Name or source_id/ }).click();
+      const up = await firstName();
+      assert(!/^Gaia DR3 /.test(up), `Name ▲ starts with ${up}`);
+      await table.getByRole("button", { name: /^Name or source_id/ }).click();
+      const down = await firstName();
+      assert(!/^Gaia DR3 /.test(down), `Name ▼ starts with ${down}`);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "stars v2: a focused row keeps focus when scrolled away (CLAUDE-0092 L4)",
+    async () => {
+      const { context, page } = await open();
+      try {
+        await loaded(page);
+        const row = gaiaTable(page).getByRole("button", { name: "Lalande 21185", exact: true });
+        await row.focus();
+        await page.locator(".stars-vscroll").evaluate((el) => {
+          el.scrollTop = el.scrollHeight;
+        });
+        await page.waitForFunction(() => {
+          const r = [...document.querySelectorAll(".stars-gaia-table tbody tr[aria-rowindex]")];
+          return r.some((x) => Number(x.getAttribute("aria-rowindex")) > 4000);
+        });
+        await page.waitForTimeout(100);
+        const active = await page.evaluate(() => ({
+          tag: document.activeElement?.tagName,
+          text: document.activeElement?.textContent,
+        }));
+        assert(active.text === "Lalande 21185", `focus went to ${active.tag} "${active.text}"`);
+        // The kept row still carries its own place in the table.
+        const kept = await page.evaluate(
+          () => document.activeElement?.closest("tr")?.getAttribute("aria-rowindex") ?? null,
+        );
+        assert(Number(kept) > 1 && Number(kept) < 100, `kept row aria-rowindex ${kept}`);
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step("stars v2: a failed index.json request raises an alert (CLAUDE-0092 L5)", async () => {
+    const { context, page } = await open({ mode: "netfail" });
+    try {
+      await status(page)
+        .filter({ hasText: /could not be loaded/ })
+        .waitFor();
+      const text = await status(page).innerText();
+      assert(!/not installed/.test(text), text);
+      const alert = await page.locator(".stars-v2-status [role=alert]").innerText();
+      assert(/index\.json could not be requested/.test(alert), `alert: ${alert}`);
+      const rows = await indexTable(page).locator("tbody tr").count();
+      assert(rows >= 50 && rows <= 60, `${rows} index rows`);
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "stars v2: the Gaia credit is visible without expanding (CLAUDE-0092 L6)",
+    async () => {
+      const { context, page } = await open();
+      try {
+        await loaded(page);
+        const credit = page.locator(".stars-gaia-credit");
+        assert(
+          (await credit.count()) > 0 && (await credit.first().isVisible()),
+          "no visible credit",
+        );
+        // The fixture's licence text is its own; the real build's is checked in the real-data step.
+        for (const c of await credit.all()) {
+          const t = await c.innerText();
+          assert(/Gaia DR3 data: Credit: ESA, Gaia DPAC \(.+\)/.test(t), t);
+        }
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "stars v2: masthead and Home view cover 25 pc with Gaia (CLAUDE-0092 L8)",
+    async () => {
+      const { context, page } = await open();
+      try {
+        await loaded(page);
+        const masthead = await page.locator(".stars-masthead .stars-sub").innerText();
+        assert(/25 parsecs/.test(masthead), `masthead: ${masthead}`);
+        const home = Number(await canvas(page).getAttribute("data-view-distance"));
+        assert(home >= 60 && home <= 70, `Home distance with Gaia ${home}`);
+        await page.getByRole("button", { name: "Zoom in" }).click();
+        await page.getByRole("button", { name: "Reset view" }).click();
+        const reset = Number(await canvas(page).getAttribute("data-view-distance"));
+        assert(reset === home, `Reset view gave ${reset}, Home ${home}`);
+      } finally {
+        await context.close();
+      }
+      const absent = await open({ mode: "absent" });
+      try {
+        await status(absent.page)
+          .filter({ hasText: /not installed/ })
+          .waitFor();
+        const d = Number(await canvas(absent.page).getAttribute("data-view-distance"));
+        assert(d === 13, `index-only Home distance ${d}`);
+        const masthead = await absent.page.locator(".stars-masthead .stars-sub").innerText();
+        assert(!/25 parsecs/.test(masthead), `masthead without Gaia: ${masthead}`);
+      } finally {
+        await absent.context.close();
+      }
+    },
+  );
 
   await step("stars v2: axe clean with the catalogue loaded; fits 320 px", async () => {
     const { context, page, errors } = await open();

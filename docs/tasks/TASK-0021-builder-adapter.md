@@ -1,5 +1,5 @@
 # TASK-0021 Builder and derived observables in the adapter (wasm-v1.3)
-v1.3 implemented (awaiting review); v1.4 follows. Owner: Claude "builder". Branch task/0021-builder, worktree .tools/0021-builder, base 3c4c993.
+v1.3 and v1.4 implemented (awaiting review). Owner: Claude "builder". Branch task/0021-builder, worktree .tools/0021-builder, base 3c4c993.
 **Contract:** docs/contracts/wasm-v1.md v1.3 (binding; propose clarifications in your report). **Allowed:** crates/simulation-wasm/**, docs/DATA_SOURCES.md (template data), the root Cargo.toml only if needed, this file. Don't edit crates/simulation-core or crates/astro-models (consume them; request changes).
 ## Acceptance
 - [x] Every v1.3 export, with native tests: an empty preset isn't runnable; two stars make it runnable; a binary is bound with a correct period (Kepler); a planet around each star of a binary; template defaults and limits; derived values for Earth in preset 1 (a ≈ 1 au, e ≈ 0.017, period ≈ 365.25 d, T_eq ≈ 255 K with A = 0.306, HZ status 0); Venus too hot; a black-hole kind; atomic failures; the 16-body cap; previous presets and tests unchanged.
@@ -28,3 +28,9 @@ v1.3 implemented (awaiting review); v1.4 follows. Owner: Claude "builder". Branc
 - Builder star mass limits aren't exported; propose `lab_star_kind_limit(kind, 0|1)`.
 - ASTRO_MODELS.md is outside this task's files; the derived-field classifications are in DATA_SOURCES.md and need copying there.
 - Archetype albedos use the 0.3 default; Ceres- and Halley-like T_eq are lower bounds.
+
+## Result (v1.4 encounters, 2026-12-22)
+- Merged task/0001-lab (core v2.1 substepping, contract v1.4). `lab_step` uses `step_substepped` on a `with_substeps` system; merges replay onto the config; work budget 2e6 pair evaluations per call; one body left makes the lab not runnable.
+- New exports: `lab_merge_count`, `lab_merge`, `lab_merge_name_ptr/len`, `lab_last_substeps`, `lab_last_min_substep_s`.
+- Tests: new `tests/encounters.rs` (5): near miss resolved by substeps without a merge; head-on pair merges and is reported; budget stops at 8334 steps with 16 bodies and returns OK; one body left gives NOT_READY; presets 0 and 1 bit-identical to plain `step`. The unit test `step_stops_at_first_failure_and_keeps_prior_steps` now uses an unresolvable 1 km flyby of 1 kg bodies, because a head-on pair merges under v1.4.
+- Note: preset 1 (11 bodies) reaches the budget at 18 182 steps, so a 20 000-step call returns fewer steps there.

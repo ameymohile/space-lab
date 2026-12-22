@@ -247,6 +247,38 @@ mod exports {
     pub extern "C" fn lab_derived(i: u32, field: u32) -> f64 {
         with_lab(f64::NAN, |lab| lab.derived(index(i), field))
     }
+    // wasm-v1.4 encounters.
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_count() -> u32 {
+        // At most 15 merges per call (16 bodies), so the cast cannot truncate.
+        with_lab(0, |lab| lab.merge_count() as u32)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge(i: u32, field: u32) -> f64 {
+        with_lab(f64::NAN, |lab| lab.merge_field(index(i), field))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_name_ptr(i: u32) -> u32 {
+        with_lab(0, |lab| str_ptr(lab.merge_name(index(i)).as_ref()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_name_len(i: u32) -> u32 {
+        with_lab(0, |lab| str_len(lab.merge_name(index(i)).as_ref()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_last_substeps() -> u32 {
+        with_lab(0, |lab| lab.last_substeps())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_last_min_substep_s() -> f64 {
+        with_lab(f64::NAN, |lab| lab.last_min_substep_s())
+    }
 }
 
 pub use exports::*;

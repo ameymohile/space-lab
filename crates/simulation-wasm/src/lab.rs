@@ -578,7 +578,24 @@ pub struct Lab {
     sim: Option<Sim>,
     elapsed_s: f64,
     steps_taken: u32,
+    /// wasm-v1.4: merges and substep statistics of the most recent `step`.
+    merges: Vec<MergeRecord>,
+    last_substeps: u32,
+    last_min_substep_s: f64,
 }
+
+/// One merge during a `step` call (wasm-v1.4 `lab_merge`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MergeRecord {
+    survivor: &'static str,
+    absorbed: &'static str,
+    time_s: f64,
+    /// The absorbed body's catalog slot, or its index just before the merge.
+    slot: f64,
+}
+
+/// wasm-v1.4 work budget: trial-force pair evaluations per `step` call.
+pub const WORK_BUDGET_PAIRS: u64 = 2_000_000;
 
 impl Lab {
     /// Default config: the catalog at catalog masses, no added body.
@@ -648,6 +665,9 @@ impl Lab {
             sim: None,
             elapsed_s: 0.0,
             steps_taken: 0,
+            merges: Vec::new(),
+            last_substeps: 0,
+            last_min_substep_s: f64::NAN,
         };
         lab.rebuild(entries)?;
         Ok(lab)
@@ -685,7 +705,7 @@ impl Lab {
             }
         }
 
-        let system = System::new(bodies, STEP_S)?;
+        let system = System::with_substeps(bodies, STEP_S)?;
         let momentum_scale: f64 = system
             .bodies()
             .iter()
@@ -725,6 +745,9 @@ impl Lab {
         self.sim = sim;
         self.elapsed_s = 0.0;
         self.steps_taken = 0;
+        self.merges.clear();
+        self.last_substeps = 0;
+        self.last_min_substep_s = f64::NAN;
         Ok(())
     }
 
@@ -977,19 +1000,113 @@ impl Lab {
         self.entries.first().map_or(0.0, |e| e.mass_kg)
     }
 
-    /// Advance up to `count` steps, keeping every committed step on failure.
+    /// Advance up to `count` intervals with core `step_substepped`, keeping
+    /// every committed interval on failure. Contacts merge (wasm-v1.4). Stops
+    /// early, still OK, once the work budget is spent or one body remains.
     pub fn step(&mut self, count: u32) -> Result<(), Status> {
         self.steps_taken = 0;
+        self.merges.clear();
+        self.last_substeps = 0;
+        self.last_min_substep_s = f64::NAN;
         if count > MAX_STEPS_PER_CALL {
             return Err(Status::Invalid);
         }
-        let sim = self.sim.as_mut().ok_or(Status::NotReady)?;
+        if !self.runnable() {
+            return Err(Status::NotReady);
+        }
+        let mut work: u64 = 0;
         for _ in 0..count {
-            sim.system.step()?;
+            if work >= WORK_BUDGET_PAIRS || self.entries.len() < 2 {
+                break;
+            }
+            let sim = self.sim.as_mut().ok_or(Status::NotReady)?;
+            let n = sim.system.bodies().len() as u64;
+            let (events, stats) = sim.system.step_substepped()?;
+            // Upper bound on trial force evaluations: 2 per accepted substep,
+            // at most 2 per rejected trial (one per bisection, s − 1 of them)
+            // and per merge retry, each over n(n−1)/2 pairs.
+            let trials = 4 * u64::from(stats.substeps) - 2 + 2 * events.len() as u64;
+            work += n * (n - 1) / 2 * trials;
             self.steps_taken += 1;
             self.elapsed_s += STEP_S;
+            self.last_substeps = self.last_substeps.max(stats.substeps);
+            self.last_min_substep_s = self.last_min_substep_s.min(stats.min_substep_s);
+            for event in events {
+                self.record_merge(event.survivor, event.absorbed);
+            }
+            // Survivors carry the merged mass and radius into later rebuilds.
+            let bodies = self.sim.as_ref().map_or(&[][..], |s| s.system.bodies());
+            for (entry, body) in self.entries.iter_mut().zip(bodies) {
+                entry.mass_kg = body.mass_kg;
+                entry.radius_m = body.radius_m;
+            }
         }
         Ok(())
+    }
+
+    /// Replay one core merge on the config (indices just before removal).
+    fn record_merge(&mut self, survivor: usize, absorbed: usize) {
+        let gone = self.entries.remove(absorbed);
+        let slot = match (gone.builder, gone.origin) {
+            (false, Origin::Star(_)) => 0.0,
+            (false, Origin::Template(t)) => f64::from(t + 1),
+            _ => absorbed as f64,
+        };
+        let survivor = if survivor > absorbed {
+            survivor - 1
+        } else {
+            survivor
+        };
+        self.merges.push(MergeRecord {
+            survivor: self.entries[survivor].name,
+            absorbed: gone.name,
+            time_s: self.elapsed_s,
+            slot,
+        });
+    }
+
+    pub fn merge_count(&self) -> usize {
+        self.merges.len()
+    }
+
+    /// Contract `lab_merge(i, field)`: 0 survivor index after the call (a
+    /// survivor absorbed later in the same call resolves to its absorber),
+    /// 1 simulated time at the end of the merging interval (s), 2 slot.
+    pub fn merge_field(&self, i: usize, field: u32) -> f64 {
+        let Some(record) = self.merges.get(i) else {
+            return f64::NAN;
+        };
+        match field {
+            0 => {
+                let mut name = record.survivor;
+                for later in &self.merges[i + 1..] {
+                    if later.absorbed == name {
+                        name = later.survivor;
+                    }
+                }
+                self.entries
+                    .iter()
+                    .position(|e| e.name == name)
+                    .map_or(f64::NAN, |k| k as f64)
+            }
+            1 => record.time_s,
+            2 => record.slot,
+            _ => f64::NAN,
+        }
+    }
+
+    pub fn merge_name(&self, i: usize) -> Option<&'static str> {
+        self.merges.get(i).map(|m| m.absorbed)
+    }
+
+    /// Maximum accepted substeps per interval in the most recent `step`.
+    pub fn last_substeps(&self) -> u32 {
+        self.last_substeps
+    }
+
+    /// Shortest accepted substep (s) in the most recent `step`; NaN if none.
+    pub fn last_min_substep_s(&self) -> f64 {
+        self.last_min_substep_s
     }
 
     pub fn steps_taken(&self) -> u32 {
@@ -1000,9 +1117,10 @@ impl Lab {
         self.entries.len()
     }
 
-    /// Contract `lab_runnable`: at least two bodies and a built system.
+    /// Contract `lab_runnable`: at least two bodies and a built system. A
+    /// merge down to one body makes it 0 (wasm-v1.4).
     pub fn runnable(&self) -> bool {
-        self.sim.is_some()
+        self.sim.is_some() && self.entries.len() >= 2
     }
 
     /// Current states: the system's, or the staged config's when not runnable.
@@ -1212,23 +1330,28 @@ fn norm(v: [f64; 3]) -> f64 {
 mod tests {
     use super::*;
 
-    /// Two bodies on a head-on course. `check_drift` in core rejects a step once
-    /// h|Δv| > 0.1 r, i.e. r < 7.2e8 m at |Δv| = 2e4 m/s, which happens after
-    /// roughly (2e9 − 7.2e8) / 2e4 / 3600 ≈ 18 steps.
-    fn collision_lab() -> Lab {
-        let body = |x: f64, v: f64| Body {
-            mass_kg: 1e24,
-            radius_m: 1e6,
-            position_m: [x, 0.0, 0.0],
-            velocity_m_s: [v, 1.0, 0.0],
+    /// Two 1 kg, 1 m bodies passing at 1 km with a 2e4 m/s closing speed. No
+    /// contact, but at the finest substep h/4096 ≈ 0.88 s the relative travel
+    /// (1.8e4 m) still exceeds 0.1 r near closest approach, so core reports
+    /// CloseEncounter there, after roughly 2e10 / 2e4 / 3600 ≈ 278 intervals.
+    fn flyby_lab() -> Lab {
+        let body = |x: f64, y: f64, v: f64| Body {
+            mass_kg: 1.0,
+            radius_m: 1.0,
+            position_m: [x, y, 0.0],
+            velocity_m_s: [v, 0.0, 0.0],
         };
-        let system = System::new(vec![body(-1e9, 1e4), body(1e9, -1e4)], STEP_S).unwrap();
-        let entry = |name, x: f64| Entry {
+        let system = System::with_substeps(
+            vec![body(-1e10, -500.0, 1e4), body(1e10, 500.0, -1e4)],
+            STEP_S,
+        )
+        .unwrap();
+        let entry = |name| Entry {
             name,
-            mass_kg: 1e24,
-            radius_m: 1e6,
-            orbit_m: x.abs(),
-            catalog_mass_kg: Some(1e24),
+            mass_kg: 1.0,
+            radius_m: 1.0,
+            orbit_m: 1e10,
+            catalog_mass_kg: Some(1.0),
             initial: Initial::Circular { slot: 0 },
             origin: Origin::Template(0),
             builder: false,
@@ -1239,30 +1362,35 @@ mod tests {
             energy_j: system.energy_j(),
             momentum: system.momentum(),
             angular_momentum: system.angular_momentum(),
-            momentum_scale: 2e28,
+            momentum_scale: 2e4,
         };
         Lab {
             preset: Preset::Inner,
-            entries: vec![entry("A", -1e9), entry("B", 1e9)],
+            entries: vec![entry("A"), entry("B")],
             insertions: 0,
             sim: Some(Sim { system, baseline }),
             elapsed_s: 0.0,
             steps_taken: 0,
+            merges: Vec::new(),
+            last_substeps: 0,
+            last_min_substep_s: f64::NAN,
         }
     }
 
     #[test]
     fn step_stops_at_first_failure_and_keeps_prior_steps() {
-        let mut lab = collision_lab();
-        assert_eq!(lab.step(100), Err(Status::Encounter));
+        let mut lab = flyby_lab();
+        assert_eq!(lab.step(1000), Err(Status::Encounter));
         let k = lab.steps_taken();
-        assert!(k > 0 && k < 100, "failed after {k} steps");
+        assert!(k > 200 && k < 1000, "failed after {k} steps");
         assert_eq!(lab.elapsed_s, f64::from(k) * STEP_S);
+        assert_eq!(lab.merge_count(), 0);
 
-        // The kept state is exactly k successful steps from the start.
-        let mut reference = collision_lab();
+        // The kept state is exactly k successful intervals from the start.
+        let mut reference = flyby_lab();
         for _ in 0..k {
-            reference.sim.as_mut().unwrap().system.step().unwrap();
+            let sim = reference.sim.as_mut().unwrap();
+            sim.system.step_substepped().unwrap();
         }
         assert_eq!(lab.bodies(), reference.bodies());
         // A further step fails immediately and changes nothing.

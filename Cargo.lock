@@ -7,6 +7,10 @@ name = "astro-models"
 version = "0.1.0"
 
 [[package]]
+name = "relativity"
+version = "0.1.0"
+
+[[package]]
 name = "simulation-core"
 version = "0.1.0"
 

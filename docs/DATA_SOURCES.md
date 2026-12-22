@@ -267,3 +267,17 @@ No new data. Relations and checks: docs/models/ASTRO_MODELS.md, "Adapter overlay
 - `lab_template_default(t)` and `lab_star_kind_default(k)` return the default masses already listed under "Builder" above: catalog GM/G for templates 0–9, the archetype masses for 10–17, the astro-models presets for star kinds 0–3, the DE440 GM/G for kind 4 and 10 M☉ for kind 5. A test checks that each one equals the mass `lab_add_body` or `lab_add_star` actually places. Unknown ids give NaN.
 - `lab_body` field 12 is 1 for any body added through `lab_add_star`, `lab_add_companion` or `lab_add_body`, and for Nova. It is 0 for catalog and Horizons bodies.
 - Overlay inputs are the current simulated masses, radii, L and T_eff, not catalog values, so they follow edits and merges.
+
+## Relativity (TASK-0036, crates/relativity)
+Equations, tolerances and the full validation table: docs/models/RELATIVITY.md. Constants and reference values, read 2026-12-22:
+- c = 299 792 458 m/s exact: NIST CODATA, https://physics.nist.gov/cgi-bin/cuu/Value?c
+- Muon mean lifetime 2.1969811(22) µs: https://en.wikipedia.org/wiki/Muon
+- Light deflection at the solar limb 1.75″: https://en.wikipedia.org/wiki/Tests_of_general_relativity (inputs: DE440 GM☉ and IAU nominal R☉, as above)
+- Schwarzschild radius of the Sun 2.95e3 m: https://en.wikipedia.org/wiki/Schwarzschild_radius
+- Photon sphere 3GM/c² = 1.5 r_s: https://en.wikipedia.org/wiki/Photon_sphere ; ISCO 6GM/c² = 3 r_s: https://en.wikipedia.org/wiki/Innermost_stable_circular_orbit
+- Photon orbit equation (first-order form): https://en.wikipedia.org/wiki/Schwarzschild_geodesics
+- Circular-orbit clock rate √(1 − 1.5 r_s/r) and Earth surface clock loss ≈ 0.0219 s/yr: https://en.wikipedia.org/wiki/Gravitational_time_dilation
+- GM⊕ = 3.986004418e14 m³ s⁻²: https://en.wikipedia.org/wiki/Standard_gravitational_parameter ; equatorial radius 6378.137 km: https://nssdc.gsfc.nasa.gov/planetary/factsheet/earthfact.html
+- I_ν/ν³ invariant: https://en.wikipedia.org/wiki/Relativistic_beaming ; aberration sign convention: https://en.wikipedia.org/wiki/Relativistic_aberration ; Doppler: https://en.wikipedia.org/wiki/Relativistic_Doppler_effect
+
+Derived, not quoted: b_c = (3√3/2) r_s, the second-order photon equation, bolometric D⁴. Not used (unverified): Bailey et al. (1977) muon storage ring γ and lifetime.

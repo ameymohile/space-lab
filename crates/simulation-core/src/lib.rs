@@ -3,6 +3,8 @@
 
 /// CODATA 2018 gravitational constant in m³ kg⁻¹ s⁻².
 pub const G: f64 = 6.67430e-11;
+/// Speed of light in vacuum, exact by the SI definition of the metre, in m/s.
+pub const C_M_S: f64 = 299_792_458.0;
 const MAX_BODIES: usize = 16;
 const MAX_LOCAL_PHASE: f64 = 0.1;
 const MAX_FRACTIONAL_TRAVEL: f64 = 0.1;
@@ -90,6 +92,9 @@ impl From<StepFailure> for Error {
 #[derive(Clone, Debug)]
 pub struct System {
     bodies: Vec<Body>,
+    /// Per-body compact flag (black hole), parallel to `bodies`. Kept out of
+    /// `Body` so existing struct literals stay source-compatible.
+    compact: Vec<bool>,
     step_s: f64,
 }
 
@@ -114,7 +119,12 @@ impl System {
         {
             return Err(Error::InvalidInput);
         }
-        let system = Self { bodies, step_s };
+        let compact = vec![false; bodies.len()];
+        let system = Self {
+            bodies,
+            compact,
+            step_s,
+        };
         system.accelerations(phase_dt)?;
         system.check_diagnostics()?;
         Ok(system)
@@ -123,6 +133,22 @@ impl System {
     /// Read in original input order, which determines body identity.
     pub fn bodies(&self) -> &[Body] {
         &self.bodies
+    }
+
+    /// Compact flags in body order; every body starts non-compact.
+    pub fn compact(&self) -> &[bool] {
+        &self.compact
+    }
+
+    /// Mark one body as compact (a black hole) or not. Only the merge rule
+    /// reads the flag: a compact body survives a merge with a non-compact one
+    /// whatever the masses, and a compact survivor's radius becomes 2GM/c² at
+    /// the merged mass. The body's current radius is left as given. Refuses
+    /// an invalid index without changing anything.
+    pub fn set_compact(&mut self, index: usize, compact: bool) -> Result<(), Error> {
+        let flag = self.compact.get_mut(index).ok_or(Error::InvalidInput)?;
+        *flag = compact;
+        Ok(())
     }
 
     /// Replace one body's contact radius, for callers whose merge rule differs
@@ -146,7 +172,8 @@ impl System {
 
     /// Merge contact or unresolved approach, then retry from the start of the interval.
     /// Approach requires negative radial velocity before the trial's first kick.
-    /// The more massive body survives a perfectly inelastic merge (lower index on ties).
+    /// The more massive body survives a perfectly inelastic merge (lower index on ties),
+    /// except that a compact body always survives a non-compact one (see `merge`).
     /// The last pair merges without a drift. Both step methods then return InvalidInput.
     /// Any error discards all tentative merges and motion.
     pub fn step_merging(&mut self) -> Result<Vec<Merge>, Error> {
@@ -274,20 +301,31 @@ impl System {
         d.iter().zip(v).map(|(x, u)| x * u).sum::<f64>() < 0.0
     }
 
+    /// Perfectly inelastic merge of pair (i, j). If exactly one body is compact
+    /// it survives, whatever the masses; otherwise the more massive one does
+    /// (lower index on ties). A compact survivor's radius is the Schwarzschild
+    /// radius 2GM/c² at the merged mass, so later merges in the same interval
+    /// see it; otherwise spherical volumes add.
     fn merge(&mut self, i: usize, j: usize) -> Result<Merge, Error> {
         let (a, b) = (self.bodies[i], self.bodies[j]);
-        let (survivor, absorbed) = if a.mass_kg >= b.mass_kg {
-            (i, j)
-        } else {
-            (j, i)
+        let keep_i = match (self.compact[i], self.compact[j]) {
+            (true, false) => true,
+            (false, true) => false,
+            _ => a.mass_kg >= b.mass_kg,
         };
+        let (survivor, absorbed) = if keep_i { (i, j) } else { (j, i) };
+        let compact = self.compact[survivor];
         let mass_kg = a.mass_kg + b.mass_kg;
         let weighted = |x: [f64; 3], y: [f64; 3]| {
             std::array::from_fn(|k| (a.mass_kg * x[k] + b.mass_kg * y[k]) / mass_kg)
         };
         let merged = Body {
             mass_kg,
-            radius_m: (a.radius_m.powi(3) + b.radius_m.powi(3)).cbrt(),
+            radius_m: if compact {
+                2.0 * G * mass_kg / (C_M_S * C_M_S)
+            } else {
+                (a.radius_m.powi(3) + b.radius_m.powi(3)).cbrt()
+            },
             position_m: weighted(a.position_m, b.position_m),
             velocity_m_s: weighted(a.velocity_m_s, b.velocity_m_s),
         };
@@ -296,6 +334,7 @@ impl System {
         }
         self.bodies[survivor] = merged;
         self.bodies.remove(absorbed);
+        self.compact.remove(absorbed);
         Ok(Merge { survivor, absorbed })
     }
 

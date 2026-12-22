@@ -1318,3 +1318,77 @@ input[type="radio"] {
   padding-left: 1.25rem;
 }
 /* ---------- end TASK-0031 ---------- */
+/* ---------- TASK-0030 builder ---------- */
+.builder h4 {
+  font: 600 1rem var(--sans);
+  color: var(--text);
+}
+
+.build-kinds {
+  display: grid;
+  gap: var(--s1);
+  width: 100%;
+}
+
+.build-kind {
+  flex-wrap: wrap;
+  padding-block: var(--s1);
+}
+
+.build-kind .pick-note {
+  margin-left: 0;
+  flex-basis: 100%;
+  padding-left: calc(1rem + var(--s2));
+}
+
+.build-where {
+  margin-top: var(--s2);
+  font: 600 0.75rem var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-2);
+}
+
+.build-alt {
+  display: grid;
+  gap: var(--s1);
+  width: 100%;
+  padding: var(--s2);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+}
+
+.build-learn summary {
+  cursor: pointer;
+  min-height: 24px;
+  color: var(--text);
+}
+
+.build-learn p {
+  margin-top: var(--s1);
+  color: var(--text-2);
+}
+
+.build-placing {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+  width: 100%;
+  padding: var(--s2);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+}
+
+.build-next {
+  color: var(--text);
+}
+
+.build-built ul {
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s1) 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+/* ---------- end TASK-0030 ---------- */

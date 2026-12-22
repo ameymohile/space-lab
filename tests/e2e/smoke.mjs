@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
 import { runLibraryTests } from "./library.mjs";
@@ -202,6 +203,8 @@ try {
   if (ready) await runCompareTests({ browser, url, step });
   // TASK-0031: derived values, compare period, Learn builder topics, merge notice.
   if (ready) await runDerivedTests({ browser, url, step });
+  // TASK-0030: builder flow from Empty space (fresh page).
+  if (ready) await runBuilderTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

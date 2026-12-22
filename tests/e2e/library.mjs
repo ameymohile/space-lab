@@ -145,7 +145,7 @@ export async function runLibraryTests({ browser, url, step }) {
       const path = join(tmpdir(), `space-lab-${process.pid}-${Date.now()}.json`);
       await download.saveAs(path);
       exported = JSON.parse(readFileSync(path, "utf8"));
-      assert(exported.schema === "space-lab/scenario" && exported.version === 1, "bad header");
+      assert(exported.schema === "space-lab/scenario" && exported.version === 2, "bad header");
       assert(
         JSON.stringify(exported.edits.map((e) => e.type)) === '["removeBody","setMass"]',
         `exported edits ${JSON.stringify(exported.edits)}`,

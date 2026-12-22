@@ -25,3 +25,10 @@ Ray-traced image of a spinning black hole for a distant observer. Physics in Rus
 - Colours the grid: escaped → a labelled art sky (procedural grid/stars, labelled "Art: background sky"), disk → temperature/brightness scaled by g (labelled "Illustrative colour; g from established theory"), captured → black.
 - Shows the `kerr_shadow` outline overlay toggle for comparison. Text alternative describes shadow asymmetry and the brighter approaching side.
 - Until TASK-0081 merges, the view develops against a TS mock in tests only (never shipped), marked `// MOCK: replace with wasm` and removed at integration.
+
+## Clarifications (accepted after TASK-0081)
+- With `disk_out_m = 0` (no disk), `disk_in_m` is ignored but must be finite; otherwise NaN.
+- A disk inner edge between the outer horizon and the prograde photon orbit is accepted: hits there report outcome 2 and r, but g (field 4) is NaN because no circular orbit exists there. The view labels such pixels "no circular orbit here".
+- A ray exactly in the equatorial plane (i = π/2 and β = 0 exactly) never crosses θ = π/2 and so never reports a disk hit.
+- The export caches the last input set: read fields 0–5 of one pixel consecutively (one trace per pixel); interleaving pixels across fields re-traces.
+- Measured (TASK-0081): spin-0 deflection error 1.7e-11 rad; capture boundary 4.8e-8 of the shadow radius; median 21–29 µs per pixel in release Wasm on an M4 under load.

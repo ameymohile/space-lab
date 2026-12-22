@@ -199,3 +199,6 @@ TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset 
 - `kerr_orbital_omega(gm, spin, r_m, sign)` gives signed equatorial dφ/dt in rad/s at or above that direction's photon radius. Equality describes light.
 - `kerr_frame_dragging(gm, spin, r_m, theta_rad)` gives ZAMO dφ/dt in rad/s strictly outside the outer horizon.
 - `kerr_shadow(gm, spin, inclination_rad, n, index, axis)` returns one Bardeen impact coordinate in m at infinity. Integer n is 3–16384 inclusive, integer index is 0 through n−1, axis 0 selects α and 1 selects β. Sample counterclockwise from the rightmost vertex about (−a* sin(i) GM/c², 0) at increments of 2π/n. Close the polyline by joining last to first.
+
+## v1.15 Kerr image (accepted 2026-12-22, TASK-0081)
+`kerr_ray(gm, spin, inclination_rad, alpha_m, beta_m, disk_in_m, disk_out_m, field)`, stateless apart from a one-entry cache of the last inputs. Specified in [kerr-image-v1](kerr-image-v1.md), including its clarifications.

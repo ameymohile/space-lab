@@ -1,13 +1,15 @@
 import {
+  memo,
   type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import type { OverlayToggles, Placement, Vec3 } from "./model";
+import type { Body, OverlayToggles, Placement, Vec3 } from "./model";
 import { DEFAULT_OVERLAYS } from "./scene/overlays";
 import { Viewport } from "./scene/Viewport";
 import type { Preset } from "./sim/protocol";
@@ -47,9 +49,10 @@ import { Merges } from "./ui/Merges";
 import { DerivedFacts, Diagnostics, Readout } from "./ui/Readout";
 import { SOUND_HEADING_ID, Sound } from "./ui/Sound";
 import { StarAge } from "./ui/StarAge";
+import { SnapshotContext } from "./ui/snapshotContext";
 import { Tour } from "./ui/Tour";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
-import { type Phase, useSim } from "./ui/useSim";
+import { type Phase, type Sim, useSim } from "./ui/useSim";
 
 const BODY_HEADING_ID = "body-heading";
 
@@ -66,6 +69,8 @@ function gateReason(phase: Phase, busy: boolean): string | null {
       return null;
   }
 }
+
+const NO_BODIES: readonly Body[] = [];
 
 const radioId = (name: string) => `body-${name.replace(/\W+/g, "-")}`;
 
@@ -103,6 +108,187 @@ function jumpTo(e: ReactMouseEvent<HTMLAnchorElement>, id: string) {
   target.scrollIntoView({ block: "start" });
 }
 
+/** LabsNav takes one constant prop; memoised here, since LabsNav.tsx is outside TASK-0062. */
+const StableLabsNav = memo(LabsNav);
+
+type BodyPick = Readonly<{ name: string; generated: boolean }>;
+
+/**
+ * The body picker (TASK-0062). It takes names, not bodies, so a snapshot that only moves the
+ * bodies does not re-render its radios (React re-sets each re-rendered input's name and type).
+ */
+const BodyPicker = memo(function BodyPicker({
+  picks,
+  selected,
+  loaded,
+  onSelect,
+}: {
+  picks: readonly BodyPick[];
+  selected: string | undefined;
+  loaded: boolean;
+  onSelect: (name: string) => void;
+}) {
+  return (
+    <fieldset className="picker" disabled={picks.length === 0}>
+      <legend>Bodies</legend>
+      {picks.length === 0 && (
+        <p className="hint">
+          {loaded
+            ? "No bodies yet. Add a star below to begin."
+            : "Bodies appear once the engine loads."}
+        </p>
+      )}
+      <ul>
+        {picks.map((b) => (
+          <li key={b.name}>
+            <label className="pick">
+              <input
+                id={radioId(b.name)}
+                type="radio"
+                name="body"
+                checked={b.name === selected}
+                onChange={() => onSelect(b.name)}
+              />
+              <span className="pick-name">{b.name}</span>
+              {b.generated && <span className="pick-note">Generated</span>}
+            </label>
+          </li>
+        ))}
+      </ul>
+    </fieldset>
+  );
+});
+
+/** Body size and reference circles: view state only, so no snapshot re-renders them. */
+const SizeAndGuides = memo(function SizeAndGuides({
+  trueScale,
+  onTrueScale,
+  guides,
+  onGuides,
+  narrow,
+}: {
+  trueScale: boolean;
+  onTrueScale: (on: boolean) => void;
+  guides: boolean;
+  onGuides: (on: boolean) => void;
+  narrow: boolean;
+}) {
+  return (
+    <>
+      <fieldset className="segmented-field">
+        <legend>Body size</legend>
+        <div className="segmented">
+          <label className="seg">
+            <input
+              type="radio"
+              name="size"
+              checked={!trueScale}
+              onChange={() => onTrueScale(false)}
+            />
+            <span>Enhanced</span>
+          </label>
+          <label className="seg">
+            <input
+              type="radio"
+              name="size"
+              checked={trueScale}
+              onChange={() => onTrueScale(true)}
+            />
+            <span>True scale</span>
+          </label>
+        </div>
+        {narrow && !trueScale && <Tag kind="Visual exaggeration" />}
+      </fieldset>
+      <label className="check">
+        <input type="checkbox" checked={guides} onChange={(e) => onGuides(e.target.checked)} />
+        <span>Starting reference circles</span>
+      </label>
+    </>
+  );
+});
+
+/**
+ * HCI-M1b N2: loading a system commits (with a dialog), so it is a set of buttons, not
+ * selection-follows-focus radios. N10: the current system is text, not a disabled control, so it
+ * stays readable while running. Memoised (TASK-0062).
+ */
+const PresetField = memo(function PresetField({
+  presets,
+  current,
+  editable,
+  reason,
+  onAsk,
+}: {
+  presets: readonly Preset[];
+  current: Preset | null;
+  editable: boolean;
+  reason: string | null;
+  onAsk: (preset: Preset) => void;
+}) {
+  return (
+    <fieldset className="preset-field" aria-describedby={reason ? "preset-why" : undefined}>
+      <legend>Starting system</legend>
+      <div className="preset-row">
+        {current && (
+          <span className="preset-current" id="preset-current">
+            <span aria-hidden="true">✓ </span>
+            <span className="sr-only">Current: </span>
+            {current.name}
+          </span>
+        )}
+        {presets
+          .filter((p) => p.id !== current?.id)
+          .map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              className="btn btn-small"
+              disabled={!editable}
+              onClick={() => onAsk(p)}
+            >
+              Load {p.name}…
+            </button>
+          ))}
+      </div>
+      {reason && (
+        <span id="preset-why" className="sr-only">
+          {reason}
+        </span>
+      )}
+    </fieldset>
+  );
+});
+
+/** HCI-M1b N8: the inspector's section index. */
+const SectionIndex = memo(function SectionIndex({ hasBody }: { hasBody: boolean }) {
+  return (
+    <nav className="section-index" aria-label="Inspector sections">
+      <ul>
+        {(
+          [
+            [BODY_HEADING_ID, hasBody ? "Selected body" : "Empty space"],
+            [BUILD_SECTION_ID, "Build"],
+            ...(hasBody ? [[GRAPHS_HEADING_ID, "Graphs"]] : []),
+            ...(hasBody ? [[LEARN_HEADING_ID, "Learn"]] : []),
+            [LIBRARY_HEADING_ID, "Library"],
+            [SOUND_HEADING_ID, "Sound"],
+          ] as const
+        ).map(([id, text]) => (
+          <li key={id}>
+            <a href={`#${id}`} onClick={(e) => jumpTo(e, id)}>
+              {text}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+});
+
+/** Body names and the Generated flag, as one string: equal strings mean an equal picker. */
+const pickKey = (bodies: readonly { name: string; generated: boolean }[]) =>
+  bodies.map((b) => `${b.name}\u0000${b.generated ? 1 : 0}`).join("\u0001");
+
 export function App() {
   const sim = useSim();
   const narrow = useNarrow();
@@ -126,12 +312,31 @@ export function App() {
   const placeTrigger = useRef<string | null>(null);
   /** A placement an edit or experiment ended: its notice and focus wait until that settles. */
   const placementEnded = useRef<{ text: string; back: string | null; seq: number } | null>(null);
+  /** Set by an experiment as it ends: the element its result put focus on. */
+  const busyFocus = useRef<string | null>(null);
+  const onExperimentBusy = useCallback((on: boolean, focus?: string) => {
+    busyFocus.current = on ? null : (focus ?? null);
+    setBuilding(on);
+  }, []);
   /** Where focus goes if the focus target is missing when it is applied. */
   const focusFallback = useRef<string | null>(null);
   const selectedRef = useRef(selectedName);
   selectedRef.current = selectedName;
+  // TASK-0062: memoised panels read the newest sim through this stable getter.
+  const simRef = useRef<Sim>(sim);
+  simRef.current = sim;
+  const getSim = useCallback(() => simRef.current, []);
 
-  const bodies = snapshot?.bodies ?? [];
+  const bodies = snapshot?.bodies ?? NO_BODIES;
+  const bodiesRef = useRef(bodies);
+  bodiesRef.current = bodies;
+  // Same identity while the names and Generated flags are unchanged (TASK-0062).
+  const key = pickKey(bodies);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: key is the content of the list
+  const picks = useMemo<readonly BodyPick[]>(
+    () => bodiesRef.current.map((b) => ({ name: b.name, generated: b.generated })),
+    [key],
+  );
   const found = bodies.findIndex((b) => b.name === selectedName);
   const selected = Math.max(found, 0);
   const body = bodies[selected];
@@ -190,11 +395,11 @@ export function App() {
   };
   const library = useLibrary(libraryDeps);
   const replaying = library.replaying;
-  const gate: Gate = {
-    editable: canEdit && !replaying && !building,
-    reason: replaying ? "A saved scenario is loading…" : gateReason(phase, busy || building),
-    days,
-  };
+  const editable = canEdit && !replaying && !building;
+  const reason = replaying ? "A saved scenario is loading…" : gateReason(phase, busy || building);
+  const gate: Gate = useMemo(() => ({ editable, reason, days }), [editable, reason, days]);
+  /** The gate without the day count, which changes with every snapshot while running. */
+  const editGate = useMemo(() => ({ editable, reason }), [editable, reason]);
 
   // An edit is complete only once its rebuilt snapshot is installed (useSim). Commit the
   // selection, drafts and focus destination before paint so no stale index map is ever shown.
@@ -279,13 +484,18 @@ export function App() {
     );
   });
   useEffect(() => {
+    if (busy || building) return;
+    // An experiment that ended names where its focus went (its result heading); it keeps focus,
+    // and only the cancellation is added to the announcement (TASK-0062 item 3).
+    const claimed = busyFocus.current;
+    busyFocus.current = null;
     const ended = placementEnded.current;
-    if (!ended || busy || building) return;
+    if (!ended) return;
     placementEnded.current = null;
     const said = sim.state.announcement;
     sim.announce(said.seq === ended.seq ? ended.text : `${said.text} ${ended.text}`);
     focusFallback.current = BUILD_SECTION_ID;
-    setFocusTarget(ended.back ?? BUILD_SECTION_ID);
+    setFocusTarget(claimed ?? ended.back ?? BUILD_SECTION_ID);
   });
 
   // After Retry, land on Play once the engine is ready again.
@@ -306,13 +516,11 @@ export function App() {
     setFocusTarget(null);
   }, [focusTarget]);
 
-  const select = useCallback(
-    (index: number) => {
-      const name = bodies[index]?.name;
-      if (name) setSelectedName(name);
-    },
-    [bodies],
-  );
+  // Reads the bodies through a ref, so the callback (a Viewport prop) keeps its identity.
+  const select = useCallback((index: number) => {
+    const name = bodiesRef.current[index]?.name;
+    if (name) setSelectedName(name);
+  }, []);
 
   const doReset = () => {
     void sim.reset();
@@ -455,39 +663,13 @@ export function App() {
       </>
     );
   const presetField = presets.length > 1 && (
-    // HCI-M1b N2: loading a system commits (with a dialog), so it is a set of buttons,
-    // not selection-follows-focus radios. N10: the current system is text, not a
-    // disabled control, so it stays readable while running.
-    <fieldset className="preset-field" aria-describedby={gate.reason ? "preset-why" : undefined}>
-      <legend>Starting system</legend>
-      <div className="preset-row">
-        {preset && (
-          <span className="preset-current" id="preset-current">
-            <span aria-hidden="true">✓ </span>
-            <span className="sr-only">Current: </span>
-            {preset.name}
-          </span>
-        )}
-        {presets
-          .filter((p) => p.id !== preset?.id)
-          .map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className="btn btn-small"
-              disabled={!gate.editable}
-              onClick={() => setAskPreset(p)}
-            >
-              Load {p.name}…
-            </button>
-          ))}
-      </div>
-      {gate.reason && (
-        <span id="preset-why" className="sr-only">
-          {gate.reason}
-        </span>
-      )}
-    </fieldset>
+    <PresetField
+      presets={presets}
+      current={preset}
+      editable={gate.editable}
+      reason={gate.reason}
+      onAsk={setAskPreset}
+    />
   );
   const sizeLabel = (
     <li>
@@ -496,420 +678,356 @@ export function App() {
     </li>
   );
 
-  return (
-    <div className="app">
-      <header className="masthead">
-        <h1>
-          Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
-        </h1>
-        <LabsNav current="solar" />
-      </header>
+  // The dialogs' day count is read only while one is open, so a closed dialog is not updated
+  // with every snapshot (TASK-0062).
+  const dialogDays = confirmReset || askPreset !== null ? days : null;
 
-      <main className="stage" aria-label="Simulation">
-        <div className="modebar">
-          {narrow ? (
-            // HCI-M1b N9: at narrow widths the first screen keeps the mode, and the size mode with
-            // its tag at the Body size control; the provenance labels fold into a disclosure and
-            // the starting systems move below the transport, so the orbit view starts higher.
-            <>
+  return (
+    <SnapshotContext value={snapshot}>
+      <div className="app">
+        <header className="masthead">
+          <h1>
+            Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
+          </h1>
+          <StableLabsNav current="solar" />
+        </header>
+
+        <main className="stage" aria-label="Simulation">
+          <div className="modebar">
+            {narrow ? (
+              // HCI-M1b N9: at narrow widths the first screen keeps the mode, and the size mode with
+              // its tag at the Body size control; the provenance labels fold into a disclosure and
+              // the starting systems move below the transport, so the orbit view starts higher.
+              <>
+                <ul className="mode-labels" aria-label="Model and view labels">
+                  <li className="mode-name">Sandbox</li>
+                </ul>
+                <details className="mode-more">
+                  <summary>Model labels</summary>
+                  <ul className="mode-labels" aria-label="Model labels">
+                    {modelLabels}
+                  </ul>
+                </details>
+              </>
+            ) : (
               <ul className="mode-labels" aria-label="Model and view labels">
                 <li className="mode-name">Sandbox</li>
+                {modelLabels}
+                {sizeLabel}
               </ul>
-              <details className="mode-more">
-                <summary>Model labels</summary>
-                <ul className="mode-labels" aria-label="Model labels">
-                  {modelLabels}
-                </ul>
-              </details>
-            </>
-          ) : (
-            <ul className="mode-labels" aria-label="Model and view labels">
-              <li className="mode-name">Sandbox</li>
-              {modelLabels}
-              {sizeLabel}
-            </ul>
-          )}
-          <div className="view-toggles">
-            {!narrow && presetField}
-            <fieldset className="segmented-field">
-              <legend>Body size</legend>
-              <div className="segmented">
-                <label className="seg">
-                  <input
-                    type="radio"
-                    name="size"
-                    checked={!trueScale}
-                    onChange={() => setTrueScale(false)}
-                  />
-                  <span>Enhanced</span>
-                </label>
-                <label className="seg">
-                  <input
-                    type="radio"
-                    name="size"
-                    checked={trueScale}
-                    onChange={() => setTrueScale(true)}
-                  />
-                  <span>True scale</span>
-                </label>
-              </div>
-              {narrow && !trueScale && <Tag kind="Visual exaggeration" />}
-            </fieldset>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={guides}
-                onChange={(e) => setGuides(e.target.checked)}
+            )}
+            <div className="view-toggles">
+              {!narrow && presetField}
+              <SizeAndGuides
+                trueScale={trueScale}
+                onTrueScale={setTrueScale}
+                guides={guides}
+                onGuides={setGuides}
+                narrow={narrow}
               />
-              <span>Starting reference circles</span>
-            </label>
+            </div>
           </div>
-        </div>
 
-        <RestoreBanner lib={library} deps={libraryDeps} />
+          <RestoreBanner lib={library} deps={libraryDeps} />
 
-        <div className="viewport-frame">
-          {snapshot ? (
-            <Viewport
-              snapshot={snapshot}
-              selected={selected}
-              onSelect={select}
-              trueScale={trueScale}
-              guides={guides}
-              overlays={overlays}
-              onOverlaysChange={setOverlays}
-              {...(placement ? { placement } : {})}
-            />
-          ) : phase === "load-failed" ? (
-            <div className="frame-state">
-              <h2>Simulation engine unavailable</h2>
+          <div className="viewport-frame">
+            {snapshot ? (
+              <Viewport
+                snapshot={snapshot}
+                selected={selected}
+                onSelect={select}
+                trueScale={trueScale}
+                guides={guides}
+                overlays={overlays}
+                onOverlaysChange={setOverlays}
+                {...(placement ? { placement } : {})}
+              />
+            ) : phase === "load-failed" ? (
+              <div className="frame-state">
+                <h2>Simulation engine unavailable</h2>
+                <p>{halt?.message}</p>
+                <button type="button" className="btn btn-primary" onClick={retry}>
+                  Retry
+                </button>
+              </div>
+            ) : (
+              <div className="frame-state">
+                <p className="loading">Loading the simulation engine…</p>
+              </div>
+            )}
+          </div>
+          {snapshot && (
+            <p className="frame-caption">
+              Circles are starting references, not measured orbits. Trails are this run's simulated
+              history. Size mode never changes the simulated values.
+            </p>
+          )}
+
+          <Merges
+            merges={sim.state.merges.list}
+            onDismiss={() => {
+              sim.dismissMerges();
+              // HCI-M1b N5: the notice (and its button) unmount; land on the next frequent target.
+              setFocusTarget(PLAY_BUTTON_ID);
+            }}
+          />
+
+          {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
+          {snapshot && phase === "load-failed" && (
+            <div className="halted">
+              <h2>The simulation engine stopped</h2>
               <p>{halt?.message}</p>
+              <p className="hint">
+                The view and readings show the last values received. They are stale and will not
+                change until the engine is reloaded.
+              </p>
               <button type="button" className="btn btn-primary" onClick={retry}>
                 Retry
               </button>
             </div>
-          ) : (
-            <div className="frame-state">
-              <p className="loading">Loading the simulation engine…</p>
+          )}
+          {snapshot && phase === "loading" && (
+            <div className="halted halted-info">
+              <h2>Reloading the simulation engine…</h2>
+              <p className="hint">The readings shown are stale until it is ready.</p>
             </div>
           )}
-        </div>
-        {snapshot && (
-          <p className="frame-caption">
-            Circles are starting references, not measured orbits. Trails are this run's simulated
-            history. Size mode never changes the simulated values.
-          </p>
-        )}
 
-        <Merges
-          merges={sim.state.merges.list}
-          onDismiss={() => {
-            sim.dismissMerges();
-            // HCI-M1b N5: the notice (and its button) unmount; land on the next frequent target.
-            setFocusTarget(PLAY_BUTTON_ID);
-          }}
-        />
-
-        {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
-        {snapshot && phase === "load-failed" && (
-          <div className="halted">
-            <h2>The simulation engine stopped</h2>
-            <p>{halt?.message}</p>
-            <p className="hint">
-              The view and readings show the last values received. They are stale and will not
-              change until the engine is reloaded.
-            </p>
-            <button type="button" className="btn btn-primary" onClick={retry}>
-              Retry
-            </button>
-          </div>
-        )}
-        {snapshot && phase === "loading" && (
-          <div className="halted halted-info">
-            <h2>Reloading the simulation engine…</h2>
-            <p className="hint">The readings shown are stale until it is ready.</p>
-          </div>
-        )}
-
-        {/* TASK-0030: Play refused (or a merge left one body) is not a failure; say what to do. */}
-        {phase === "halted" && halt?.code === "notReady" && (
-          <div className="halted halted-info build-refusal">
-            <h2>Add another body to run</h2>
-            <p>{halt.message}</p>
-            <p className="hint">
-              A run needs at least two bodies, so that something can orbit. Nothing was lost.
-            </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!gate.editable}
-              onClick={openBuild}
-            >
-              {bodies.some((b) => isStar(b)) ? "Add a planet, moon or small body…" : "Add a star…"}
-            </button>
-          </div>
-        )}
-        {phase === "halted" && halt && halt.code !== "notReady" && (
-          <div className="halted">
-            <h2>Run halted at day {daysText(days)}</h2>
-            <p>{halt.message}</p>
-            <p className="hint">
-              The values shown are the last valid state. Reset, or change a starting value, to run
-              again.
-            </p>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={busy || replaying}
-              onClick={askReset}
-            >
-              {customized ? "Reset to the starting system…" : "Reset to the starting system"}
-            </button>
-          </div>
-        )}
-
-        <Transport
-          phase={phase}
-          elapsedS={snapshot?.elapsedS ?? null}
-          epochJdTdb={epochJd}
-          rate={rate}
-          transport={transport}
-          busy={busy || replaying}
-          stale={stale}
-          needsBodies={phase === "halted" && halt?.code === "notReady"}
-          onPlay={sim.play}
-          onPause={sim.pause}
-          onRate={sim.setRate}
-          onReset={askReset}
-          resetNeedsConfirm={customized}
-          selected={body}
-          bodies={bodies}
-          rateStatus={sim.state.rateStatus}
-        />
-        {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
-      </main>
-
-      <aside className="inspector" aria-label="Inspector">
-        <fieldset className="picker" disabled={bodies.length === 0}>
-          <legend>Bodies</legend>
-          {bodies.length === 0 && (
-            <p className="hint">
-              {snapshot
-                ? "No bodies yet. Add a star below to begin."
-                : "Bodies appear once the engine loads."}
-            </p>
+          {/* TASK-0030: Play refused (or a merge left one body) is not a failure; say what to do. */}
+          {phase === "halted" && halt?.code === "notReady" && (
+            <div className="halted halted-info build-refusal">
+              <h2>Add another body to run</h2>
+              <p>{halt.message}</p>
+              <p className="hint">
+                A run needs at least two bodies, so that something can orbit. Nothing was lost.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={!gate.editable}
+                onClick={openBuild}
+              >
+                {bodies.some((b) => isStar(b))
+                  ? "Add a planet, moon or small body…"
+                  : "Add a star…"}
+              </button>
+            </div>
           )}
-          <ul>
-            {bodies.map((b, i) => (
-              <li key={b.name}>
-                <label className="pick">
-                  <input
-                    id={radioId(b.name)}
-                    type="radio"
-                    name="body"
-                    checked={i === selected}
-                    onChange={() => setSelectedName(b.name)}
-                  />
-                  <span className="pick-name">{b.name}</span>
-                  {b.generated && <span className="pick-note">Generated</span>}
-                </label>
-              </li>
-            ))}
-          </ul>
-        </fieldset>
-        {snapshot && (
-          <nav className="section-index" aria-label="Inspector sections">
-            <ul>
-              {(
-                [
-                  [BODY_HEADING_ID, body ? "Selected body" : "Empty space"],
-                  [BUILD_SECTION_ID, "Build"],
-                  ...(body ? [[GRAPHS_HEADING_ID, "Graphs"]] : []),
-                  ...(body ? [[LEARN_HEADING_ID, "Learn"]] : []),
-                  [LIBRARY_HEADING_ID, "Library"],
-                  [SOUND_HEADING_ID, "Sound"],
-                ] as const
-              ).map(([id, text]) => (
-                <li key={id}>
-                  <a href={`#${id}`} onClick={(e) => jumpTo(e, id)}>
-                    {text}
-                  </a>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
-        {/* TASK-0061: first-visit card and the way back to the tour, under the section index. */}
-        {snapshot && <Tour />}
-        <Compare
-          bodies={bodies}
-          selected={body?.name ?? null}
-          onSelect={setSelectedName}
-          running={phase === "running"}
-          earthKg={earthKg}
-        />
+          {phase === "halted" && halt && halt.code !== "notReady" && (
+            <div className="halted">
+              <h2>Run halted at day {daysText(days)}</h2>
+              <p>{halt.message}</p>
+              <p className="hint">
+                The values shown are the last valid state. Reset, or change a starting value, to run
+                again.
+              </p>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || replaying}
+                onClick={askReset}
+              >
+                {customized ? "Reset to the starting system…" : "Reset to the starting system"}
+              </button>
+            </div>
+          )}
 
-        {body && draft ? (
-          <>
-            <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
-              {body.name}
-              {stale && <span className="stale-note">Stale</span>}
-            </h2>
-            {limits && (
-              <section className="editor conditions" aria-labelledby="conditions-h">
-                <h3 id="conditions-h">Change starting conditions</h3>
-                <MassEditor
-                  body={body}
-                  index={selected}
-                  limits={limits}
-                  gate={gate}
-                  draft={draft}
-                  onDraft={(next) => setDrafts((all) => ({ ...all, [body.name]: next }))}
-                  onCancel={() => {
-                    setDrafts(({ [body.name]: _, ...rest }) => rest);
-                    setFocusTarget(MASS_TRIGGER_ID);
-                  }}
-                  onApply={(index, kg) => sim.setMass(index, body.name, kg)}
-                  epoch={epoch}
-                  announce={sim.announce}
-                />
-                <RemoveBody
-                  key={`remove-${body.name}`}
-                  body={body}
-                  index={selected}
-                  count={bodies.length}
-                  gate={gate}
-                  onRemove={async (index) => {
-                    afterRemove.current = bodies[index - 1]?.name ?? bodies[0]?.name ?? null;
-                    const result = await sim.removeBody(index, body.name);
-                    if (!result.ok) afterRemove.current = null;
-                    return result;
-                  }}
-                />
-                <p className="hint">
-                  <a href={`#${ADD_PLANET_ID}`}>Add a generated planet</a> further down.
-                </p>
-              </section>
-            )}
-            <Builder {...builderProps} />
-            <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
-            <DerivedFacts
-              body={body}
-              bodies={bodies}
-              starAge={
-                body.kind === "star" || body.kind === "blackHole" ? (
-                  <StarAge
-                    key={`age-${body.name}-${body.ageS ?? "none"}-${body.msLifetimeS ?? "none"}`}
+          <Transport
+            phase={phase}
+            elapsedS={snapshot?.elapsedS ?? null}
+            epochJdTdb={epochJd}
+            rate={rate}
+            transport={transport}
+            busy={busy || replaying}
+            stale={stale}
+            needsBodies={phase === "halted" && halt?.code === "notReady"}
+            onPlay={sim.play}
+            onPause={sim.pause}
+            onRate={sim.setRate}
+            onReset={askReset}
+            resetNeedsConfirm={customized}
+            selected={body}
+            bodies={bodies}
+            rateStatus={sim.state.rateStatus}
+          />
+          {narrow && presetField && <div className="narrow-presets">{presetField}</div>}
+        </main>
+
+        <aside className="inspector" aria-label="Inspector">
+          <BodyPicker
+            picks={picks}
+            selected={body?.name}
+            loaded={snapshot !== null}
+            onSelect={setSelectedName}
+          />
+          {snapshot && <SectionIndex hasBody={body !== undefined} />}
+          {/* TASK-0061: first-visit card and the way back to the tour, under the section index. */}
+          {snapshot && <Tour />}
+          <Compare
+            bodies={bodies}
+            selected={body?.name ?? null}
+            onSelect={setSelectedName}
+            running={phase === "running"}
+            earthKg={earthKg}
+          />
+
+          {body && draft ? (
+            <>
+              <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
+                {body.name}
+                {stale && <span className="stale-note">Stale</span>}
+              </h2>
+              {limits && (
+                <section className="editor conditions" aria-labelledby="conditions-h">
+                  <h3 id="conditions-h">Change starting conditions</h3>
+                  <MassEditor
                     body={body}
                     index={selected}
+                    limits={limits}
                     gate={gate}
-                    onApply={(index, name, ageS) => sim.setStarAge(index, name, ageS)}
+                    draft={draft}
+                    onDraft={(next) => setDrafts((all) => ({ ...all, [body.name]: next }))}
+                    onCancel={() => {
+                      setDrafts(({ [body.name]: _, ...rest }) => rest);
+                      setFocusTarget(MASS_TRIGGER_ID);
+                    }}
+                    onApply={(index, kg) => sim.setMass(index, body.name, kg)}
+                    epoch={epoch}
+                    announce={sim.announce}
                   />
-                ) : undefined
-              }
-            />
-            <Graphs
-              snapshot={snapshot}
-              body={body.name}
-              rebuild={completed?.id ?? 0}
-              merges={sim.state.merges}
-            />
-            {limits && (
-              <NovaPanel
+                  <RemoveBody
+                    key={`remove-${body.name}`}
+                    body={body}
+                    index={selected}
+                    count={bodies.length}
+                    gate={gate}
+                    onRemove={async (index) => {
+                      afterRemove.current = bodies[index - 1]?.name ?? bodies[0]?.name ?? null;
+                      const result = await sim.removeBody(index, body.name);
+                      if (!result.ok) afterRemove.current = null;
+                      return result;
+                    }}
+                  />
+                  <p className="hint">
+                    <a href={`#${ADD_PLANET_ID}`}>Add a generated planet</a> further down.
+                  </p>
+                </section>
+              )}
+              <Builder {...builderProps} />
+              <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
+              <DerivedFacts
+                body={body}
                 bodies={bodies}
-                limits={limits}
-                earthKg={earthKg}
-                gate={gate}
-                onAdd={(orbitM, kg) => sim.addPlanet(orbitM, kg)}
-                onSelectNova={() => {
-                  const nova = bodies.find((b) => b.generated);
-                  if (nova) {
-                    setSelectedName(nova.name);
-                    setFocusTarget(radioId(nova.name));
-                  }
-                }}
-                announce={sim.announce}
-                epoch={epoch}
+                starAge={
+                  body.kind === "star" || body.kind === "blackHole" ? (
+                    <StarAge
+                      key={`age-${body.name}-${body.ageS ?? "none"}-${body.msLifetimeS ?? "none"}`}
+                      body={body}
+                      index={selected}
+                      gate={gate}
+                      onApply={(index, name, ageS) => sim.setStarAge(index, name, ageS)}
+                    />
+                  ) : undefined
+                }
               />
-            )}
-            <Learn key={`learn-${body.name}`} body={body} templates={sim.state.templates} />
-          </>
-        ) : snapshot && bodies.length === 0 ? (
-          <>
-            <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
-              Empty space
-            </h2>
-            <Builder {...builderProps} />
-          </>
-        ) : (
-          <>
-            <h2 className="body-name">No body selected</h2>
-            <p className="hint">Values appear here once the simulation has loaded.</p>
-          </>
-        )}
-        <Diagnostics snapshot={snapshot} />
-        <Experiments
-          sim={sim}
-          gate={gate}
-          confirmReplace={customized || (days !== null && days > 0)}
-          onBusy={setBuilding}
-          onSelect={setSelectedName}
-        />
-        <Library lib={library} deps={libraryDeps} />
-        <Sound
-          snapshot={snapshot}
-          running={phase === "running"}
-          rate={sim.state.rate}
-          announce={sim.announce}
-        />
-      </aside>
+              <Graphs
+                snapshot={snapshot}
+                body={body.name}
+                rebuild={completed?.id ?? 0}
+                merges={sim.state.merges}
+              />
+              {limits && (
+                <NovaPanel
+                  bodies={bodies}
+                  limits={limits}
+                  earthKg={earthKg}
+                  gate={gate}
+                  onAdd={(orbitM, kg) => sim.addPlanet(orbitM, kg)}
+                  onSelectNova={() => {
+                    const nova = bodies.find((b) => b.generated);
+                    if (nova) {
+                      setSelectedName(nova.name);
+                      setFocusTarget(radioId(nova.name));
+                    }
+                  }}
+                  announce={sim.announce}
+                  epoch={epoch}
+                />
+              )}
+              <Learn key={`learn-${body.name}`} body={body} templates={sim.state.templates} />
+            </>
+          ) : snapshot && bodies.length === 0 ? (
+            <>
+              <h2 className="body-name" id={BODY_HEADING_ID} tabIndex={-1}>
+                Empty space
+              </h2>
+              <Builder {...builderProps} />
+            </>
+          ) : (
+            <>
+              <h2 className="body-name">No body selected</h2>
+              <p className="hint">Values appear here once the simulation has loaded.</p>
+            </>
+          )}
+          <Diagnostics snapshot={snapshot} />
+          <Experiments
+            getSim={getSim}
+            gate={editGate}
+            confirmReplace={customized || (days !== null && days > 0)}
+            onBusy={onExperimentBusy}
+            onSelect={setSelectedName}
+          />
+          <Library lib={library} deps={libraryDeps} />
+          <Sound running={phase === "running"} rate={sim.state.rate} announce={sim.announce} />
+        </aside>
 
-      <ConfirmDialog
-        open={confirmReset}
-        title="Reset to the starting system?"
-        confirmLabel="Reset and restart"
-        onClose={() => setConfirmReset(false)}
-        onConfirm={doReset}
-      >
-        <p>
-          Your changed masses, added planet and removed bodies are discarded. Every body returns to
-          this system's starting mass and position.
-        </p>
-        <p>
-          {days !== null && days > 0
-            ? `The current ${daysText(days)} simulated days are discarded and the run restarts at day 0, paused.`
-            : "The run restarts at day 0, paused."}
-        </p>
-      </ConfirmDialog>
+        <ConfirmDialog
+          open={confirmReset}
+          title="Reset to the starting system?"
+          confirmLabel="Reset and restart"
+          onClose={() => setConfirmReset(false)}
+          onConfirm={doReset}
+        >
+          <p>
+            Your changed masses, added planet and removed bodies are discarded. Every body returns
+            to this system's starting mass and position.
+          </p>
+          <p>
+            {dialogDays !== null && dialogDays > 0
+              ? `The current ${daysText(dialogDays)} simulated days are discarded and the run restarts at day 0, paused.`
+              : "The run restarts at day 0, paused."}
+          </p>
+        </ConfirmDialog>
 
-      <ConfirmDialog
-        open={askPreset !== null}
-        title={`Load ${askPreset?.name ?? "this system"}?`}
-        confirmLabel="Load and restart"
-        onClose={() => setAskPreset(null)}
-        onConfirm={() => {
-          if (askPreset) void sim.loadPreset(askPreset);
-        }}
-      >
-        <p>
-          {askPreset?.epochJdTdb != null
-            ? `Starts from JPL Horizons state vectors at ${tdbCalendar(askPreset.epochJdTdb).slice(0, 10)} TDB, then simulates Newtonian point masses. Mars, the giant planets and Pluto carry system masses that include their moons.`
-            : askPreset && isEmptyPreset(askPreset)
-              ? "Starts with no bodies. Add a star, then planets, moons or small bodies, with the Build section of the inspector."
-              : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
-        </p>
-        <p>
-          Your current run and any changed masses, added planet or removed bodies are discarded.{" "}
-          {days !== null && days > 0
-            ? `The current ${daysText(days)} simulated days are lost and the run restarts at day 0, paused.`
-            : "The run restarts at day 0, paused."}
-        </p>
-      </ConfirmDialog>
+        <ConfirmDialog
+          open={askPreset !== null}
+          title={`Load ${askPreset?.name ?? "this system"}?`}
+          confirmLabel="Load and restart"
+          onClose={() => setAskPreset(null)}
+          onConfirm={() => {
+            if (askPreset) void sim.loadPreset(askPreset);
+          }}
+        >
+          <p>
+            {askPreset?.epochJdTdb != null
+              ? `Starts from JPL Horizons state vectors at ${tdbCalendar(askPreset.epochJdTdb).slice(0, 10)} TDB, then simulates Newtonian point masses. Mars, the giant planets and Pluto carry system masses that include their moons.`
+              : askPreset && isEmptyPreset(askPreset)
+                ? "Starts with no bodies. Add a star, then planets, moons or small bodies, with the Build section of the inspector."
+                : "Starts from idealized circular orbits with synthetic phases and no calendar date."}
+          </p>
+          <p>
+            Your current run and any changed masses, added planet or removed bodies are discarded.{" "}
+            {dialogDays !== null && dialogDays > 0
+              ? `The current ${daysText(dialogDays)} simulated days are lost and the run restarts at day 0, paused.`
+              : "The run restarts at day 0, paused."}
+          </p>
+        </ConfirmDialog>
 
-      <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {sim.state.announcement.text}
-        {sim.state.announcement.seq % 2 === 1 ? "\u00a0" : ""}
-      </p>
-    </div>
+        <p className="sr-only" aria-live="polite" aria-atomic="true">
+          {sim.state.announcement.text}
+          {sim.state.announcement.seq % 2 === 1 ? "\u00a0" : ""}
+        </p>
+      </div>
+    </SnapshotContext>
   );
 }

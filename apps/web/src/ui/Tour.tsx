@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 // TASK-0061: first-visit orientation. A small non-modal card offers a six-step tour of the
@@ -129,7 +129,8 @@ const DESCRIBED = `${TITLE_ID} ${TEXT_ID}`;
 /** Attributes the tour added to a page element, so it can put them back exactly. */
 type Borrowed = { el: HTMLElement; describedBy: string | null; addedTabIndex: boolean };
 
-export function Tour() {
+/** Memoised (TASK-0062): it takes no props, so a snapshot never re-renders it. */
+export const Tour = memo(function Tour() {
   const [card, setCard] = useState(() => !readSeen());
   /** Indexes into STEPS that were on the page when the tour started; null when not touring. */
   const [steps, setSteps] = useState<number[] | null>(null);
@@ -400,4 +401,4 @@ export function Tour() {
         )}
     </>
   );
-}
+});

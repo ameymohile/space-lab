@@ -23,10 +23,12 @@ import { runLibraryTests } from "./library.mjs";
 import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
+import { runReviewAppFixTests } from "./review-app-fixes.mjs";
 import { runStarsTests } from "./stars.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
 import { runTourTests } from "./tour.mjs";
+import { runUiPerfTests } from "./ui-perf.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 import { runWormholeTests } from "./wormhole.mjs";
 
@@ -241,6 +243,8 @@ try {
   if (loaded) await runWormholeTests({ browser, url, step, axeSource }); // TASK-0059 wormholes
   if (ready) await runGraphsTests({ browser, url, step, axeSource }); // TASK-0060 graphs
   if (ready) await runTourTests({ browser, url, step, axeSource }); // TASK-0061 first-visit tour
+  if (ready) await runUiPerfTests({ browser, url, step }); // TASK-0062 render cost, scroll, focus
+  if (ready) await runReviewAppFixTests({ browser, url, step }); // CODEX-APP-M1c #1, #2, #4
 } finally {
   await browser.close();
   await server.close();

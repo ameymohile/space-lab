@@ -2,9 +2,9 @@
 // (TASK-0049). The mapping and Web Audio graph live in ../audio (docs/AUDIO.md). Both are off by
 // default and toggled separately; only a user's click or key press turns either on, and nothing
 // here ever starts sound automatically (reduced motion or not).
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, type RefObject, useEffect, useId, useRef, useState } from "react";
 import { type Bus, createSonifier, type Sonifier } from "../audio/sonifier";
-import type { Snapshot } from "../model";
+import { useSnapshot } from "./snapshotContext";
 
 const NOTE = "Space is silent. This maps orbital periods to pitch (data sonification).";
 const COCKPIT_NOTE = "Art: ambient sound, not a measurement.";
@@ -17,7 +17,6 @@ const LEVEL_LABEL: Record<Level, string> = {
 };
 
 type Props = {
-  snapshot: Snapshot | null;
   /** True only while the run is confirmed running; otherwise the tones fade out. */
   running: boolean;
   /** Simulated days per real second confirmed by the worker. */
@@ -30,7 +29,32 @@ const audioSupported = () => typeof AudioContext !== "undefined";
 /** The Sound heading, a target of the inspector's section index (HCI-M1b N8). */
 export const SOUND_HEADING_ID = "sound-heading";
 
-export function Sound({ snapshot, running, rate, announce }: Props) {
+/**
+ * TASK-0062: the panel is memoised and takes no snapshot; this leaf reads each snapshot from
+ * context and feeds it to the sonifier, so a snapshot re-renders nothing visible.
+ */
+function SoundFeed({
+  sonifier,
+  enabled,
+  running,
+  rate,
+}: {
+  sonifier: RefObject<Sonifier | null>;
+  enabled: boolean;
+  running: boolean;
+  rate: number;
+}) {
+  const snapshot = useSnapshot();
+  // Feed every snapshot. Paused, halted or loading means rate 0, which fades the tones and the
+  // cockpit layer out.
+  useEffect(() => {
+    if (!enabled || !snapshot) return;
+    sonifier.current?.update(snapshot, running ? rate : 0);
+  }, [sonifier, enabled, snapshot, running, rate]);
+  return null;
+}
+
+export const Sound = memo(function Sound({ running, rate, announce }: Props) {
   const uid = useId();
   const sonifier = useRef<Sonifier | null>(null);
   const [orbital, setOrbital] = useState(false);
@@ -66,13 +90,6 @@ export function Sound({ snapshot, running, rate, announce }: Props) {
     },
     [],
   );
-
-  // Feed every snapshot. Paused, halted or loading means rate 0, which fades the tones and the
-  // cockpit layer out.
-  useEffect(() => {
-    if (!enabled || !snapshot) return;
-    sonifier.current?.update(snapshot, running ? rate : 0);
-  }, [enabled, snapshot, running, rate]);
 
   const toggle = async (layer: "orbital" | "cockpit", on: boolean) => {
     setError(null);
@@ -114,6 +131,7 @@ export function Sound({ snapshot, running, rate, announce }: Props) {
       <h2 id={SOUND_HEADING_ID} className="lib-heading" tabIndex={-1}>
         Sound
       </h2>
+      <SoundFeed sonifier={sonifier} enabled={enabled} running={running} rate={rate} />
       <p className="sound-note">{NOTE}</p>
       {!supported && (
         <p className="hint gate">This browser has no Web Audio, so sonification is unavailable.</p>
@@ -184,4 +202,4 @@ export function Sound({ snapshot, running, rate, announce }: Props) {
       {error && <p className="field-error">{error}</p>}
     </section>
   );
-}
+});

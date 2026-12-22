@@ -1,7 +1,7 @@
-import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useCallback, useId, useRef, useState } from "react";
 import type { Body } from "../model";
 import type { Limits } from "../sim/protocol";
-import { ConfirmDialog, Tag } from "./bits";
+import { ConfirmDialog, StableInput, Tag } from "./bits";
 import {
   AU_M,
   boundText,
@@ -321,6 +321,15 @@ export function NovaPanel({
   const orbitInput = useRef<HTMLInputElement>(null);
   const massInput = useRef<HTMLInputElement>(null);
   const hasNova = bodies.some((b) => b.generated);
+  // Stable handlers for the StableInputs, so a snapshot does not re-render them (TASK-0062).
+  const onOrbit = useCallback((e: { target: HTMLInputElement }) => {
+    setOrbit(e.target.value);
+    setErrors(({ orbit: _, ...rest }) => rest);
+  }, []);
+  const onMass = useCallback((e: { target: HTMLInputElement }) => {
+    setMass(e.target.value);
+    setErrors(({ mass: _, ...rest }) => rest);
+  }, []);
 
   // Validation happens in the units the learner typed; conversion roundoff alone is absorbed.
   const minAu = limits.addOrbitMinM / AU_M;
@@ -379,7 +388,7 @@ export function NovaPanel({
           <label htmlFor={`${uid}-orbit`} className="field-label">
             Orbit radius in AU, from {boundText(minAu, "min")} to {boundText(maxAu, "max")}
           </label>
-          <input
+          <StableInput
             ref={orbitInput}
             id={`${uid}-orbit`}
             className="field num"
@@ -390,10 +399,7 @@ export function NovaPanel({
             value={orbit}
             aria-invalid={errors.orbit ? true : undefined}
             aria-describedby={`${uid}-orbit-err`}
-            onChange={(e) => {
-              setOrbit(e.target.value);
-              setErrors(({ orbit: _, ...rest }) => rest);
-            }}
+            onChange={onOrbit}
           />
           <p id={`${uid}-orbit-err`} className="field-error">
             {errors.orbit}
@@ -402,7 +408,7 @@ export function NovaPanel({
             Mass in Earth masses, from {boundText(minE ?? Number.NaN, "min")} to{" "}
             {boundText(maxE ?? Number.NaN, "max")}
           </label>
-          <input
+          <StableInput
             ref={massInput}
             id={`${uid}-mass`}
             className="field num"
@@ -413,10 +419,7 @@ export function NovaPanel({
             value={mass}
             aria-invalid={errors.mass ? true : undefined}
             aria-describedby={`${uid}-mass-err`}
-            onChange={(e) => {
-              setMass(e.target.value);
-              setErrors(({ mass: _, ...rest }) => rest);
-            }}
+            onChange={onMass}
           />
           <p id={`${uid}-mass-err`} className="field-error">
             {errors.mass}

@@ -18,7 +18,7 @@ import {
   StoreError,
   scenarioStore,
 } from "../persistence/store";
-import { ConfirmDialog } from "./bits";
+import { ConfirmDialog, StableInput } from "./bits";
 import { describeEdit, replay, replaySteps } from "./replay";
 import { MERGED_REASON, recipeEditCount, type Sim } from "./useSim";
 
@@ -94,6 +94,17 @@ export function useLibrary(deps: LibraryDeps) {
   const [progress, setProgress] = useState<Replay>(null);
   const [status, setStatus] = useState<Status>(null);
   const [askLoad, setAskLoad] = useState<Scenario | null>(null);
+  /**
+   * Why autosave is not writing (CODEX-APP-M1c #2, #4), shown until it writes again. "unreadable":
+   * the slot holds a save this build cannot open (a newer version), kept until the learner lets
+   * autosave replace it. "recipe": this run cannot be a scenario (for example over 64 changes).
+   */
+  const [autosaveOff, setAutosaveOff] = useState<{
+    kind: "unreadable" | "recipe";
+    reason: string;
+  } | null>(null);
+  const autosaveOffRef = useRef(autosaveOff);
+  autosaveOffRef.current = autosaveOff;
   const live = useRef(true);
   // STATE-M1c #4: after a failed replay, autosave holds off until the user's next successful
   // edit, so the partial run never replaces the session being restored. "failed" becomes the
@@ -138,6 +149,8 @@ export function useLibrary(deps: LibraryDeps) {
       } catch (error) {
         if (live.current && error instanceof StoreError && error.code === "invalid") {
           setStatus({ text: error.message, error: true });
+          // Hold autosave, so the first edit does not overwrite a save from a newer version.
+          setAutosaveOff({ kind: "unreadable", reason: error.message });
         }
       }
     })();
@@ -194,11 +207,26 @@ export function useLibrary(deps: LibraryDeps) {
     if (autosaveHeld.current === "failed") autosaveHeld.current = recipe.rev;
     if (autosaveHeld.current === recipe.rev) return;
     autosaveHeld.current = null;
+    const off = autosaveOffRef.current;
+    if (off?.kind === "unreadable") return;
     const scenario = current(AUTOSAVE_NAME);
-    if (!scenario.ok) return;
-    store.saveAutosave(scenario.value).catch((error: unknown) => {
-      if (live.current) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
-    });
+    if (!scenario.ok) {
+      // Fail visibly: a persistent notice, said once when it starts or its reason changes.
+      if (off?.reason !== scenario.message) {
+        setAutosaveOff({ kind: "recipe", reason: scenario.message });
+        const said = depsRef.current.sim.state.announcement.text;
+        depsRef.current.sim.announce(`${said} Autosave is off: ${scenario.message}`.trim());
+      }
+      return;
+    }
+    store.saveAutosave(scenario.value).then(
+      () => {
+        if (live.current) setAutosaveOff((now) => (now?.kind === "recipe" ? null : now));
+      },
+      (error: unknown) => {
+        if (live.current) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
+      },
+    );
   }, [recipe.rev, recipe.merged, replaying, storeOk, current, store]);
 
   const runLoad = useCallback(
@@ -289,6 +317,12 @@ export function useLibrary(deps: LibraryDeps) {
     status,
     askLoad,
     setAskLoad,
+    autosaveOff,
+    /** CODEX-APP-M1c #4: the learner lets autosave replace the save it cannot open. */
+    allowAutosave: () => {
+      setAutosaveOff(null);
+      say("Autosave is on. The unreadable autosave is replaced after your next change.");
+    },
     dismissOffer: () => {
       setOffer(null);
       say("Last session dismissed. It is replaced after your next change.");
@@ -424,6 +458,10 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const uid = useId();
   const [name, setName] = useState("My experiment");
   const [nameError, setNameError] = useState<string | null>(null);
+  const onName = useCallback((e: { target: HTMLInputElement }) => {
+    setName(e.target.value);
+    setNameError(null);
+  }, []);
   const [importError, setImportError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
   const [askDelete, setAskDelete] = useState<{ id: number; name: string } | null>(null);
@@ -462,7 +500,12 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
     else refuse("Not exported.", scenario.message);
   };
 
-  const onImport = async (input: HTMLInputElement) => {
+  const importRef = useRef<(input: HTMLInputElement) => Promise<void>>(async () => {});
+  const onFile = useCallback(
+    (e: { currentTarget: HTMLInputElement }) => void importRef.current(e.currentTarget),
+    [],
+  );
+  importRef.current = async (input: HTMLInputElement) => {
     const file = input.files?.[0];
     input.value = ""; // the same file can be chosen again
     if (!file) return;
@@ -530,17 +573,14 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
         <label htmlFor={`${uid}-name`} className="field-label">
           Scenario name (1 to {MAX_NAME_CHARS} characters)
         </label>
-        <input
+        <StableInput
           id={`${uid}-name`}
           className="field"
           value={name}
           maxLength={MAX_NAME_CHARS * 2}
           aria-invalid={nameError ? true : undefined}
           aria-describedby={`${uid}-name-err`}
-          onChange={(e) => {
-            setName(e.target.value);
-            setNameError(null);
-          }}
+          onChange={onName}
         />
         <p id={`${uid}-name-err`} className="field-error">
           {nameError ?? ""}
@@ -565,13 +605,14 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           >
             Export current as JSON
           </button>
+          {/* biome-ignore lint/a11y/noLabelWithoutControl: StableInput renders a native input in the label */}
           <label className="btn lib-file">
-            <input
+            <StableInput
               type="file"
               className="sr-only"
               accept="application/json,.json"
               aria-describedby={`${uid}-import-err`}
-              onChange={(e) => void onImport(e.currentTarget)}
+              onChange={onFile}
             />
             Import JSON file…
           </label>
@@ -580,6 +621,23 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           <p className="hint gate" id={`${uid}-merged`}>
             {mergedWhy} Autosave is off until then.
           </p>
+        )}
+        {lib.autosaveOff && !mergedWhy && (
+          <div className="hint gate lib-autosave-off" id={`${uid}-autosave-off`}>
+            {lib.autosaveOff.kind === "unreadable" ? (
+              <>
+                <p>
+                  Autosave is off: the autosaved session cannot be opened by this version, so it is
+                  kept. Open it with the newer Space Lab that saved it, or let autosave replace it.
+                </p>
+                <button type="button" className="btn btn-small" onClick={lib.allowAutosave}>
+                  Let autosave replace it
+                </button>
+              </>
+            ) : (
+              <p>Autosave is off: {lib.autosaveOff.reason}</p>
+            )}
+          </div>
         )}
         <p id={`${uid}-import-err`} className="field-error">
           {importError ? `Import failed. ${importError}` : ""}

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import {
   type Classification,
   type Entry,
@@ -110,7 +110,20 @@ const CLASS_LABEL: Record<Classification, string> = {
  * The selected body's explanation, with concept topics that open in the same panel.
  * Key it by body name so the topic history resets when the selection changes.
  */
-export function Learn({ body, templates }: { body: Body; templates: readonly BuilderOption[] }) {
+type LearnProps = { body: Body; templates: readonly BuilderOption[] };
+
+/**
+ * TASK-0062: only these body fields choose the entry (bodyEntry), so a snapshot that moves the
+ * body without changing them does not re-render the panel.
+ */
+const sameEntry = (a: LearnProps, b: LearnProps) =>
+  a.templates === b.templates &&
+  a.body.name === b.body.name &&
+  a.body.kind === b.body.kind &&
+  a.body.stellarProvenance === b.body.stellarProvenance &&
+  a.body.teffK === b.body.teffK;
+
+export const Learn = memo(function Learn({ body, templates }: LearnProps) {
   const bodyName = body.name;
   const [stack, setStack] = useState<string[]>([]);
   const navigated = useRef(false);
@@ -190,7 +203,7 @@ export function Learn({ body, templates }: { body: Body; templates: readonly Bui
       </details>
     </section>
   );
-}
+}, sameEntry);
 
 function EntryView({ entry }: { entry: Entry }) {
   return (

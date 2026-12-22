@@ -4,7 +4,7 @@
 // setState). The run is therefore undone by Reset, kept in the edit log, and saved and replayed
 // by the library. The card then shows measured values (before the edit, and now, live while the
 // run plays) next to the science and its limits from the education catalog.
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { type Entry, getEntry } from "../education";
 import type { Body, Snapshot, Vec3 } from "../model";
 import { BLACK_HOLE_KIND } from "../persistence/scenario";
@@ -12,6 +12,7 @@ import { ConfirmDialog, Tag } from "./bits";
 import { G } from "./builderFlow";
 import type { Gate } from "./Editors";
 import { AU_M, fixed, isNum, norm, significant } from "./format";
+import { useSnapshot } from "./snapshotContext";
 import type { EditResult, Sim } from "./useSim";
 
 /** Preset ids (wasm-v1.2): 0 Inner System (idealized), 1 Solar System (JPL Horizons). */
@@ -309,23 +310,38 @@ type Status =
   | { kind: "failed"; message: string };
 
 export type ExperimentsProps = {
-  sim: Sim;
-  gate: Gate;
+  /**
+   * The current sim, read when an experiment runs (TASK-0062: a stable getter, not the per-render
+   * object, so the cards are not re-rendered by every snapshot).
+   */
+  getSim: () => Sim;
+  gate: Pick<Gate, "editable" | "reason">;
   /** Running an experiment replaces the current run: confirm when that loses work. */
   confirmReplace: boolean;
-  /** True while the experiment's edits are in flight, so nothing else edits meanwhile. */
-  onBusy: (busy: boolean) => void;
+  /**
+   * True while the experiment's edits are in flight, so nothing else edits meanwhile. When it
+   * ends, `focus` is the id of the element that takes focus (the result heading, or the Run
+   * button after a failure), so the host does not move focus elsewhere (TASK-0062 item 3).
+   */
+  onBusy: (busy: boolean, focus?: string) => void;
   onSelect: (name: string) => void;
 };
 
-export function Experiments({ sim, gate, confirmReplace, onBusy, onSelect }: ExperimentsProps) {
+export const Experiments = memo(function Experiments({
+  getSim,
+  gate,
+  confirmReplace,
+  onBusy,
+  onSelect,
+}: ExperimentsProps) {
   // Running replaces the current run; when that loses work the card asks first, here.
   const [asking, setAsking] = useState(false);
   const confirmed = useRef<(() => void) | null>(null);
-  const ask = (run: () => void) => {
+  // Stable, so the memoised cards keep their props between renders.
+  const [ask] = useState(() => (run: () => void) => {
     confirmed.current = run;
     setAsking(true);
-  };
+  });
   const [activeId, setActiveId] = useState<string | null>(null);
   return (
     <section className="editor experiments" aria-labelledby="experiments-h">
@@ -339,10 +355,10 @@ export function Experiments({ sim, gate, confirmReplace, onBusy, onSelect }: Exp
           <li key={x.id}>
             <ExperimentCard
               experiment={x}
-              sim={sim}
+              getSim={getSim}
               gate={gate}
               active={activeId === x.id}
-              onActive={() => setActiveId(x.id)}
+              onActive={setActiveId}
               onBusy={onBusy}
               onSelect={onSelect}
               ask={confirmReplace ? ask : null}
@@ -368,14 +384,14 @@ export function Experiments({ sim, gate, confirmReplace, onBusy, onSelect }: Exp
       </ConfirmDialog>
     </section>
   );
-}
+});
 
 const runId = (id: string) => `experiment-run-${id}`;
 const resultId = (id: string) => `experiment-result-${id}`;
 
-function ExperimentCard({
+const ExperimentCard = memo(function ExperimentCard({
   experiment: x,
-  sim,
+  getSim,
   gate,
   active,
   onActive,
@@ -384,11 +400,11 @@ function ExperimentCard({
   ask,
 }: {
   experiment: Experiment;
-  sim: Sim;
-  gate: Gate;
+  getSim: () => Sim;
+  gate: Pick<Gate, "editable" | "reason">;
   active: boolean;
-  onActive: () => void;
-  onBusy: (busy: boolean) => void;
+  onActive: (id: string) => void;
+  onBusy: (busy: boolean, focus?: string) => void;
   onSelect: (name: string) => void;
   ask: ((run: () => void) => void) | null;
 }) {
@@ -406,14 +422,17 @@ function ExperimentCard({
   }, [status, x.id]);
 
   const run = async () => {
+    const sim = getSim();
     const preset = sim.state.presets.find((p) => p.id === x.preset);
     if (!preset) {
       setStatus({ kind: "failed", message: "This build does not offer the starting system." });
       return;
     }
-    onActive();
+    onActive(x.id);
     setStatus({ kind: "running" });
     onBusy(true);
+    // Where focus lands when the experiment ends; the host is told with onBusy(false).
+    let landing = runId(x.id);
     const fail = (message: string) => {
       setStatus({ kind: "failed", message });
       sim.announce(`Experiment not completed. ${message}`);
@@ -430,6 +449,7 @@ function ExperimentCard({
         return fail(`${applied.message} ${preset.name} is loaded without the experiment’s change.`);
       }
       focusResult.current = true;
+      landing = resultId(x.id);
       setStatus({ kind: "done", baseline, predicted: prediction });
       const focus = x.focus(sim.latestSnapshot());
       if (focus) onSelect(focus);
@@ -437,13 +457,12 @@ function ExperimentCard({
         `Experiment ready: ${x.question}. Run restarted at day 0, paused. Press Play to watch, or Reset to undo.`,
       );
     } finally {
-      onBusy(false);
+      onBusy(false, landing);
     }
   };
 
   const gateId = `${uid}-gate`;
   const disabled = !gate.editable || running;
-  const now = sim.state.snapshot;
 
   return (
     <details className="experiment" open={active || undefined}>
@@ -494,23 +513,37 @@ function ExperimentCard({
           <p className="hint">
             Values below update while the run plays. Press Play to watch, or Reset to undo.
           </p>
-          <dl className="facts experiment-facts">
-            {x.observe(status.baseline, now).map((o) => (
-              <div className="fact" key={o.id}>
-                <dt>
-                  {o.label} <Tag kind="Simulated" />
-                </dt>
-                <dd data-observation={o.id} data-value={o.raw ?? ""}>
-                  <span className="experiment-now">Now: {o.now}</span>
-                  <span className="sub">Before the change: {o.before}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
+          <Observations experiment={x} baseline={status.baseline} />
           {entry && <Science entry={entry} />}
         </div>
       )}
     </details>
+  );
+});
+
+/** The live values of a finished experiment: the only part of a card that reads the snapshot. */
+function Observations({
+  experiment: x,
+  baseline,
+}: {
+  experiment: Experiment;
+  baseline: Snapshot | null;
+}) {
+  const now = useSnapshot();
+  return (
+    <dl className="facts experiment-facts">
+      {x.observe(baseline, now).map((o) => (
+        <div className="fact" key={o.id}>
+          <dt>
+            {o.label} <Tag kind="Simulated" />
+          </dt>
+          <dd data-observation={o.id} data-value={o.raw ?? ""}>
+            <span className="experiment-now">Now: {o.now}</span>
+            <span className="sub">Before the change: {o.before}</span>
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { Body } from "../model";
 import { RATES_DAYS_PER_S, type Rate } from "../sim/protocol";
 import { bodyRow, sunOf } from "./Compare";
@@ -150,23 +151,7 @@ export function Transport({
         <legend>Rate, simulated time per real second</legend>
         {/* TASK-0047: one radio group of 11 rates, in words. Every option stays visible (recognition
             over recall), one press reaches any rate, arrows step through them in order. */}
-        <div className="rate-options">
-          {RATES_DAYS_PER_S.map((r) => (
-            <label key={r} className="rate-seg">
-              <input
-                type="radio"
-                name="rate"
-                value={r}
-                checked={elapsedS !== null && rate === r}
-                onChange={() => onRate(r)}
-              />
-              <span className="rate-label num">
-                {rateShort(r)}
-                {r >= DAYS_PER_YEAR && <span className="sr-only"> ({rateLong(r)})</span>}
-              </span>
-            </label>
-          ))}
-        </div>
+        <RateOptions rate={rate} clock={elapsedS !== null} onRate={onRate} />
         {!ready && (
           <p id="rate-hint" className="hint">
             {phase === "halted"
@@ -208,6 +193,38 @@ export function Transport({
     </section>
   );
 }
+
+/** TASK-0062: memoised, so a snapshot (a new clock value) does not re-render the 11 radios. */
+const RateOptions = memo(function RateOptions({
+  rate,
+  clock,
+  onRate,
+}: {
+  rate: Rate;
+  /** False before the first snapshot: no rate is shown as current. */
+  clock: boolean;
+  onRate: (rate: Rate) => void;
+}) {
+  return (
+    <div className="rate-options">
+      {RATES_DAYS_PER_S.map((r) => (
+        <label key={r} className="rate-seg">
+          <input
+            type="radio"
+            name="rate"
+            value={r}
+            checked={clock && rate === r}
+            onChange={() => onRate(r)}
+          />
+          <span className="rate-label num">
+            {rateShort(r)}
+            {r >= DAYS_PER_YEAR && <span className="sr-only"> ({rateLong(r)})</span>}
+          </span>
+        </label>
+      ))}
+    </div>
+  );
+});
 
 /**
  * HCI-M1a F5: at narrow widths the inspector is a screen away, so the selected body's speed and

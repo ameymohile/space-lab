@@ -48,3 +48,4 @@ Types live in `apps/web/src/sim/protocol.ts` (the source of truth). `apps/web/sr
 - An `edit` result after setMass or a step with merges carries `ageClamped?: "clamped" | "reset"` from lab_star_age_clamped (omitted when 0), which the UI announces.
 - Stellar provenance gains "evolved" (derived field 8 = 2).
 - Scenario v2 gains the edit `{ type: "setStarAge", name, ageS }` (TASK-0038 extends the codec).
+- Clarification (TASK-0038): after a step, `ageClamped` rides on the `merged` event (a step's only per-merge message); after setMass it rides on the `edit` ok result.

@@ -91,3 +91,6 @@ the over-64-edits failure.
 Same as v1. Resolve each name against the latest snapshot just before sending its command, so
 `host` and setState's `name` become worker indices. Builder names come from the engine and the
 UI never assigns them. The UI-side replay of builder edits (`ui/replay.ts`) is a later task.
+
+## Addendum: setStarAge (accepted 2026-12-22, TASK-0038)
+`{ "type": "setStarAge", "name": string, "ageS": number }`. `name` must refer to a builder-added star that exists at that step, and `ageS` must be finite and ≥ 0. The engine decides whether the age fits the star's main-sequence lifetime, and replay reports refusals like any other step. A body placed on the canvas costs two edits (addBody, setState) of the 64-edit limit.

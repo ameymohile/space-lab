@@ -463,6 +463,9 @@ function createEngine(
       for (const d of builtDisposables) d.dispose();
       for (const d of disposables) d.dispose();
       renderer.dispose();
+      // Release the context at once when the map has left the document (a route change); a
+      // StrictMode remount keeps the canvas, and its context, in place.
+      if (!canvas.isConnected) renderer.forceContextLoss();
     },
   };
 }

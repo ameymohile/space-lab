@@ -100,3 +100,10 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Decisions: scenario-v2 stays version 2 with expectedMerge (older readers refuse visibly; none released). catalog-v2 amendment 5 revision 1.
 - Running: TASK-0109 plain-language labels (Claude), TASK-0110 circumbinary host in lab_derived (Claude). Queued for 11:10: Codex reviews CODEX-0111 (engine/data/persistence) and CODEX-0112 (UI/a11y/perf).
 - Still open: no real screen-reader/Safari/Firefox testing; Gaia distances not bias-aware; a recorded collision may not recur at another rate or machine speed (reported by the load check, not hidden).
+
+## Session end 10:52 (user asked to save and stop)
+- Integration branch task/0001-lab at the commit after this note. Last full gate 23/23 at 8a9c67e (0101–0108). Merged after it, NOT yet gated together: TASK-0110 (circumbinary host, wasm-v1.16 accepted; its own branch gated 23/23) and the worker-v1 derived.pair amendment. First thing next session: run the full gate on HEAD.
+- TASK-0109 plain labels: stopped mid-task; WIP preserved as e6fba3e on task/0109-plain-labels (unverified, unreviewed, not merged).
+- Codex reviews TASK-0111 / TASK-0112: task files and worktrees ready (.tools/0111-engine-data, .tools/0112-ui); not started. Run with .tools/logs/run-codex.sh 0111 0111-engine-data TASK-0111-codex-review-engine-data.md (and 0112 likewise).
+- Open follow-ups: TASK-0110 open issues 3–4 (format.ts referenceBody, builderFlow starOf/defaultHost, graphs, scene overlays don't follow derived.pair yet; Compare heading with mixed references); TASK-0103 issues 2–3 (no-op undo after rollback; S-type warning on canvas preview); TASK-0108 (show load check in merge notice; record rate/step to make recurrence robust); TASK-0102 (bars at 1440×900).
+- Nothing pushed; main untouched.

@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
   type Ref,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -16,6 +17,8 @@ import type { BuilderOption } from "../sim/protocol";
 import { Tag } from "./bits";
 import {
   auText,
+  binaryStars,
+  circumbinaryAdvice,
   companionHosts,
   defaultHost,
   groupTemplates,
@@ -23,6 +26,8 @@ import {
   MOON_TEMPLATE,
   massHint,
   solarText,
+  sTypeWarning,
+  unboundAnnouncement,
 } from "./builderFlow";
 import type { Gate } from "./Editors";
 import {
@@ -62,6 +67,17 @@ export type BuilderProps = {
   onCancelPlace: () => void;
   onPlaceStar: (kind: BuilderOption) => void;
   onPlaceBody: (template: BuilderOption, host: number, massKg: number | null) => void;
+  /**
+   * TASK-0103 M2: places a body on a circular orbit around both stars of a binary (addBody, then
+   * setState, as one undo step; `placeCircumbinary` in builderFlow). The "Both stars" host is
+   * offered only when this is given.
+   */
+  onPlaceCircumbinary?: (
+    template: BuilderOption,
+    stars: readonly [number, number],
+    orbitM: number,
+    massKg: number | null,
+  ) => void;
   addStar: (kind: BuilderOption, positionM: Vec3, velocityMS: Vec3) => Promise<EditResult>;
   addCompanion: (kind: BuilderOption, host: number, separationM: number) => Promise<EditResult>;
   addBody: (
@@ -119,6 +135,7 @@ function NumberField({
   error,
   onChange,
   inputRef,
+  hint,
 }: {
   id: string;
   label: ReactNode;
@@ -126,6 +143,8 @@ function NumberField({
   error: string | undefined;
   onChange: (v: string) => void;
   inputRef?: Ref<HTMLInputElement>;
+  /** Guidance under the field (TASK-0103), read with it by screen readers. */
+  hint?: ReactNode;
 }) {
   return (
     <>
@@ -143,12 +162,17 @@ function NumberField({
         maxLength={MAX_NUMBER_INPUT}
         value={value}
         aria-invalid={error ? true : undefined}
-        aria-describedby={`${id}-err`}
+        aria-describedby={hint ? `${id}-err ${id}-hint` : `${id}-err`}
         onChange={(e) => onChange(e.target.value)}
       />
       <p id={`${id}-err`} className="field-error">
         {error}
       </p>
+      {hint && (
+        <div id={`${id}-hint`} className="hint build-orbit-hint">
+          {hint}
+        </div>
+      )}
     </>
   );
 }
@@ -405,14 +429,39 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
   const option = p.templates.find((t) => t.id === template);
   // null: follow the default for the selection and template; a body name once the learner picks.
   const [hostPick, setHostPick] = useState<string | null>(null);
-  const picked = hostPick === null ? null : p.bodies.findIndex((b) => b.name === hostPick);
-  const gone = picked === -1 && hostPick !== null ? goneText(hostPick) : undefined;
+  // TASK-0103 M2: "Both stars (circumbinary)" when the system has exactly two stars.
+  const pair = p.onPlaceCircumbinary ? binaryStars(p.bodies) : null;
+  const both = hostPick === BOTH_STARS ? pair : null;
+  const bothGone =
+    hostPick === BOTH_STARS && !pair
+      ? "The system no longer has exactly two stars. Choose another host."
+      : undefined;
+  const picked =
+    hostPick === null || hostPick === BOTH_STARS
+      ? null
+      : p.bodies.findIndex((b) => b.name === hostPick);
+  const gone = bothGone ?? (picked === -1 && hostPick !== null ? goneText(hostPick) : undefined);
   const host = picked === null ? (defaultHost(p.bodies, p.selected, template) ?? 0) : picked;
   const hostBody = gone ? undefined : p.bodies[host];
-  const hostError = gone ?? (hostBody ? undefined : "There is no body to orbit yet.");
+  const hostError = gone ?? (both || hostBody ? undefined : "There is no body to orbit yet.");
+  const pairNames = both ? both.map((i) => p.bodies[i]?.name ?? "a star") : null;
   const [mass, setMass] = useState(option ? draftText(option.defaultKg) : "");
   const [orbit, setOrbit] = useState<string | null>(null);
-  const orbitText = orbit ?? (isStar(hostBody) ? "1" : "0.003");
+  const suggested = both ? circumbinaryAdvice(p.bodies, both, Number.NaN).suggestedM : Number.NaN;
+  const orbitText = orbit ?? (both ? auText(suggested) : isStar(hostBody) ? "1" : "0.003");
+  const orbitAu = parseDecimal(orbitText);
+  const orbitM = orbitAu === null ? Number.NaN : orbitAu * AU_M;
+  // Rules of thumb after Holman & Wiegert 1999 (builderFlow): guidance, never a refusal.
+  const advice = both ? circumbinaryAdvice(p.bodies, both, orbitM) : null;
+  const sWarning = !both && isNum(orbitM) ? sTypeWarning(p.bodies, host, orbitM) : null;
+  const orbitHint = advice ? (
+    <>
+      <p>{advice.text}</p>
+      {advice.warning && <p className="build-warning">{advice.warning}</p>}
+    </>
+  ) : sWarning ? (
+    <p className="build-warning">{sWarning}</p>
+  ) : undefined;
   const [errors, setErrors] = useState<{ mass?: string; orbit?: string; form?: string }>({});
   const entry = getTemplateEntry(template);
 
@@ -441,7 +490,23 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!option || !p.gate.editable || hostRefused() || !hostBody) return;
+    if (!option || !p.gate.editable || hostRefused()) return;
+    if (both && advice && p.onPlaceCircumbinary) {
+      const kg = readMass();
+      if (kg === false) return;
+      const au = parseDecimal(orbitText);
+      const minAu = advice.separationM / AU_M;
+      if (au === null || !(au > minAu)) {
+        const message = `Enter an orbit radius in au greater than ${boundText(minAu, "min")} (the stars' separation).`;
+        setErrors({ orbit: message });
+        p.announce(`Not applied. ${message}`);
+        document.getElementById(`${uid}-orbit`)?.focus();
+        return;
+      }
+      p.onPlaceCircumbinary(option, both, au * AU_M, kg);
+      return;
+    }
+    if (!hostBody) return;
     const kg = readMass();
     if (kg === false) return;
     const au = parseDecimal(orbitText);
@@ -458,7 +523,7 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
   }
 
   function placeInView() {
-    if (!option || hostRefused() || !hostBody) return;
+    if (!option || hostRefused() || !hostBody || both) return;
     const kg = readMass();
     if (kg !== false) p.onPlaceBody(option, host, kg);
   }
@@ -512,7 +577,7 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
       <select
         id={`${uid}-host`}
         className="field"
-        value={gone ? (hostPick ?? "") : (hostBody?.name ?? "")}
+        value={gone ? (hostPick ?? "") : both ? BOTH_STARS : (hostBody?.name ?? "")}
         aria-invalid={hostError ? true : undefined}
         aria-describedby={`${uid}-host-err`}
         onChange={(e) => {
@@ -520,18 +585,24 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
           setOrbit(null);
         }}
       >
-        {gone && hostPick && <GoneOption name={hostPick} />}
+        {gone && hostPick && hostPick !== BOTH_STARS && <GoneOption name={hostPick} />}
+        {bothGone && (
+          <option value={BOTH_STARS} disabled>
+            Both stars (no longer two stars)
+          </option>
+        )}
         {p.bodies.map((b) => (
           <option key={b.name} value={b.name}>
             {b.name}
             {isStar(b) ? " (star)" : ""}
           </option>
         ))}
+        {pair && <option value={BOTH_STARS}>Both stars (circumbinary)</option>}
       </select>
       <p id={`${uid}-host-err`} className="field-error">
         {hostError}
       </p>
-      {template === MOON_TEMPLATE && isStar(hostBody) && (
+      {template === MOON_TEMPLATE && !both && isStar(hostBody) && (
         <p className="hint">To add a moon, choose the planet it orbits.</p>
       )}
       {option && (
@@ -557,9 +628,14 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
       <p className="build-where">Where</p>
       <NumberField
         id={`${uid}-orbit`}
-        label={`Circular orbit radius in au around ${hostBody?.name ?? "the host"}`}
+        label={
+          pairNames
+            ? `Circular orbit radius in au around the centre of mass of ${pairNames[0]} and ${pairNames[1]}`
+            : `Circular orbit radius in au around ${hostBody?.name ?? "the host"}`
+        }
         value={orbitText}
         error={errors.orbit}
+        hint={orbitHint}
         onChange={(v) => {
           setOrbit(v);
           setErrors(({ orbit: _, ...rest }) => rest);
@@ -574,13 +650,18 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
           id="build-body-place"
           type="button"
           className="btn"
-          disabled={!p.gate.editable || p.epoch}
-          aria-describedby={p.epoch ? `${uid}-epoch` : undefined}
+          disabled={!p.gate.editable || p.epoch || both !== null}
+          aria-describedby={p.epoch ? `${uid}-epoch` : both ? `${uid}-both` : undefined}
           onClick={placeInView}
         >
           Place in view instead…
         </button>
       </FormActions>
+      {both && !p.epoch && (
+        <p id={`${uid}-both`} className="hint gate">
+          Placing in the view orbits one body. Use this form for an orbit around both stars.
+        </p>
+      )}
       {p.epoch && (
         <p id={`${uid}-epoch`} className="hint gate">
           This system starts from observed positions, so new bodies go on a circular orbit here.
@@ -591,6 +672,9 @@ function BodyForm(p: BuilderProps & { close: () => void }) {
     </form>
   );
 }
+
+/** Select value of the circumbinary host; never a body name (names come from the engine). */
+const BOTH_STARS = "__both-stars__";
 
 const closeOnEscape = (close: () => void) => (e: KeyboardEvent) => {
   if (e.key === "Escape") {
@@ -635,6 +719,14 @@ export function Builder(p: BuilderProps) {
   const ready = p.starKinds.length > 0 && p.templates.length > 0;
   const hasStar = bodies.some((b) => isStar(b));
   const hasCompanionHost = companionHosts(bodies).length > 0;
+  // TASK-0103 M2: say once per run, politely, when a body is no longer bound to any star.
+  const unbound = useRef<Set<string> | null>(null);
+  const { announce } = p;
+  useEffect(() => {
+    const next = unboundAnnouncement(unbound.current, bodies, gate.days);
+    unbound.current = next.known;
+    if (next.text) announce(next.text);
+  }, [bodies, gate.days, announce]);
 
   function open(next: Exclude<BuildMode, null>, from: string) {
     trigger.current = from;

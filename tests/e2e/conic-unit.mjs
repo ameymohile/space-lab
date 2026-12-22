@@ -135,3 +135,91 @@ test("placement solve: plain cursor is circular plus host velocity; snap within 
   assert.ok(Math.abs(add.out) < 1e-9);
   assert.equal(dragScale(29780), 5000);
 });
+
+// TASK-0103 L8: the preview text for a body that falls in. Checked against an independent RK4
+// integration of the two-body problem (and the textbook free-fall time for a fall from rest).
+const { previewOrbitText, previewOrbitWord, timeToHitS } = await import(
+  "../../apps/web/src/ui/builderFlow.ts"
+);
+const SUN_R = 6.957e8;
+const sun = {
+  name: "Sun",
+  massKg: 1.98840987e30,
+  radiusM: SUN_R,
+  positionM: [0, 0, 0],
+  velocityMS: [0, 0, 0],
+};
+const placement = { label: "Earth", host: 0, muM3S2: MU, onPlace() {}, onCancel() {} };
+/** RK4 time (s) for the relative state to first reach |r| <= R, or null within maxS. */
+function integrateHit(r0, v0, mu, R, maxS) {
+  let r = [...r0];
+  let v = [...v0];
+  let t = 0;
+  const acc = (p) => {
+    const d = Math.hypot(...p);
+    return p.map((x) => (-mu * x) / d ** 3);
+  };
+  while (t < maxS) {
+    const d = Math.hypot(...r);
+    if (d <= R) return t;
+    const h = Math.min(3600, (0.002 * d) / Math.max(Math.hypot(...v), 1));
+    const k1v = acc(r);
+    const k1r = v;
+    const r2 = r.map((x, i) => x + (h / 2) * k1r[i]);
+    const v2 = v.map((x, i) => x + (h / 2) * k1v[i]);
+    const k2v = acc(r2);
+    const r3 = r.map((x, i) => x + (h / 2) * v2[i]);
+    const v3 = v.map((x, i) => x + (h / 2) * k2v[i]);
+    const k3v = acc(r3);
+    const r4 = r.map((x, i) => x + h * v3[i]);
+    const v4 = v.map((x, i) => x + h * k3v[i]);
+    const k4v = acc(r4);
+    r = r.map((x, i) => x + (h / 6) * (k1r[i] + 2 * v2[i] + 2 * v3[i] + v4[i]));
+    v = v.map((x, i) => x + (h / 6) * (k1v[i] + 2 * k2v[i] + 2 * k3v[i] + k4v[i]));
+    t += h;
+  }
+  return null;
+}
+
+test("L8: at rest the preview says it falls straight in and hits the Sun in about 65 days", () => {
+  const s = solve([sun], placement, { at: [AU, 0, 0], along: -vc, out: 0 });
+  const text = previewOrbitText(s);
+  assert.match(text, /^Hits Sun in about 65 days: falls straight in/);
+  assert.doesNotMatch(text, /escapes|parabola/);
+  assert.equal(previewOrbitWord(s), ", hits Sun in about 65 days");
+  // Free fall from rest at r to the surface R: sqrt(r^3 / 2mu) (acos sqrt x + sqrt(x(1 - x))).
+  const x = SUN_R / AU;
+  const tff = Math.sqrt(AU ** 3 / (2 * MU)) * (Math.acos(Math.sqrt(x)) + Math.sqrt(x * (1 - x)));
+  near(timeToHitS(s), tff, 1e-9);
+  near(tff / 86400, 64.6, 1e-3); // the textbook ~64.6 days for Earth stopped in its orbit
+});
+
+test("L8: an inbound orbit whose periapsis is inside the host leads with the impact time", () => {
+  for (const [along, out] of [
+    [-0.95 * vc, -0.2 * vc], // inbound ellipse
+    [-0.95 * vc, -1.5 * vc], // inbound hyperbola
+  ]) {
+    const s = solve([sun], placement, { at: [AU, 0, 0], along, out });
+    assert.ok(s.conic && s.conic.periapsisM <= SUN_R, "periapsis inside the Sun");
+    const t = timeToHitS(s);
+    const ref = integrateHit([AU, 0, 0], s.velocityRel, s.mu, SUN_R, 2e8);
+    near(t, ref, 2e-3);
+    const days = Number((t / 86400).toPrecision(2));
+    assert.ok(
+      previewOrbitText(s).startsWith(`Hits Sun in about ${days} days; `),
+      previewOrbitText(s),
+    );
+  }
+});
+
+test("L8: outbound or missing orbits do not claim an impact", () => {
+  // Outbound hyperbola: periapsis is behind it.
+  const away = solve([sun], placement, { at: [AU, 0, 0], along: -0.95 * vc, out: 1.5 * vc });
+  assert.ok(away.conic && !away.conic.bound && away.conic.periapsisM <= SUN_R);
+  assert.equal(timeToHitS(away), null);
+  assert.doesNotMatch(previewOrbitText(away), /^Hits/);
+  // Circular orbit: no impact, unchanged wording.
+  const circle = solve([sun], placement, { at: [AU, 0, 0], along: 0, out: 0 });
+  assert.equal(timeToHitS(circle), null);
+  assert.match(previewOrbitText(circle), /^circle, e 0\.000/);
+});

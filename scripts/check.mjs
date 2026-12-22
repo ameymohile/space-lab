@@ -134,6 +134,12 @@ const gates = [
     fn: nodeTest("tests/e2e/relativity-unit.mjs"),
   },
   {
+    id: "stellar-unit",
+    name: "stellar worker against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/stellar-unit.mjs"),
+  },
+  {
     id: "vite-build",
     name: "vite build",
     after: ["tsc"],

@@ -10,6 +10,7 @@
 //! under the same rule.
 #![deny(unsafe_code)]
 
+mod astro;
 mod horizons;
 pub mod lab;
 pub mod overlays;
@@ -348,5 +349,6 @@ mod exports {
     }
 }
 
+pub use astro::*;
 pub use exports::*;
 pub use rel::*;

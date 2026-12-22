@@ -173,3 +173,15 @@ These do not touch Lab state. Invalid input gives NaN, and the values come from 
 - `astro_end_state(mass_kg) -> u32`: 0 = invalid, 1–4 as lab_end_state.
 - `astro_end_range(edge) -> f64`: the literature envelope edges in M☉ (0: WD/NS lower 7, 1: WD/NS upper 10, 2: BH lower 15, 3: BH upper 25), so the UI never hard-codes them.
 - v1.10 clarification (TASK-0047): `lab_set_step_s` returns ENCOUNTER and keeps the old h if the current state cannot start a step of the requested length; INVALID only for h outside 60 s to 30 d.
+
+## v1.12 wormholes, stateless and hypothetical (accepted 2026-12-22; TASK-0059)
+These exports read no Lab state, and invalid input gives NaN. Every value is classified Hypothetical: it comes from the Ellis wormhole metric, which describes no known object. The full specification is in docs/models/RELATIVITY.md under "Wormhole adapter".
+- `wh_crosses(b0, b) -> u32`: 1 if |b| < b0.
+- `wh_turning_point(b0, b)`: +∞ for a crossing ray.
+- `wh_deflection(b0, b, side_out)` and `wh_deflection_error(b0, b, side_out)`: side_out is 0 (this side) or 1 (the other side), and must match the ray's actual fate.
+- `wh_throat_circumference(b0)`, `wh_radius(b0, l)`, `wh_embedding_z(b0, l)`.
+- `wh_trip_time(L, v)`, `wh_trip_proper_time(L, v)`.
+- `wh_radial_tidal(b0, l, v, len)`: exactly 0 for this metric. `wh_lateral_tidal(b0, l, v, len)`.
+
+## v1.13 galaxy encounters (accepted 2026-12-22; TASK-0057)
+The `gal_*` exports are specified in docs/contracts/galaxy-v1.md and docs/models/GALAXY.md. They keep their own state, separate from Lab.

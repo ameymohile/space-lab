@@ -369,7 +369,14 @@ impl Lab {
             return Err(Status::Invalid);
         }
         let mut entries = self.entries.clone();
-        entries[index].mass_kg = mass_kg;
+        let entry = &mut entries[index];
+        entry.mass_kg = mass_kg;
+        // Nova's radius follows the Earth-density rule (contract v1.1 #3) for
+        // its current mass, so it never depends on edit history. Catalog radii
+        // are observations and stay fixed.
+        if entry.catalog_mass_kg.is_none() {
+            entry.radius_m = nova_radius_m(mass_kg);
+        }
         self.rebuild(entries)
     }
 

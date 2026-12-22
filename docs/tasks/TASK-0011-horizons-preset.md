@@ -1,5 +1,5 @@
 # TASK-0011 Solar System epoch preset from JPL Horizons
-In review. Owner: **Codex** contributor "data". Supervisor: Claude orchestrator. Branch task/0011-horizons, worktree .tools/0011-horizons, listed base 4eac816. Sole writer Codex data starts at f9c3455, the assignment and v1.2 contract commit on that base.
+In review. Owner: **Codex** contributor "data", taken over by **Claude** (Opus 5.5 subagent) on 2026-12-22 after Codex hit its usage limit mid-task (WIP commit 4d2b6c0). Supervisor: Claude orchestrator. Branch task/0011-horizons, worktree .tools/0011-horizons, listed base 4eac816. Sole writer Codex data starts at f9c3455, the assignment and v1.2 contract commit on that base.
 **Value.** Learners start from where the planets actually were, not idealized circles. This begins M1b.
 **Contract.** docs/contracts/wasm-v1.md v1.2 additions (binding). Keep preset 0 behaviour and every existing export unchanged.
 **Allowed paths.** crates/simulation-wasm/**, docs/DATA_SOURCES.md, scripts/data/** (an optional reproducible fetch script, never run at build or runtime), this file.
@@ -9,6 +9,7 @@ In review. Owner: **Codex** contributor "data". Supervisor: Claude orchestrator.
 - [x] Moon–Earth stability at 3600 s: compute and record the local-phase margin. The core's limit is 0.1.
 - [x] Native tests: the preset loads; momentum ≈ 0 after re-zeroing; after 1 simulated year (8766 steps) Earth's heliocentric distance stays in [0.98, 1.02] au and the Moon stays within 3.4e8–4.2e8 m of Earth; mass-edit semantics keep the initial positions; switching presets is atomic; and a **Horizons regression**: integrate preset 1 for 30 days and compare to a second Horizons fetch at epoch+30 d for the planets (store those vectors as a test fixture). Justify the residual bound (expect it to be dominated by omitted bodies/relativity; record the actual residuals).
 - [x] Pass fmt, clippy -D warnings, cargo test --workspace, and node scripts/build-wasm.mjs.
+- [x] (Added at takeover) Fix review M1a #4: Nova's radius follows the Earth-density rule on mass edits; direct creation equals edit-to-same-mass.
 
 ## Contributor report, 2026-12-22
 
@@ -71,3 +72,14 @@ JS
 Only the Earth–Moon pair resolves a satellite. The other systems use system GM at the primary center. After 30 days Earth's heliocentric position differed from Horizons by 7.70 km and Pluto's by 64981 km. Halving the timestep reduced Earth's error to 1.99 km and barely changed Pluto's. The thresholds cover this particular experiment only.
 
 Claude Code owns review and integration. Worker and UI wiring, including the epoch, system-mass labels and edit explanation, are outside this assignment. Browser behavior was not tested.
+
+## Takeover report (Claude, 2026-12-22)
+
+Codex's work was committed unverified as WIP 4d2b6c0. Claude finished and verified it.
+
+- **Data re-verified.** All 22 vectors were re-fetched independently into a scratch directory with the exact curl loop in DATA_SOURCES.md (both JDs; COMMAND 10, 199, 299, 399, 301, 499, 599, 699, 799, 899, 999). Running `scripts/data/horizons.mjs` on them regenerated `src/horizons.rs` and `tests/fixtures/day30.rs` **byte-identical** to the WIP. The headers give API version 1.2 and DE441 for center 0. The added GM values (astro_par) and mean radii (planets/phys_par: 69911 ± 6, 58232 ± 6, 25362 ± 7, 24622 ± 19, 1188.3 ± 1.6 km; sats/phys_par Moon 1737.4 km) were checked against the live pages.
+- **Residual justification.** Fetched barycenters 5–9 at the epoch. The reflex |Δv| × 30 d predicts each outer-planet residual to within 6 % (table in DATA_SOURCES.md).
+- **M1a #4.** `Lab::set_mass` recomputes the radius of a non-catalog body (Nova) with `nova_radius_m`. New test `nova_radius_is_independent_of_edit_history` (tests/lab.rs) checks both presets: edit to 8 M⊕ after creating at 1 M⊕ is bit-identical to direct creation at 8 M⊕, and the radius is 2 R⊕. Catalog radii are unchanged by catalog mass edits.
+- **Commands (actual).** `cargo fmt --check` 0. `cargo clippy --workspace --all-targets -- -D warnings` 0. `cargo test --workspace` 0 (34 passed, 1 ignored). `node scripts/build-wasm.mjs` 0 (53592 bytes). The Wasm smoke above, extended with Nova add and edit-radius checks, passed.
+- **Residuals unchanged** from the contributor table: Earth 7.70 km and Pluto 64981 km at h = 3600 s.
+- **Open.** The UI must label the epoch, system masses and the edit semantics (TASK-0006/worker). Nova's radius exception needs a UI explanation (the review's M1a #4 UI half). Browser behaviour was not tested.

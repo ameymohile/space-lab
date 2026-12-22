@@ -22,6 +22,7 @@ import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runStarsTests } from "./stars.mjs";
+import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
@@ -226,6 +227,8 @@ try {
   if (loaded) await runStellarTests({ browser, url, step });
   // TASK-0044: the four "What if?" experiments, keyboard-first, with save and replay.
   if (ready) await runExperimentTests({ browser, url, step });
+  // TASK-0056: STATE-M1c state fixes (recipe preset, merges, placements, failed restore, import).
+  if (ready) await runStateFixTests({ browser, url, step });
   await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars
   // TASK-0047: rates up to 1 Myr/s, achieved rate and its reason.
   if (ready) await runFastTimeTests({ browser, url, step });

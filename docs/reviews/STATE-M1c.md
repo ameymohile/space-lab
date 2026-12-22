@@ -8,6 +8,17 @@ The harness runs the real `apps/web/public/lab.wasm`, the real `createRuntime` (
 
 Positive control (`t6-control.mjs`): a mixed builder session replays to bit-identical names, masses, positions and velocities. The session was Empty space, addStar, addCompanion, addBody, a moon on that body, removing the body, re-adding the reused name "Earth 1", setState, setStarAge and replaceStar to a black hole. So name reuse, the insertion-phase counter and black-hole renames hold for edits that the UI records.
 
+## Status (TASK-0056)
+| # | Severity | Status | Fix | Test |
+|---|---|---|---|---|
+| 1 | High | Fixed | `nextRecipe`: reset and loadPreset start `{ preset: snapshot.preset, history: [] }` | state-fixes.mjs #1 (reducer, engine t2 replay), state-fixes-ui.mjs #1 |
+| 2 | High | Fixed (decision: not saveable) | `recipe.merged` set on `merged`, cleared on reset/load; Save, Export, autosave off with the reason | state-fixes.mjs #2 (engine t3, reducer), state-fixes-ui.mjs #2 |
+| 3 | Medium | Fixed | Placement host stored by name, resolved at render and commit; any edit, experiment or load ends it; notice and focus after it settles | state-fixes-ui.mjs #3, state-fixes.mjs #3 |
+| 4 | Medium | Fixed | Autosave held after a failed replay until the next successful edit | state-fixes-ui.mjs #4 |
+| 5 | Low | Fixed | `beforeLoad` ends the placement inside `runLoad` and prefixes the loading message | state-fixes-ui.mjs #5 |
+| 6 | Low | Fixed | `blackHoleName` adds the suffix once | persistence-unit.mjs, state-fixes.mjs #6 |
+| 7 | Low | Fixed | Import without storage checks the load gate at call time; `canLoad` also requires `!building` | state-fixes-ui.mjs #7 |
+
 ## Findings, by severity
 
 ### 1. High: Reset after a preset load saves the wrong starting system

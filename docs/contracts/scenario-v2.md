@@ -97,3 +97,7 @@ UI never assigns them. The UI-side replay of builder edits (`ui/replay.ts`) is a
 
 ## Addendum: replaceStar (accepted 2026-12-22, TASK-0044)
 `{ "type": "replaceStar", "name": string, "kind": 0-5 }`. The named body must be a star at that step. Kind 5 renames it to "<name> (black hole)" for later steps, and a clash with an existing name is refused. The replaced body becomes a builder star. If it was the preset's Sun, it still cannot be removed.
+Kind 5 on a body whose name already ends in " (black hole)" keeps the name, as the engine does (TASK-0056, STATE-M1c #6).
+
+## Known limit: runs with a merge are not saveable (TASK-0056, STATE-M1c #2)
+A contact merge while the run advances removes the absorbed body and gives the survivor the combined mass. Every later edit rebuilds from that merged configuration, and no scenario edit can record it (replaying it would also need the survivor's merged radius). So from the first `merged` event until the next Reset or preset load, the UI refuses Save and Export and skips autosave, with the visible reason "This run includes a collision. A saved recipe can't reproduce it yet; Reset or load a system to save again." The edit log also restarts at the rebuilt snapshot's preset on every Reset and preset load, so a recipe always names the preset the engine actually rebuilt (STATE-M1c #1).

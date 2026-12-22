@@ -713,6 +713,14 @@ test("replaceStar (worker-v1.6) renames a black hole and keeps later edits consi
     { ...empty, edits: [star(1), swap("Star 1", 5), star(1), swap("Star 1", 5)] },
     /two bodies/,
   );
+  // STATE-M1c #6: like the engine, a black hole made a black hole again keeps its name.
+  const twice = [
+    swap("Sun", 5),
+    swap("Sun (black hole)", 5),
+    { ...mass, name: "Sun (black hole)" },
+  ];
+  assert.ok(parseScenario({ ...base, edits: twice }).ok);
+  invalid({ ...base, edits: [...twice, { ...mass, name: "Sun (black hole) (black hole)" }] });
   // A builder star can be replaced too; the edit log round-trips.
   const built = S.recipeFromHistory({ ...base, preset: 0 }, [
     { type: "loadPreset", preset: 1 },

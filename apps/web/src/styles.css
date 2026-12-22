@@ -1618,43 +1618,68 @@ details[open] > summary::before {
 }
 /* ---------- end TASK-0045 ---------- */
 
-/* ---------- Orchestrator: masthead navigation ---------- */
-.masthead {
+/* ---------- Orchestrator: masthead navigation (TASK-0052 LabsNav, all four headers) ---------- */
+.masthead,
+.rel-masthead,
+.stars-masthead {
   position: relative;
 }
 
-.masthead-nav {
+.labs-nav {
   margin-left: auto;
 }
 
-.masthead-nav summary {
+.labs-nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.labs-nav a,
+.labs-nav summary {
+  display: inline-flex;
+  align-items: center;
   min-height: 24px;
   padding: 2px var(--s1);
   color: var(--text);
-  font: 400 0.875rem var(--sans);
+  font: 400 0.875rem / 1.5 var(--sans);
+}
+
+.labs-nav summary {
   cursor: pointer;
 }
 
-.masthead-nav ul {
+/* The current page: heavier weight and a solid bar, not colour alone. */
+.labs-nav a[aria-current="page"] {
+  font-weight: 700;
+  text-decoration: none;
+  box-shadow: inset 0 -3px 0 currentColor;
+}
+
+.labs-nav details .labs-nav-list {
   position: absolute;
   right: var(--s4);
   z-index: 10;
   display: grid;
-  gap: var(--s1);
   margin: var(--s1) 0 0;
   padding: var(--s2);
-  list-style: none;
   background: var(--surface);
   border: 1px solid var(--edge);
   border-radius: 4px;
 }
 
-.masthead-nav a {
-  display: inline-block;
-  min-height: 24px;
-  padding: 2px var(--s1);
-  color: var(--text);
-  font: 400 0.875rem var(--sans);
+.stars-masthead .labs-nav {
+  margin-top: var(--s2);
+}
+
+@media (pointer: coarse) {
+  .labs-nav a,
+  .labs-nav summary {
+    min-height: 44px;
+  }
 }
 
 /* ---------- TASK-0047: fast-time rate control (11 rates) and achieved-rate line ---------- */

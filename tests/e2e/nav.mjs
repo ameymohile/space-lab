@@ -1,0 +1,163 @@
+// TASK-0052: one navigation across the four experiences. Called from smoke.mjs with its browser,
+// URL, step() and the axe source. Every page reaches every other by keyboard, aria-current marks
+// the current page, focus lands on the new page's h1, and the change is announced once.
+const LABS = {
+  solar: { label: "Solar system lab", hash: "#/", h1: /^Space Lab/ },
+  relativity: { label: "Black hole lab", hash: "#/relativity", h1: /Black hole up close/ },
+  stellar: { label: "Life of a star", hash: "#/stars-life", h1: /Life of a star/ },
+  stars: { label: "Nearby stars", hash: "#/stars", h1: /Nearby stars/ },
+};
+// Visits every ordered pair of labs exactly once (12 keyboard moves).
+const TOUR = [
+  "solar",
+  "relativity",
+  "stellar",
+  "stars",
+  "solar",
+  "stellar",
+  "relativity",
+  "stars",
+  "stellar",
+  "solar",
+  "stars",
+  "relativity",
+  "solar",
+];
+
+export async function runNavTests({ browser, url, step, axeSource }) {
+  const assert = (ok, message) => {
+    if (!ok) throw new Error(message);
+  };
+  const open = async (viewport, options = {}) => {
+    const context = await browser.newContext({ viewport, reducedMotion: "reduce", ...options });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(url);
+    await page.locator("#play-button:enabled").waitFor({ timeout: 15_000 });
+    return { context, page, errors };
+  };
+  const nav = (page) => page.locator('nav[aria-label="Labs"]:visible');
+  const axeClean = async (page, where) => {
+    await page.evaluate(axeSource);
+    const ids = await page.evaluate(async () =>
+      (await window.axe.run(document)).violations.map((v) => `${v.id} (${v.nodes.length})`),
+    );
+    assert(ids.length === 0, `axe on ${where}: ${ids.join(", ")}`);
+  };
+  /** Presses Tab until the visible Labs link for `label` has focus. */
+  const tabTo = async (page, label) => {
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press("Tab");
+      const hit = await page.evaluate((name) => {
+        const el = document.activeElement;
+        return (
+          el instanceof HTMLAnchorElement &&
+          el.closest('nav[aria-label="Labs"]') !== null &&
+          el.textContent?.trim() === name
+        );
+      }, label);
+      if (hit) return;
+    }
+    throw new Error(`Tab never reached the "${label}" link`);
+  };
+  /** After a move to `id`: h1 focused, aria-current right, title announced once. */
+  const arrived = async (page, id) => {
+    const lab = LABS[id];
+    await page.waitForFunction(
+      (source) => {
+        const el = document.activeElement;
+        return el?.tagName === "H1" && new RegExp(source).test(el.textContent ?? "");
+      },
+      lab.h1.source,
+      { timeout: 15_000 },
+    );
+    const current = await nav(page).locator('a[aria-current="page"]').allTextContents();
+    assert(
+      current.length === 1 && current[0].trim() === lab.label,
+      `aria-current on ${id}: ${JSON.stringify(current)}`,
+    );
+    const status = await nav(page).getByRole("status").innerText();
+    assert(status.trim() === `${lab.label} page`, `announcement on ${id}: "${status}"`);
+    assert(page.url().endsWith(lab.hash), `url ${page.url()}`);
+  };
+
+  await step(
+    "TASK-0052: every lab reaches every other by keyboard; focus on h1; aria-current; axe",
+    async () => {
+      const { context, page, errors } = await open({ width: 1440, height: 900 });
+      try {
+        const initial = await page.evaluate(() => document.activeElement?.tagName);
+        assert(initial !== "H1", "the first load moved focus to the h1");
+        const axed = new Set();
+        for (let i = 1; i < TOUR.length; i++) {
+          const [from, to] = [TOUR[i - 1], TOUR[i]];
+          await tabTo(page, LABS[to].label);
+          await page.keyboard.press("Enter");
+          await arrived(page, to).catch((e) => {
+            throw new Error(`${from} -> ${to}: ${e.message}`);
+          });
+          if (!axed.has(to)) {
+            if (to === "relativity")
+              await page.getByRole("region", { name: /^lensing/i }).waitFor();
+            await axeClean(page, to);
+            axed.add(to);
+          }
+        }
+        assert(axed.size === 4, `axe ran on ${[...axed].join(", ")}`);
+        assert(errors.length === 0, errors.join(" | "));
+        console.log("  nav: 12 keyboard moves, axe clean on all four labs at 1440 px");
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "TASK-0052: 320 px Labs disclosure (Escape returns to summary), N9 budget, axe",
+    async () => {
+      const { context, page } = await open(
+        { width: 320, height: 640 },
+        { hasTouch: true, isMobile: true },
+      );
+      try {
+        const top = await page.evaluate(
+          () => document.querySelector(".viewport-frame").getBoundingClientRect().top,
+        );
+        assert(top < 300, `orbit view starts at y=${top} at 320×640`);
+        const summary = nav(page).locator("summary");
+        assert((await summary.innerText()).trim() === "Labs", "no Labs disclosure at 320 px");
+        assert(
+          !(await nav(page).getByRole("link").first().isVisible()),
+          "links shown while closed",
+        );
+        await summary.focus();
+        await page.keyboard.press("Enter");
+        await nav(page).getByRole("link", { name: "Nearby stars" }).waitFor();
+        await axeClean(page, "320 px with Labs open");
+        await page.keyboard.press("Tab");
+        await page.keyboard.press("Escape");
+        assert(
+          !(await nav(page)
+            .locator("details")
+            .evaluate((d) => d.open)),
+          "Escape did not close",
+        );
+        assert(await summary.evaluate((s) => s === document.activeElement), "focus not on summary");
+        await page.keyboard.press("Enter");
+        await tabTo(page, "Nearby stars");
+        await page.keyboard.press("Enter");
+        await arrived(page, "stars");
+        assert(
+          (await nav(page).locator("summary").count()) === 1,
+          "no disclosure on the stars page at 320 px",
+        );
+        await axeClean(page, "nearby stars at 320 px");
+        console.log(`  nav 320×640: orbit view top y=${Math.round(top)}`);
+      } finally {
+        await context.close();
+      }
+    },
+  );
+}

@@ -101,10 +101,10 @@ export async function runRelativityTests({ browser, url, step }) {
       await page.getByRole("heading", { level: 1, name: /black hole up close/i }).waitFor();
       const current = page
         .getByRole("navigation", { name: "Labs" })
-        .getByRole("link", { name: "Relativity lab" });
+        .getByRole("link", { name: "Black hole lab" });
       assert(
         (await current.getAttribute("aria-current")) === "page",
-        "Relativity lab link is not current",
+        "Black hole lab link is not current",
       );
       await lensing().waitFor();
       assert((await page.title()).includes("Black hole up close"), `title ${await page.title()}`);
@@ -403,7 +403,7 @@ export async function runRelativityTests({ browser, url, step }) {
       async () => {
         await page
           .getByRole("navigation", { name: "Labs" })
-          .getByRole("link", { name: "Inner solar system" })
+          .getByRole("link", { name: "Solar system lab" })
           .click();
         await page.getByRole("button", { name: /^\W*play$/i }).waitFor({ state: "visible" });
         assert(!(await page.title()).includes("Black hole"), "title not restored");

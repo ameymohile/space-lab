@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { LabsNav } from "../ui/LabsNav";
 import { Clocks } from "./Clocks";
 import { createRelEngine, type RelEngine } from "./engine";
 import { Lensing } from "./Lensing";
@@ -73,18 +74,7 @@ export default function RelativityPage() {
         <h1>
           Space Lab <span className="masthead-sub">Black hole up close</span>
         </h1>
-        <nav aria-label="Labs">
-          <ul className="rel-nav">
-            <li>
-              <a href="#/">Inner solar system</a>
-            </li>
-            <li>
-              <a href="#/relativity" aria-current="page">
-                Relativity lab
-              </a>
-            </li>
-          </ul>
-        </nav>
+        <LabsNav current="relativity" />
       </header>
       <nav className="rel-toc" aria-label="On this page">
         <ul className="rel-nav">

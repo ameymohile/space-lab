@@ -18,6 +18,7 @@ import { runFastTimeTests } from "./fast-time.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
+import { runNavTests } from "./nav.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runRelativityTests } from "./relativity.mjs";
 import { runStarsTests } from "./stars.mjs";
@@ -228,6 +229,7 @@ try {
   await runStarsTests({ browser, url, step, axeSource }); // TASK-0046 nearby stars
   // TASK-0047: rates up to 1 Myr/s, achieved rate and its reason.
   if (ready) await runFastTimeTests({ browser, url, step });
+  if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav
 } finally {
   await browser.close();
   await server.close();

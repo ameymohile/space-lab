@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { getEntry } from "../education";
 import { Fact, LearnMore, LogField, QueryError, Tag } from "../relativity/parts";
 import { fmt } from "../relativity/units";
+import { LabsNav } from "../ui/LabsNav";
 import "../relativity/relativity.css";
 import { createStellarEngine, type StellarEngine } from "./engine";
 import { HrDiagram } from "./HrDiagram";
@@ -403,24 +404,7 @@ export default function StellarPage() {
         <h1>
           Space Lab <span className="masthead-sub">Life of a star</span>
         </h1>
-        <nav aria-label="Labs">
-          <ul className="rel-nav">
-            <li>
-              <a href="#/">Inner solar system</a>
-            </li>
-            <li>
-              <a href="#/relativity">Relativity lab</a>
-            </li>
-            <li>
-              <a href="#/stars">Nearby stars</a>
-            </li>
-            <li>
-              <a href="#/stars-life" aria-current="page">
-                Life of a star
-              </a>
-            </li>
-          </ul>
-        </nav>
+        <LabsNav current="stellar" />
       </header>
       <nav className="rel-toc" aria-label="On this page">
         <ul className="rel-nav">

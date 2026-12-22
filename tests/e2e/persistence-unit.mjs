@@ -1040,3 +1040,42 @@ test("store reports success only after commit; an aborted write changes nothing"
   );
   assert.equal(idb.connections, 0);
 });
+
+test("TASK-0108: expectedMerge is optional, round-trips and is checked against the recipe", async () => {
+  const merge = { absorbed: "Star 2", survivor: "Star 1", timeS: 86_400 };
+  const binary = { ...empty, edits: [star(1), star(1, [3e9, 0, 0])] };
+  // Old saves have no such field and decode without one.
+  assert.equal("expectedMerge" in parseScenario(binary).value, false);
+  const recipe = { ...binary, expectedMerge: merge };
+  const parsed = parseScenario(recipe);
+  assert.deepEqual(parsed, { ok: true, value: recipe });
+  assert.notEqual(parsed.value.expectedMerge, merge, "the record is copied");
+  const text = S.serializeScenario(parsed.value);
+  assert.deepEqual(parseScenarioJson(text), parsed);
+  assert.deepEqual(await importScenario(exportScenario(recipe)), parsed);
+  // Both bodies are in the system the recipe builds (merges happen only while the run advances).
+  invalid({ ...recipe, expectedMerge: { ...merge, absorbed: "Star 3" } }, /collision.*"Star 3"/);
+  invalid({ ...recipe, expectedMerge: { ...merge, survivor: "Earth" } }, /collision.*"Earth"/);
+  invalid({ ...recipe, expectedMerge: { ...merge, survivor: "Star 2" } }, /itself/);
+  for (const timeS of [0, -1, "86400", Number.NaN, null, Infinity]) {
+    invalid({ ...recipe, expectedMerge: { ...merge, timeS } }, /time/);
+  }
+  invalid({ ...recipe, expectedMerge: { ...merge, day: 1 } }, /unsupported field "day"/);
+  const { timeS: _t, ...noTime } = merge;
+  invalid({ ...recipe, expectedMerge: noTime }, /missing timeS/);
+  invalid({ ...recipe, expectedMerge: [merge] }, /JSON object/);
+  // A name the engine never shows (displayed-name safety) cannot be recorded.
+  invalid({ ...recipe, expectedMerge: { ...merge, absorbed: "Star\u202E 2" } }, /direction/);
+  invalid({ ...recipe, expectedMerge: { ...merge, absorbed: "\u3164" } }, /visible/);
+  // Version 1 had no collisions to record.
+  invalid({
+    ...base,
+    version: 1,
+    expectedMerge: { absorbed: "Mars", survivor: "Earth", timeS: 1 },
+  });
+  // recipeFromHistory passes it through.
+  const header = { name: "Binary", createdAt: base.createdAt, appVersion: "0.1.0", preset: 2 };
+  const built = S.recipeFromHistory({ ...header, expectedMerge: merge }, binary.edits);
+  assert.deepEqual(built.value.expectedMerge, merge);
+  assert.equal("expectedMerge" in S.recipeFromHistory(header, binary.edits).value, false);
+});

@@ -111,24 +111,4 @@ export const model: readonly Entry[] = [
     ],
     sources: [radii],
   },
-  {
-    id: "habitable-zone",
-    title: "Habitable zone (future model)",
-    classification: "approximation",
-    beginner:
-      "The habitable zone is the range of distances from a star where a planet with a suitable atmosphere could have liquid water on its surface. The lab does not calculate this zone yet.",
-    advanced:
-      "A more luminous star can deliver the same power per unit area at a greater distance. Estimating the zone’s edges also requires assumptions about how much light a planet reflects and how its atmosphere retains heat.",
-    established: ["Surface conditions depend on both incoming starlight and the atmosphere."],
-    limitations: [
-      "Being in the zone cannot establish that water or life exists. The gravity model gives no climate or habitability rating, even after a change to the Sun’s mass.",
-    ],
-    sources: [
-      {
-        title: "The Habitable Zone",
-        publisher: "NASA Science",
-        url: "https://science.nasa.gov/exoplanets/habitable-zone/",
-      },
-    ],
-  },
 ];

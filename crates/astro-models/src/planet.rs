@@ -51,7 +51,10 @@ pub struct HabitableZone {
     pub outer_m: Output<f64>,
 }
 
-/// Kopparapu et al. (2014), Table 1, one Earth mass, 2600–7200 K.
+/// Conservative habitable zone from Kopparapu et al. (2014, ApJL 787, L29),
+/// Table 1, Eqs. 4–5, one-Earth-mass column: runaway greenhouse (inner) to
+/// maximum greenhouse (outer). Valid for 2600 K ≤ T_eff ≤ 7200 K. These
+/// supersede the corresponding Kopparapu et al. (2013) coefficients.
 pub fn habitable_zone(luminosity_w: f64, temperature_k: f64) -> Result<HabitableZone, Error> {
     if !positive(luminosity_w) || !(2600.0..=7200.0).contains(&temperature_k) {
         return Err(Error::InvalidInput);

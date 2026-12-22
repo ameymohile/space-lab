@@ -10,24 +10,41 @@ fn close(actual: f64, reference: f64, relative: f64) {
 }
 
 #[test]
-fn zero_age_sun_matches_young_solar_track() {
+fn zero_age_sun_matches_standard_solar_model_at_zams() {
     let sun = zero_age_star(SOLAR_MASS_KG, 0.02).unwrap();
-    // SOL project Table 1, stage ZAMS. Today's Sun is several Gyr older.
-    close(sun.luminosity_w.value / SOLAR_LUMINOSITY_W, 0.70, 0.03);
-    close(sun.radius_m.value / SOLAR_RADIUS_M, 0.897, 0.012);
+    let l = sun.luminosity_w.value / SOLAR_LUMINOSITY_W;
+    let r = sun.radius_m.value / SOLAR_RADIUS_M;
+    // The fit describes the zero-age Sun, not today's Sun, so it must not
+    // reproduce today's L and R. Bahcall, Pinsonneault & Basu (2001, ApJ 555,
+    // 990), Tables 1–2, age 0: L = 0.677 L☉, R = 0.869 R☉.
+    // Luminosity budget 5.5% = Tout's documented fit error at Z = 0.02 (3%)
+    // + the ZAMS spread between BP2000 solar models (2.5%, their section 3.1).
+    // Radius budget 2.7% = Tout's fit error at Z = 0.02 (1.2%) + the BP2000
+    // radius change over the first 0.2 Gyr (0.869 to 0.882, 1.5%), because the
+    // ZAMS point is defined differently in the two model grids.
+    // Actual differences are +3.06% in L and +2.21% in R.
+    close(l, 0.677, 0.055);
+    close(r, 0.869, 0.027);
+    assert!(
+        l < 0.8 && r < 0.95,
+        "ZAMS Sun must be fainter and smaller than today"
+    );
     assert_eq!(sun.luminosity_w.classification(), EmpiricalFit);
     assert_eq!(sun.radius_m.classification(), EmpiricalFit);
     assert_eq!(
         sun.effective_temperature_k.classification(),
         EstablishedTheory
     );
+    assert_eq!(sun.spectral_class.value, SpectralClass::G);
     assert_eq!(sun.spectral_class.classification(), Approximation);
     assert_eq!(sun.main_sequence_lifetime_s.classification(), Approximation);
 }
 
 #[test]
 fn stellar_fits_use_metallicity_and_cover_both_mass_limits() {
-    // Independent power sums using the published coefficients, in solar units and Myr.
+    // Independent Python evaluation of the Tout (1996) and Hurley (2000) formulae
+    // with the coefficients read from SSE zdata.h, in solar units and Myr.
+    // Same coefficients, different code path: 1e-11 allows only rounding.
     for (mass, z, luminosity, radius, lifetime) in [
         (
             0.1,
@@ -102,6 +119,13 @@ fn nominal_sun_and_earth_energy_balance() {
 
     let earth = equilibrium_temperature_k(t, SOLAR_RADIUS_M, AU_M, 0.306, 0.25).unwrap();
     assert!((254.0..=255.0).contains(&earth.value));
+    // Same physics through the flux route, T = (S (1 - A) / 4σ)^(1/4), with
+    // S = L / 4πa². Only floating-point rounding separates the two paths.
+    let s = SOLAR_LUMINOSITY_W / (4.0 * std::f64::consts::PI * AU_M * AU_M);
+    let flux_route = (s * (1.0 - 0.306) / (4.0 * 5.670_374_419e-8)).powf(0.25);
+    close(earth.value, flux_route, 1e-12);
+    // NASA Earth fact sheet: 254.0 K at 1361.0 W/m², quoted to 0.1 K.
+    assert!((earth.value - 254.0).abs() < 0.1);
     assert_eq!(earth.classification(), Approximation);
     let dayside = equilibrium_temperature_k(t, SOLAR_RADIUS_M, AU_M, 0.306, 0.5).unwrap();
     close((dayside.value / earth.value).powi(4), 2.0, 1e-14);
@@ -132,6 +156,21 @@ fn kopparapu_fluxes_at_solar_reference_and_temperature_limits() {
             }
         }
     }
+}
+
+#[test]
+fn solar_habitable_zone_matches_kopparapu_2014() {
+    // Kopparapu et al. (2014), Table 1, 1 M⊕, at T_eff = 5780 K: S_eff = 1.107
+    // (runaway greenhouse) and 0.356 (maximum greenhouse), so by Eq. 5 the
+    // edges are 1/√1.107 = 0.9504 au and 1/√0.356 = 1.6760 au. The relation is
+    // evaluated exactly, so 1e-14 allows only rounding.
+    let hz = habitable_zone(SOLAR_LUMINOSITY_W, 5780.0).unwrap();
+    close(hz.inner_m.value / AU_M, 1.107f64.sqrt().recip(), 1e-14);
+    close(hz.outer_m.value / AU_M, 0.356f64.sqrt().recip(), 1e-14);
+    close(hz.inner_m.value / AU_M, 0.9504, 1e-4);
+    close(hz.outer_m.value / AU_M, 1.6760, 1e-4);
+    // Earth sits inside it.
+    assert!(hz.inner_m.value < AU_M && AU_M < hz.outer_m.value);
 }
 
 #[test]

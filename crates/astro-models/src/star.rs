@@ -40,8 +40,12 @@ pub struct Star {
     pub main_sequence_lifetime_s: Output<f64>,
 }
 
-/// Mass in [0.1, 100] solar masses expressed in kg. Metal mass fraction
-/// Z in [0.0001, 0.03]. The lifetime is a fixed-mass estimate.
+/// Zero-age main-sequence star from Tout et al. (1996), with the main-sequence
+/// lifetime of Hurley, Pols & Tout (2000). Mass in [0.1, 100] solar masses,
+/// expressed in kg, and metal mass fraction Z in [0.0001, 0.03], the domain
+/// of the Tout fits. The lifetime assumes constant mass (no winds or
+/// transfer); its fit was calibrated on 0.5–50 M☉ tracks and extrapolates
+/// outside that range, so it is labelled an approximation.
 pub fn zero_age_star(mass_kg: f64, metallicity: f64) -> Result<Star, Error> {
     if !(0.1 * SOLAR_MASS_KG..=100.0 * SOLAR_MASS_KG).contains(&mass_kg)
         || !(0.0001..=0.03).contains(&metallicity)
@@ -84,7 +88,8 @@ pub enum SpectralClass {
     M,
 }
 
-/// Coarse O–M temperature bins for main-sequence stars (OpenStax Table 17.2).
+/// Coarse O–M temperature bins for main-sequence stars (OpenStax
+/// Astronomy 2e, Table 17.2). Cooler than 2400 K (L, T, Y) is refused.
 pub fn spectral_class(temperature_k: f64) -> Result<Output<SpectralClass>, Error> {
     if !temperature_k.is_finite() || temperature_k < 2400.0 {
         return Err(Error::InvalidInput);
@@ -105,6 +110,7 @@ pub fn spectral_class(temperature_k: f64) -> Result<Output<SpectralClass>, Error
 }
 
 // Tout et al. (1996), Table 1, equations 1 and 3. m and L in solar units.
+// Checked digit for digit against the ADS scan of the paper and SSE zdata.h.
 #[rustfmt::skip]
 const L_COEFFICIENTS: [[f64; 5]; 7] = [
     [0.39704170,  -0.32913574,  0.34776688,  0.37470851, 0.09011915],
@@ -128,7 +134,8 @@ fn luminosity(m: f64, z: f64) -> f64 {
             + eta * m.powf(9.5))
 }
 
-// Tout et al. (1996), Table 2, equations 2 and 4. R in solar units.
+// Tout et al. (1996), Table 2, equations 2 and 4. R in solar units. ν is
+// fixed at its Z = 0.02 value, as in the paper. Checked like Table 1.
 #[rustfmt::skip]
 const R_COEFFICIENTS: [[f64; 5]; 9] = [
     [ 1.71535900,  0.62246212,  -0.92557761,  -1.16996966, -0.30631491],
@@ -153,7 +160,9 @@ fn radius(m: f64, z: f64) -> f64 {
         / (nu + xi * m.powi(2) + omicron * m.powf(8.5) + m.powf(18.5) + pi * m.powf(19.5))
 }
 
-// Hurley, Pols & Tout (2000), equations 4–7 and Appendix A, a1–a10.
+// Hurley, Pols & Tout (2000), equations 4–7 and Appendix A, a1–a10, in Myr.
+// Checked against arXiv:astro-ph/0001295 and SSE zdata.h. Equation 6 is used
+// as printed; the later SSE code replaces it with a Z-linear form.
 fn lifetime_myr(m: f64, z: f64) -> f64 {
     let a1 = polynomial(z, [1593.890, 2053.038, 1231.226, 232.7785, 0.0]);
     let a2 = polynomial(z, [2706.708, 1483.131, 577.2723, 74.11230, 0.0]);

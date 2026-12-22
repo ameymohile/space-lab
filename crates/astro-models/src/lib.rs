@@ -32,10 +32,14 @@ impl std::fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// How much to trust a relation, as documented in docs/models/ASTRO_MODELS.md.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Classification {
+    /// Follows from conservation laws or exact geometry.
     EstablishedTheory,
+    /// Published fit to a grid of detailed models, inside its fitted domain.
     EmpiricalFit,
+    /// A simplified model or coarse binning with stated assumptions.
     Approximation,
 }
 

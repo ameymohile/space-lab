@@ -411,8 +411,20 @@ export function App() {
           Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
         </h1>
         <nav className="masthead-nav" aria-label="Experiences">
-          <a href="#/relativity">Black hole lab</a>
-          <a href="#/stars">Nearby stars</a>
+          <details>
+            <summary>Other labs</summary>
+            <ul>
+              <li>
+                <a href="#/relativity">Black hole lab</a>
+              </li>
+              <li>
+                <a href="#/stars-life">Life of a star</a>
+              </li>
+              <li>
+                <a href="#/stars">Nearby stars</a>
+              </li>
+            </ul>
+          </details>
         </nav>
       </header>
 

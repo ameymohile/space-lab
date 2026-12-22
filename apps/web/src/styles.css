@@ -1619,8 +1619,34 @@ details[open] > summary::before {
 /* ---------- end TASK-0045 ---------- */
 
 /* ---------- Orchestrator: masthead navigation ---------- */
+.masthead {
+  position: relative;
+}
+
 .masthead-nav {
   margin-left: auto;
+}
+
+.masthead-nav summary {
+  min-height: 24px;
+  padding: 2px var(--s1);
+  color: var(--text);
+  font: 400 0.875rem var(--sans);
+  cursor: pointer;
+}
+
+.masthead-nav ul {
+  position: absolute;
+  right: var(--s4);
+  z-index: 10;
+  display: grid;
+  gap: var(--s1);
+  margin: var(--s1) 0 0;
+  padding: var(--s2);
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
 }
 
 .masthead-nav a {

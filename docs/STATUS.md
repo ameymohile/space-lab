@@ -68,3 +68,9 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated since 04:08: 0051 perf, 0057/0058 galaxies, 0059 wormholes, 0060/0061, 0063 routes table, 0064 science fixes, 0062 panel render cost (-40% main-thread work during play) + page-scroll fix + focus + CODEX-APP-M1c #1/#2/#4, 0065 experience fixes (float32 view-angle precision in both lens shaders, Synge static-observer shadow readout, relativity-units gate). Gates 22/22 at d6c1c83.
 - All four M1c reviews (STATE, CODEX-SCIENCE, CODEX-APP, CODEX-EXPERIENCES) are fully fixed.
 - Open: smoke runs on the hardware GPU, so the black-hole precision check only bites under SwiftShader; ui-state "edit after delayed removal" flaked once; Viewport overlay checkboxes still re-render per snapshot; tidy.mjs runs via overlays.mjs; no real screen reader / Safari / Firefox pass yet.
+
+## Update 06:40
+- Integrated: 0066 test hardening (SwiftShader shadow check, ui-state flake = test harness reordering, tidy registration, overlay checkbox memo), 0067 Codex second opinion (2 High, 3 Medium, 1 Low), 0068 compact merges in core (black hole always survives; r_s set inside the merge; CODEX-SECOND M1/M2), 0069 Codex autosave safety (H1/H2/M3) + stellar flux docs (L1). wasm-v1 lab_merge survivor rule amended; SCIENCE.md and the merge notice updated. Gates 22/22 at 388c046.
+- Running: 0070 cross-review (Codex reviews 0068, Claude reviews 0069).
+- Note for agents: smoke tests the root dist/ (built by `vite build` at the repo root), not apps/web/dist.
+- Open: no real screen reader / Safari / Firefox pass (Firefox not installed; WebKit would need a download); one new biome warning in ui-state.mjs (unused `timer` per biome).

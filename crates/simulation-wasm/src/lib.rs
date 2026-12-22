@@ -46,7 +46,19 @@ fn index(i: u32) -> usize {
 
 #[allow(unsafe_code)] // `#[no_mangle]` only; see the crate docs.
 mod exports {
-    use super::{edit, index, lab::PRESETS, status, with_lab, Lab, Preset, Status, LAB};
+    use super::{
+        edit, index,
+        lab::{self, PRESETS, STAR_KINDS, TEMPLATES},
+        status, with_lab, Lab, Preset, Status, LAB,
+    };
+
+    fn str_ptr(s: Option<&&'static str>) -> u32 {
+        s.map_or(0, |s| s.as_ptr() as usize as u32)
+    }
+
+    fn str_len(s: Option<&&'static str>) -> u32 {
+        s.map_or(0, |s| s.len() as u32)
+    }
 
     fn load(preset: Preset) -> i32 {
         status(Lab::from_preset(preset).map(|lab| LAB.with(|cell| *cell.borrow_mut() = Some(lab))))
@@ -160,6 +172,112 @@ mod exports {
     #[no_mangle]
     pub extern "C" fn lab_limit(kind: u32) -> f64 {
         crate::lab::limit(kind)
+    }
+    // wasm-v1.3 builder and derived observables.
+
+    #[no_mangle]
+    pub extern "C" fn lab_runnable() -> u32 {
+        with_lab(0, |lab| u32::from(lab.runnable()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_add_star(kind: u32, x_m: f64, y_m: f64, vx: f64, vy: f64) -> i32 {
+        edit(|lab| lab.add_star(kind, x_m, y_m, vx, vy))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_add_companion(kind: u32, host: u32, separation_m: f64) -> i32 {
+        edit(|lab| lab.add_companion(kind, index(host), separation_m))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_add_body(template: u32, host: u32, orbit_m: f64, mass_kg: f64) -> i32 {
+        edit(|lab| lab.add_body(template, index(host), orbit_m, mass_kg))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_set_state(
+        i: u32,
+        x: f64,
+        y: f64,
+        z: f64,
+        vx: f64,
+        vy: f64,
+        vz: f64,
+    ) -> i32 {
+        edit(|lab| lab.set_state(index(i), [x, y, z], [vx, vy, vz]))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_template_count() -> u32 {
+        TEMPLATES.len() as u32
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_template_name_ptr(t: u32) -> u32 {
+        str_ptr(TEMPLATES.get(index(t)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_template_name_len(t: u32) -> u32 {
+        str_len(TEMPLATES.get(index(t)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_template_limit(t: u32, which: u32) -> f64 {
+        lab::template_limit(t, which)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_star_kind_count() -> u32 {
+        STAR_KINDS.len() as u32
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_star_kind_name_ptr(k: u32) -> u32 {
+        str_ptr(STAR_KINDS.get(index(k)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_star_kind_name_len(k: u32) -> u32 {
+        str_len(STAR_KINDS.get(index(k)))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_derived(i: u32, field: u32) -> f64 {
+        with_lab(f64::NAN, |lab| lab.derived(index(i), field))
+    }
+    // wasm-v1.4 encounters.
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_count() -> u32 {
+        // At most 15 merges per call (16 bodies), so the cast cannot truncate.
+        with_lab(0, |lab| lab.merge_count() as u32)
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge(i: u32, field: u32) -> f64 {
+        with_lab(f64::NAN, |lab| lab.merge_field(index(i), field))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_name_ptr(i: u32) -> u32 {
+        with_lab(0, |lab| str_ptr(lab.merge_name(index(i)).as_ref()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_merge_name_len(i: u32) -> u32 {
+        with_lab(0, |lab| str_len(lab.merge_name(index(i)).as_ref()))
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_last_substeps() -> u32 {
+        with_lab(0, |lab| lab.last_substeps())
+    }
+
+    #[no_mangle]
+    pub extern "C" fn lab_last_min_substep_s() -> f64 {
+        with_lab(f64::NAN, |lab| lab.last_min_substep_s())
     }
 }
 

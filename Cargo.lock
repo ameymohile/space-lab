@@ -14,5 +14,6 @@ version = "0.1.0"
 name = "simulation-wasm"
 version = "0.1.0"
 dependencies = [
+ "astro-models",
  "simulation-core",
 ]

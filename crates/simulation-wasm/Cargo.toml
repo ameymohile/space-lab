@@ -9,3 +9,4 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 simulation-core = { path = "../simulation-core" }
+astro-models = { path = "../astro-models" }

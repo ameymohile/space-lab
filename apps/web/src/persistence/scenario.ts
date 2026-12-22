@@ -81,7 +81,10 @@ const EPOCH_PRESET = 1;
 export const STAR_KIND_COUNT = 6;
 /** wasm-v1.9: the star kind that replaceStar renames, as "<name> (black hole)". */
 export const BLACK_HOLE_KIND = 5;
-export const blackHoleName = (name: string): string => `${name} (black hole)`;
+const BLACK_HOLE_SUFFIX = " (black hole)";
+/** The engine's rename for replaceStar kind 5: the suffix is added once (lab.rs `replace_star`). */
+export const blackHoleName = (name: string): string =>
+  name.endsWith(BLACK_HOLE_SUFFIX) ? name : `${name}${BLACK_HOLE_SUFFIX}`;
 export const STAR_BASE_NAME = "Star";
 /**
  * wasm-v1.3 template ids 0-17 and the base of the names the engine gives their bodies

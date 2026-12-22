@@ -7,7 +7,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import type { OverlayToggles, Placement } from "./model";
+import type { OverlayToggles, Placement, Vec3 } from "./model";
 import { DEFAULT_OVERLAYS } from "./scene/overlays";
 import { Viewport } from "./scene/Viewport";
 import type { Preset } from "./sim/protocol";
@@ -66,6 +66,18 @@ function gateReason(phase: Phase, busy: boolean): string | null {
 
 const radioId = (name: string) => `body-${name.replace(/\W+/g, "-")}`;
 
+/**
+ * A canvas placement in progress (TASK-0030). The host is kept by name, not index, and resolved
+ * against the current bodies on every render and again at commit (STATE-M1c #3).
+ */
+type Placing = Readonly<{
+  label: string;
+  host: string | null;
+  /** Mass (kg) of the body being placed, for the preview mu only. */
+  previewKg: number;
+  place: (host: number | null, positionM: Vec3, velocityMS: Vec3) => void;
+}>;
+
 /** wasm-v1.3 lists the builder's starting point as an idealized preset named "Empty space". */
 const isEmptyPreset = (p: Preset) => p.epochJdTdb === null && /^empty\b/i.test(p.name);
 
@@ -106,9 +118,13 @@ export function App() {
   const retrying = useRef(false);
   // TASK-0030 builder: the open form, the canvas placement, and a two-step add in progress.
   const [buildMode, setBuildMode] = useState<BuildMode>(null);
-  const [placement, setPlacement] = useState<Placement | undefined>(undefined);
+  const [placing, setPlacing] = useState<Placing | undefined>(undefined);
   const [building, setBuilding] = useState(false);
   const placeTrigger = useRef<string | null>(null);
+  /** A placement an edit or experiment ended: its notice and focus wait until that settles. */
+  const placementEnded = useRef<{ text: string; back: string | null; seq: number } | null>(null);
+  /** Where focus goes if the focus target is missing when it is applied. */
+  const focusFallback = useRef<string | null>(null);
   const selectedRef = useRef(selectedName);
   selectedRef.current = selectedName;
 
@@ -158,9 +174,16 @@ export function App() {
       if (view.guides !== undefined) setGuides(view.guides);
       if (view.overlays !== undefined) setOverlays(view.overlays);
     },
-    canLoad: canEdit,
-    loadReason: gateReason(phase, busy),
+    // An experiment chain or a placed add (building) holds the same gate as a pending edit.
+    canLoad: canEdit && !building,
+    loadReason: gateReason(phase, busy || building),
     confirmLoad: customized || (days !== null && days > 0),
+    // STATE-M1c #3, #5: a load ends a placement first and says so in its loading message.
+    beforeLoad: () => {
+      if (!placing) return null;
+      endPlacement(null);
+      return `Placement of ${placing.label} cancelled.`;
+    },
   };
   const library = useLibrary(libraryDeps);
   const replaying = library.replaying;
@@ -222,13 +245,45 @@ export function App() {
     for (const m of latestMerges) if (m.absorbed === name) name = m.survivor;
     if (name !== selectedRef.current) setSelectedName(name);
   }, [latestMerges]);
-  // Leaving the editable state (e.g. Play) ends a canvas placement; nothing was sent yet.
+  // Leaving the editable state ends a canvas placement; nothing was sent for it yet. An edit or
+  // an experiment (STATE-M1c #3) ends it at once, so it cannot commit against the old system;
+  // the reason is announced with that change's outcome and focus returns once it settles.
   useEffect(() => {
-    if (placement && !gate.editable && !building) {
-      setPlacement(undefined);
-      sim.announce("Placement cancelled. Pause the run to place bodies.");
+    if (!placing) return;
+    if (gate.editable) {
+      const gone = placing.host !== null && !bodies.some((b) => b.name === placing.host);
+      if (gone) endPlacement(`Placement cancelled. ${placing.host} is no longer in the system.`);
+      return;
     }
-  }, [placement, gate.editable, building, sim.announce]);
+    if (busy || building) {
+      placementEnded.current = {
+        text: `Placement of ${placing.label} cancelled because the system changed.`,
+        back: placeTrigger.current,
+        seq: sim.state.announcement.seq,
+      };
+      placeTrigger.current = null;
+      setPlacing(undefined);
+      return;
+    }
+    const why =
+      phase === "loading" || phase === "load-failed"
+        ? gate.reason
+        : "Pause the run to place bodies.";
+    endPlacement(
+      replaying
+        ? "Placement cancelled. A saved scenario is loading."
+        : `Placement cancelled. ${why}`,
+    );
+  });
+  useEffect(() => {
+    const ended = placementEnded.current;
+    if (!ended || busy || building) return;
+    placementEnded.current = null;
+    const said = sim.state.announcement;
+    sim.announce(said.seq === ended.seq ? ended.text : `${said.text} ${ended.text}`);
+    focusFallback.current = BUILD_SECTION_ID;
+    setFocusTarget(ended.back ?? BUILD_SECTION_ID);
+  });
 
   // After Retry, land on Play once the engine is ready again.
   useEffect(() => {
@@ -240,7 +295,11 @@ export function App() {
 
   useEffect(() => {
     if (!focusTarget) return;
-    document.getElementById(focusTarget)?.focus();
+    const fallback = focusFallback.current;
+    focusFallback.current = null;
+    const target = document.getElementById(focusTarget);
+    // A placement trigger can be gone (its form closed); the Build section stands in for it.
+    (target ?? (fallback ? document.getElementById(fallback) : null))?.focus();
     setFocusTarget(null);
   }, [focusTarget]);
 
@@ -263,23 +322,49 @@ export function App() {
 
   const draft = body ? (drafts[body.name] ?? closedDraft(body)) : null;
 
-  const endPlacement = (text: string | null) => {
-    setPlacement(undefined);
+  function endPlacement(text: string | null) {
+    setPlacing(undefined);
     if (text) sim.announce(text);
     const back = placeTrigger.current;
     placeTrigger.current = null;
-    if (back) setFocusTarget(back);
-  };
-  const startPlacement = (p: Omit<Placement, "onCancel">) => {
+    if (back) {
+      focusFallback.current = BUILD_SECTION_ID;
+      setFocusTarget(back);
+    }
+  }
+  const startPlacement = (p: Placing) => {
     placeTrigger.current =
       document.activeElement instanceof HTMLElement && document.activeElement.id
         ? document.activeElement.id
         : BUILD_SECTION_ID;
-    setPlacement({ ...p, onCancel: () => endPlacement("Placement cancelled.") });
+    setPlacing(p);
   };
+  // The host index is read from the bodies shown now; a host that is gone ends the placement.
+  const placingHost =
+    placing?.host == null ? null : bodies.findIndex((b) => b.name === placing.host);
+  const placement: Placement | undefined =
+    placing && placingHost !== -1
+      ? {
+          label: placing.label,
+          host: placingHost,
+          muM3S2: placingHost === null ? null : previewMu(bodies, placingHost, placing.previewKg),
+          onPlace: (positionM, velocityMS) => {
+            // Resolved again from the newest snapshot, in case it changed since this render.
+            const now = sim.latestSnapshot()?.bodies ?? [];
+            const host =
+              placing.host === null ? null : now.findIndex((b) => b.name === placing.host);
+            if (host === -1) {
+              endPlacement(`Not applied. ${placing.host} is no longer in the system.`);
+              return;
+            }
+            placing.place(host, positionM, velocityMS);
+          },
+          onCancel: () => endPlacement("Placement cancelled."),
+        }
+      : undefined;
   /** Runs a placed add with the builder busy, so nothing else edits between its steps. */
   const runPlaced = async (work: () => Promise<{ ok: boolean; added?: string }>) => {
-    setPlacement(undefined);
+    setPlacing(undefined);
     placeTrigger.current = null;
     setBuilding(true);
     try {
@@ -307,8 +392,8 @@ export function App() {
       startPlacement({
         label: kind.name,
         host: null,
-        muM3S2: null,
-        onPlace: (positionM, velocityMS) =>
+        previewKg: 0,
+        place: (_host, positionM, velocityMS) =>
           void runPlaced(async () => {
             const r = await sim.addStar(kind, positionM, velocityMS);
             return { ok: r.ok };
@@ -317,10 +402,14 @@ export function App() {
     onPlaceBody: (template, host, massKg) =>
       startPlacement({
         label: template.name,
-        host,
-        muM3S2: previewMu(bodies, host, massKg ?? template.defaultKg),
-        onPlace: (positionM, velocityMS) =>
-          void runPlaced(() => placeBody(sim, { template, host, massKg }, positionM, velocityMS)),
+        host: bodies[host]?.name ?? null,
+        previewKg: massKg ?? template.defaultKg,
+        place: (at, positionM, velocityMS) => {
+          if (at === null) return;
+          void runPlaced(() =>
+            placeBody(sim, { template, host: at, massKg }, positionM, velocityMS),
+          );
+        },
       }),
     addStar: (kind, positionM, velocityMS) => sim.addStar(kind, positionM, velocityMS),
     addCompanion: (kind, host, separationM) => sim.addCompanion(kind, host, separationM),

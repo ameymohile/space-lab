@@ -67,7 +67,17 @@ export type PendingEdit = {
  * a recipe with `recipeFromHistory`. Everything before the latest load or reset is dropped,
  * since it cannot affect the recipe. `rev` counts successful edits so the library can autosave.
  */
-export type Recipe = Readonly<{ preset: number; history: readonly HistoryEntry[]; rev: number }>;
+export type Recipe = Readonly<{
+  preset: number;
+  history: readonly HistoryEntry[];
+  rev: number;
+  /**
+   * TASK-0056 (STATE-M1c #2): a merge happened since the last reset or preset load. A merge
+   * changes the configuration later edits rebuild from, and no scenario edit records it, so the
+   * run cannot be saved until the next reset or preset load (scenario-v2 "Known limits").
+   */
+  merged: boolean;
+}>;
 export type Transport = "play" | "pause" | null;
 
 export type SimState = {
@@ -123,19 +133,27 @@ export const initialState: SimState = {
   transport: null,
   completed: null,
   customized: false,
-  recipe: { preset: 0, history: [], rev: 0 },
+  recipe: { preset: 0, history: [], rev: 0, merged: false },
   merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
 };
 
+/**
+ * The log after a confirmed edit. Reset and loadPreset start a fresh log at the preset of the
+ * rebuilt snapshot: the engine's reset rebuilds the current preset, which is not necessarily the
+ * one the log started from (STATE-M1c #1). Both also clear the merge mark (#2).
+ */
 function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
   const rev = recipe.rev + 1;
-  if (edit.kind === "reset") return { ...recipe, history: [{ type: "reset" }], rev };
-  if (edit.kind === "loadPreset") {
-    return { ...recipe, history: [{ type: "loadPreset", preset: edit.presetId ?? preset }], rev };
+  if (edit.kind === "reset" || edit.kind === "loadPreset") {
+    return { preset, history: [], rev, merged: false };
   }
   return edit.record ? { ...recipe, history: [...recipe.history, edit.record], rev } : recipe;
 }
+
+/** STATE-M1c #2: why a run with a merge cannot be saved, exported or autosaved. */
+export const MERGED_REASON =
+  "This run includes a collision. A saved recipe can't reproduce it yet; Reset or load a system to save again.";
 
 /** The recipe edits the log holds: entries after its latest preset load or reset. */
 export function recipeEditCount(recipe: Recipe): number {
@@ -241,7 +259,7 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
       halt: null,
       transport: null,
       // A (re)loaded engine starts a fresh recipe; `rev` is kept so this is not autosaved.
-      recipe: { preset: e.snapshot.preset, history: [], rev: state.recipe.rev },
+      recipe: { preset: e.snapshot.preset, history: [], rev: state.recipe.rev, merged: false },
       announcement: announce(state, `Simulation ready. Paused at day ${days}.`),
     };
 
@@ -317,6 +335,8 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
       if (e.merges.length === 0) return state;
       return {
         ...state,
+        // The merged configuration is what later edits rebuild from; no edit can record it.
+        recipe: state.recipe.merged ? state.recipe : { ...state.recipe, merged: true },
         merges: {
           list: [...state.merges.list, ...e.merges],
           latest: e.merges,

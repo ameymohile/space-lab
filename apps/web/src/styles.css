@@ -1617,3 +1617,16 @@ details[open] > summary::before {
   }
 }
 /* ---------- end TASK-0045 ---------- */
+
+/* ---------- Orchestrator: masthead navigation ---------- */
+.masthead-nav {
+  margin-left: auto;
+}
+
+.masthead-nav a {
+  display: inline-block;
+  min-height: 24px;
+  padding: 2px var(--s1);
+  color: var(--text);
+  font: 400 0.875rem var(--sans);
+}

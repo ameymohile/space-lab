@@ -119,6 +119,23 @@ export function App() {
   const earthKg = catalogMass(bodies, "Earth");
   const sunKg = catalogMass(bodies, "Sun");
   const busy = pending !== null;
+  // Leaving for another experience (hash route) pauses a running sandbox: App stays mounted but
+  // hidden, and a run nobody can see should not keep advancing.
+  const runningRef = useRef(false);
+  runningRef.current = phase === "running";
+  const pauseSim = sim.pause;
+  useEffect(() => {
+    const onHash = () => {
+      if (
+        window.location.hash.startsWith("#/") &&
+        window.location.hash !== "#/" &&
+        runningRef.current
+      )
+        pauseSim();
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, [pauseSim]);
   const stale = snapshot !== null && (phase === "load-failed" || phase === "loading");
   const days = elapsedDays(snapshot?.elapsedS);
   const presets = sim.state.presets;
@@ -393,6 +410,9 @@ export function App() {
         <h1>
           Space Lab <span className="masthead-sub">{preset?.name ?? "Solar system lab"}</span>
         </h1>
+        <nav className="masthead-nav" aria-label="Experiences">
+          <a href="#/relativity">Black hole lab</a>
+        </nav>
       </header>
 
       <main className="stage" aria-label="Simulation">

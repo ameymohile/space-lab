@@ -1,6 +1,7 @@
 import { CanvasTexture, ShaderMaterial, SRGBColorSpace, Vector3 } from "three";
 
-// Artistic colors and textures only. None of the rendering inputs feed the model.
+// ART, NOT DATA. Every color, texture, glow and star in this file is illustrative.
+// None of it is measured or derived from the catalog, and nothing here feeds the model.
 const surfaces: Record<string, [number, number, number]> = {
   Mercury: [0.73, 0.67, 0.59],
   Venus: [1.0, 0.73, 0.35],
@@ -8,13 +9,35 @@ const surfaces: Record<string, [number, number, number]> = {
   Mars: [0.96, 0.38, 0.21],
 };
 
-export function surface(name: string) {
+/** How a body is drawn. The star is snapshot index 0 by contract, not matched by name. */
+export type Look = "star" | "planet" | "generated";
+
+export function lookOf(index: number, generated: boolean): Look {
+  return index === 0 ? "star" : generated ? "generated" : "planet";
+}
+
+// Generated (user-added) bodies get a generic look that is not color-only: a banded
+// surface, a dashed reference guide and a diamond marker with a "generated" label.
+export const generatedStyle = { dashSize: 0.045, gapSize: 0.035, marker: "diamond" } as const;
+const generic: [number, number, number] = [0.72, 0.62, 0.95];
+const fallback: [number, number, number] = [0.56, 0.87, 0.78];
+
+export function surface(name: string, look: Look) {
+  const pigment = look === "generated" ? generic : (surfaces[name] ?? fallback);
+  const kind =
+    look === "star"
+      ? "STAR"
+      : look === "generated"
+        ? "BANDED"
+        : name === "Earth"
+          ? "OCEAN"
+          : "ROCK";
   return new ShaderMaterial({
     uniforms: {
-      pigment: { value: new Vector3(...(surfaces[name] ?? [0.56, 0.87, 0.78])) },
+      pigment: { value: new Vector3(...pigment) },
       toSun: { value: new Vector3() },
     },
-    defines: { [name === "Sun" ? "STAR" : name === "Earth" ? "OCEAN" : "ROCK"]: 1 },
+    defines: { [kind]: 1 },
     vertexShader: `
       varying vec3 sphere;
       void main() {
@@ -46,6 +69,10 @@ export function surface(name: string) {
           rgb += vec3(.1,.28,.06)*pow(rim,4.);
         #else
           vec3 rgb = pigment * (.42 + terrain);
+          #ifdef BANDED
+            // Latitude bands mark a generated body by pattern as well as hue.
+            rgb *= .62 + .38*step(.5, fract(n.z*3.5));
+          #endif
           #ifdef OCEAN
             rgb = mix(rgb, vec3(.46,.69,.45), smoothstep(.51,.56,terrain));
             float cloud = noise(n*vec3(9.,9.,18.)+terrain);

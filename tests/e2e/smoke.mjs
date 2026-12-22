@@ -9,8 +9,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { runLibraryTests } from "./library.mjs";
 import { runCompareTests } from "./compare.mjs";
+import { runLibraryTests } from "./library.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));

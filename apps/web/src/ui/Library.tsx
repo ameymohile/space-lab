@@ -20,7 +20,7 @@ import {
 } from "../persistence/store";
 import { ConfirmDialog } from "./bits";
 import { describeEdit, replay, replaySteps } from "./replay";
-import { recipeEditCount, type Sim } from "./useSim";
+import { MERGED_REASON, recipeEditCount, type Sim } from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
 const STATUS_ID = "library-status";
@@ -43,6 +43,11 @@ export type LibraryDeps = {
   loadReason: string | null;
   /** Loading discards a changed or advanced run, so ask first. */
   confirmLoad: boolean;
+  /**
+   * Called as a load starts, before it is announced: ends anything the load would invalidate
+   * (a canvas placement) and returns a sentence for the loading message, or null.
+   */
+  beforeLoad?: () => string | null;
   store?: ScenarioStore;
 };
 
@@ -90,9 +95,15 @@ export function useLibrary(deps: LibraryDeps) {
   const [status, setStatus] = useState<Status>(null);
   const [askLoad, setAskLoad] = useState<Scenario | null>(null);
   const live = useRef(true);
+  // STATE-M1c #4: after a failed replay, autosave holds off until the user's next successful
+  // edit, so the partial run never replaces the session being restored. "failed" becomes the
+  // recipe rev of the partial run when the autosave effect next runs.
+  const autosaveHeld = useRef<"failed" | number | null>(null);
   const depsRef = useRef(deps);
   depsRef.current = deps;
   const replaying = progress !== null;
+  const replayingRef = useRef(replaying);
+  replayingRef.current = replaying;
   const storeOk = storeState?.ok === true;
 
   const say = useCallback(
@@ -151,6 +162,7 @@ export function useLibrary(deps: LibraryDeps) {
   const current = useCallback(
     (name: string): { ok: true; value: Scenario } | { ok: false; message: string } => {
       const { recipe: r } = depsRef.current.sim.state;
+      if (r.merged) return { ok: false, message: MERGED_REASON };
       if (recipeEditCount(r) > MAX_EDITS) {
         return {
           ok: false,
@@ -178,13 +190,16 @@ export function useLibrary(deps: LibraryDeps) {
   // Autosave after each successful edit (recipe.rev), never during a replay (saved at its end),
   // and never before the first edit, so startup cannot overwrite the session it offers back.
   useEffect(() => {
-    if (recipe.rev === 0 || replaying || !storeOk) return;
+    if (recipe.rev === 0 || replaying || !storeOk || recipe.merged) return;
+    if (autosaveHeld.current === "failed") autosaveHeld.current = recipe.rev;
+    if (autosaveHeld.current === recipe.rev) return;
+    autosaveHeld.current = null;
     const scenario = current(AUTOSAVE_NAME);
     if (!scenario.ok) return;
     store.saveAutosave(scenario.value).catch((error: unknown) => {
       if (live.current) setStatus({ text: `Autosave failed. ${errorText(error)}`, error: true });
     });
-  }, [recipe.rev, replaying, storeOk, current, store]);
+  }, [recipe.rev, recipe.merged, replaying, storeOk, current, store]);
 
   const runLoad = useCallback(
     async (scenario: Scenario) => {
@@ -192,7 +207,8 @@ export function useLibrary(deps: LibraryDeps) {
       const steps = replaySteps(scenario);
       setOffer(null);
       setProgress({ name: scenario.name, step: 0, steps });
-      say(`Loading “${scenario.name}”, ${plural(steps, "step")}.`);
+      const note = d.beforeLoad?.() ?? null;
+      say(`${note ? `${note} ` : ""}Loading “${scenario.name}”, ${plural(steps, "step")}.`);
       const outcome = await replay(
         scenario,
         {
@@ -222,10 +238,11 @@ export function useLibrary(deps: LibraryDeps) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
         say(`Loaded “${scenario.name}”. Run restarted at day 0, paused.`);
       } else {
+        autosaveHeld.current = "failed";
         const kept =
           outcome.applied === 0
             ? "The previous run is unchanged."
-            : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0.`;
+            : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
         say(
           `Stopped at step ${outcome.step} of ${outcome.steps}. ${outcome.message} ${kept}`,
           true,
@@ -282,6 +299,12 @@ export function useLibrary(deps: LibraryDeps) {
     refresh,
     runLoad,
     requestLoad,
+    /** Why a load cannot start right now, or null; read at call time, not at render. */
+    loadBlockedNow: (): string | null => {
+      if (replayingRef.current) return "A scenario is loading.";
+      const d = depsRef.current;
+      return d.canLoad ? null : (d.loadReason ?? "Try again in a moment.");
+    },
     exportScenario: (scenario: Scenario) => {
       try {
         download(scenario);
@@ -408,6 +431,8 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const storeOk = lib.storeState?.ok === true;
   const loadBlocked = !deps.canLoad || lib.replaying;
   const loadWhy = lib.replaying ? "A scenario is loading." : deps.loadReason;
+  // STATE-M1c #2: a run with a merge cannot be saved or exported until a reset or preset load.
+  const mergedWhy = deps.sim.state.recipe.merged ? MERGED_REASON : null;
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
 
   /** HCI-M1b N3: a refusal is shown at the field, focused there, and announced once. */
@@ -449,6 +474,16 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
     }
     setImportError(null);
     if (!storeOk) {
+      // STATE-M1c #7: the direct load passes the same gate as the Load buttons, read after the
+      // await so it reflects the app as it is now.
+      const blocked = lib.loadBlockedNow();
+      if (blocked !== null) {
+        lib.say(
+          `Read “${result.value.name}”, but it cannot load now. ${blocked} Local storage is unavailable, so import it again to load it.`,
+          true,
+        );
+        return;
+      }
       lib.say(`Read “${result.value.name}”. Local storage is unavailable, so it loads directly.`);
       lib.requestLoad(result.value);
       return;
@@ -514,12 +549,20 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           <button
             type="submit"
             className="btn"
-            disabled={!storeOk}
-            aria-describedby={storeReason ? `${uid}-store` : undefined}
+            disabled={!storeOk || mergedWhy !== null}
+            aria-describedby={
+              mergedWhy ? `${uid}-merged` : storeReason ? `${uid}-store` : undefined
+            }
           >
             Save current experiment
           </button>
-          <button type="button" className="btn" onClick={exportCurrent}>
+          <button
+            type="button"
+            className="btn"
+            disabled={mergedWhy !== null}
+            aria-describedby={mergedWhy ? `${uid}-merged` : undefined}
+            onClick={exportCurrent}
+          >
             Export current as JSON
           </button>
           <label className="btn lib-file">
@@ -533,6 +576,11 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
             Import JSON file…
           </label>
         </div>
+        {mergedWhy && (
+          <p className="hint gate" id={`${uid}-merged`}>
+            {mergedWhy} Autosave is off until then.
+          </p>
+        )}
         <p id={`${uid}-import-err`} className="field-error">
           {importError ? `Import failed. ${importError}` : ""}
         </p>

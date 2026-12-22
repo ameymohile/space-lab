@@ -1,5 +1,6 @@
 import { bodies } from "./bodies";
 import { experiments } from "./experiments";
+import { galaxy } from "./galaxy";
 import { model } from "./model";
 import { nearby } from "./nearby";
 import { orbits } from "./orbits";
@@ -27,6 +28,7 @@ export const entries: readonly Entry[] = [
   ...experiments,
   ...nearby,
   ...stellar,
+  ...galaxy,
   ...wormholes,
 ];
 

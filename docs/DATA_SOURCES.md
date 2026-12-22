@@ -376,3 +376,8 @@ Identified by position only (inferred, not checked against SIMBAD): 187204660934
 - Approximate colour: the class letter's representative temperature, the midpoint of the OpenStax ranges already used by the Learn panel's "Spectral classes" entry (O 35 000 K, which is a model choice because the O range is open-ended; B 20 000; A 8750; F 6750; G 5600; K 4450; M 3050 K), drawn through `scene/blackbody.ts`. No colour is claimed for white dwarfs (D) or for L, T and Y dwarfs.
 - Marker sizes are fixed per kind and do not represent radius. Positions are not exaggerated.
 - Lab note: shown only for ordinary stars that are single or a system's primary, with a mass, or a whole mass range, inside the builder's 0.1–100 M☉ domain (see Builder above).
+
+## Galaxy encounters (galaxy-v1, TASK-0057)
+Model and validation in docs/models/GALAXY.md. No catalogue data: every initial condition is generated from the user's parameters and labelled "Restricted N-body approximation (Toomre & Toomre 1972)".
+- Method: Toomre, A. & Toomre, J. 1972, "Galactic Bridges and Tails", ApJ 178, 623, doi:10.1086/151823. Bibliographic fields checked against Crossref on 2026-12-22; the abstract was not retrievable (ADS redirects to scixplorer.org, which refused automated fetches).
+- G = 4.49850215 × 10⁻¹² kpc³ M☉⁻¹ Myr⁻², derived from the IAU 2015 B3 nominal GM☉ = 1.3271244 × 10²⁰ m³ s⁻², the Julian year and 1 kpc = 10³ × 648 000/π au (IAU 2012 B2 au). These are exact definitions or nominal values, derived rather than quoted.

@@ -58,3 +58,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Integrated since the last update: 0040, 0041, 0042 (#/relativity), 0043, 0044 (What if?), 0045, plus the masthead nav and pause-on-route. Gates 15/15 with --require-browser at d1c7e29.
 - Running: 0046 nearby stars, 0047 fast time to 1 Myr/s (brief gap: rates topped out at 60 d/s), 0048 Life of a star (#/stars-life), 0049 cockpit ambient.
 - Open small items: "Center: Sun" shows with no Sun (scene); N9 moved the system loader below the transport at ≤900 px (accepted, revisit in a usability study); the Library load check ignores the `building` flag.
+
+## Update 04:08
+- Integrated: 0046 nearby stars, 0047 fast time, 0048 life of a star, 0049 cockpit, 0050 state review, 0052 shared nav, 0056 state fixes. Gates 18/18 at 32ae176.
+- Running: 0051 perf, 0057/0058 galaxies, 0059 wormholes. Codex reviews 0053–0055 queued for 06:08.
+- Handoff: docs/handoffs/2026-12-22-overnight-claude.md.

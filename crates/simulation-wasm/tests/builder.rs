@@ -405,6 +405,44 @@ fn earth_and_venus_in_the_horizons_preset() {
 }
 
 #[test]
+fn unknown_merger_luminosity_invalidates_temperature_and_habitable_status() {
+    // CLAUDE-0069 M1: a distant Sun-like star would give a plausible but
+    // incomplete answer if the 160 M☉ remnant were treated as dark.
+    let mut lab = empty();
+    lab.add_star(B_TYPE, 0.0, 0.0, 0.0, 0.0).unwrap();
+    lab.add_star(B_TYPE, 1e11, 0.0, 0.0, 0.0).unwrap();
+    let mass = lab::star_kind_limit(B_TYPE, 1);
+    lab.set_mass(0, mass).unwrap();
+    lab.set_mass(1, mass).unwrap();
+    lab.add_star(SUN_LIKE, 3e13, 0.0, 0.0, 0.0).unwrap();
+    lab.add_body(EARTH_T, 0, 3e12, f64::NAN).unwrap();
+    assert!(lab.derived(3, 4).is_finite());
+
+    for _ in 0..500 {
+        lab.step(1).unwrap();
+        if lab.merge_count() > 0 {
+            break;
+        }
+    }
+    assert_eq!(lab.body_count(), 3, "expected a collision within 500 h");
+    assert_eq!(lab.body_field(0, 0), 2.0 * mass);
+    assert!(lab.derived(0, 6).is_nan());
+    assert!(lab.derived(1, 6).is_finite());
+    for i in 0..lab.body_count() {
+        let temperature = lab.derived(i, 4);
+        let status = lab.derived(i, 5);
+        assert!(
+            temperature.is_nan() && status.is_nan(),
+            "body {i}: T_eq = {temperature}, HZ = {status}"
+        );
+    }
+
+    lab.remove_body(0).unwrap();
+    assert!(lab.derived(1, 4).is_finite());
+    assert_eq!(lab.derived(1, 5), 1.0);
+}
+
+#[test]
 fn star_kinds_and_the_black_hole() {
     let mut lab = empty();
     lab.add_star(SUN_LIKE, 0.0, 0.0, 0.0, 0.0).unwrap();

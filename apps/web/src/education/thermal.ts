@@ -29,7 +29,8 @@ export const thermal: readonly Entry[] = [
     ],
     limitations: [
       "The equilibrium temperature is not a surface temperature. It ignores the atmosphere, clouds, oceans, internal heat and day–night or seasonal swings.",
-      "A black hole contributes no starlight in this model. The lab marks its luminosity as unavailable (NaN). If no luminous star remains, the lab shows no equilibrium temperature.",
+      "If any star’s luminosity is unknown, the lab cannot add up all the starlight. It shows no equilibrium temperature for any body. This can happen when two stars merge into one heavier than 100 solar masses.",
+      "A black hole contributes no starlight in this model. The lab can still use the light from other stars. If no luminous star remains, the lab shows no equilibrium temperature.",
       "The lab uses the current distance, not an average over an eccentric orbit, and a fixed albedo that does not respond to ice or clouds.",
     ],
     sources: [factSheetNotes, earthFactSheet],
@@ -56,6 +57,7 @@ export const thermal: readonly Entry[] = [
     limitations: [
       "Being in the zone does not mean a planet has water or life. The limits come from one-dimensional, cloud-free models of an Earth-like atmosphere.",
       "The fit covers stars of 2600–7200 K, so the lab gives no status outside that range or for stars themselves. In a multiple system it judges only the brightest star’s zone.",
+      "If any star’s luminosity is unknown, the lab cannot identify the brightest star and gives no zone status for any body. Black holes emit no starlight in this model and are excluded.",
     ],
     sources: [kopparapu2014, habitableZone],
   },

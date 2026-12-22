@@ -327,7 +327,13 @@ export function DerivedFacts({
 }) {
   const d = body.derived;
   const host = d.host === null ? null : (bodies[d.host] ?? null);
-  const stars = bodies.filter((b) => b.kind === "star" && isNum(b.luminosityW));
+  const stars = bodies.filter((b) => b.kind === "star");
+  const missingStarlight =
+    stars.length === 0
+      ? "No luminous star in this system."
+      : stars.some((b) => !isNum(b.luminosityW))
+        ? "Unknown: a star here is outside the luminosity model."
+        : null;
   const brightest = stars.reduce<Body | null>(
     (best, b) => (best && (best.luminosityW ?? 0) >= (b.luminosityW ?? 0) ? best : b),
     null,
@@ -446,9 +452,8 @@ export function DerivedFacts({
                 ) : (
                   <Missing
                     why={
-                      stars.length === 0
-                        ? "No luminous star in this system."
-                        : "Not computed: the body is too close to a star for the point-source estimate."
+                      missingStarlight ??
+                      "Not computed: the body is too close to a star for the point-source estimate."
                     }
                   />
                 )}
@@ -478,9 +483,8 @@ export function DerivedFacts({
                 ) : (
                   <Missing
                     why={
-                      stars.length === 0
-                        ? "No luminous star in this system."
-                        : "Not applicable: the brightest star's effective temperature is outside 2600–7200 K, the range of the Kopparapu et al. 2014 fit."
+                      missingStarlight ??
+                      "Not applicable: the brightest star's effective temperature is outside 2600–7200 K, the range of the Kopparapu et al. 2014 fit."
                     }
                   />
                 )}

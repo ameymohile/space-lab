@@ -1,7 +1,7 @@
 // TASK-0031: derived values in the inspector (orbit, climate, star), the compare period column,
 // Learn's builder topics and the merge notice. Called from smoke.mjs with its browser, URL and
-// step(). The merge reducer is checked in Node because a contact merge cannot be staged from the
-// UI of this branch; everything else runs against the real lab.wasm in Chrome.
+// step(). The merge reducer is checked in Node. The climate test imports a collision scenario
+// and runs it against the real lab.wasm in Chrome.
 import "./ts-hooks.mjs";
 
 export async function runDerivedTests({ browser, url, step }) {
@@ -107,6 +107,62 @@ export async function runDerivedTests({ browser, url, step }) {
           (await page.getByRole("region", { name: "Climate", exact: true }).count()) === 0,
           "star climate",
         );
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "TASK-0073: a merger outside the luminosity model explains both missing climate values",
+    async () => {
+      const { context, page } = await open();
+      try {
+        const star = (kind, x) => ({
+          type: "addStar",
+          kind,
+          positionM: [x, 0, 0],
+          velocityMS: [0, 0, 0],
+        });
+        const massKg = 1.59e32; // Just under 80 solar masses per star.
+        const recipe = {
+          schema: "space-lab/scenario",
+          version: 2,
+          name: "Massive merger",
+          createdAt: "2026-12-22T00:00:00.000Z",
+          appVersion: "test",
+          preset: 2,
+          view: { selected: "Earth 1" },
+          edits: [
+            star(3, 0),
+            star(3, 1e11),
+            { type: "setMass", name: "Star 1", massKg },
+            { type: "setMass", name: "Star 2", massKg },
+            star(1, 3e13),
+            { type: "addBody", template: 2, host: "Star 1", orbitM: 3e12, massKg: null },
+          ],
+        };
+        await page.locator('.library input[type="file"]').setInputFiles({
+          name: "merger.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(JSON.stringify(recipe)),
+        });
+        await page.getByRole("button", { name: "Load Massive merger" }).click();
+        await page.locator("#body-heading", { hasText: "Earth 1" }).waitFor();
+        const before = await fact(page, "Equilibrium temperature");
+        assert(firstNumber(before) > 2000, `before merger: ${before}`);
+        await page.locator("#play-button").click();
+        await page
+          .locator(".picker")
+          .getByRole("radio", { name: "Star 2" })
+          .waitFor({ state: "detached" });
+        for (const label of ["Equilibrium temperature", "Habitable zone"]) {
+          const text = await fact(page, label);
+          assert(
+            text.includes("Unknown: a star here is outside the luminosity model"),
+            `${label}: ${text}`,
+          );
+        }
       } finally {
         await context.close();
       }

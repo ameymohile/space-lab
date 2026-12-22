@@ -32,3 +32,5 @@ Ray-traced image of a spinning black hole for a distant observer. Physics in Rus
 - A ray exactly in the equatorial plane (i = π/2 and β = 0 exactly) never crosses θ = π/2 and so never reports a disk hit.
 - The export caches the last input set: read fields 0–5 of one pixel consecutively (one trace per pixel); interleaving pixels across fields re-traces.
 - Measured (TASK-0081): spin-0 deflection error 1.7e-11 rad; capture boundary 4.8e-8 of the shadow radius; median 21–29 µs per pixel in release Wasm on an M4 under load.
+- Pixel (col, row) samples the cell centre: α = −fovM + (col + 0.5)·2fovM/size, β = fovM − (row + 0.5)·2fovM/size (TASK-0082).
+- When `kerr_ray` returns NaN for the outcome, all four per-pixel floats are NaN; the view shows such pixels in a distinct colour and counts them (TASK-0082).

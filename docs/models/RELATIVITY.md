@@ -1,12 +1,12 @@
 # Relativity (crates/relativity)
-Special relativity and the exterior Schwarzschild geometry, TASK-0036 (ROADMAP M4a). SI f64 in and out, no dependencies, `#![forbid(unsafe_code)]`. Conventions follow astro-models: every function returns `Result<Output<T>, Error>`; non-finite or non-physical input, or input outside the relation's domain, gives `Error::InvalidInput`; a result that is not representable (or a ray the integrator cannot classify) gives `Error::NumericalFailure`. `Output::classification()` names the relation, not the provenance of the inputs. Exposed to the web app through the stateless wasm-v1.8 `rel_*` exports and `apps/web/src/relativity/` (TASK-0041, ADR-0003); see "Adapter (wasm-v1.8)".
+Special relativity and Schwarzschild (TASK-0036), Kerr (TASK-0075) and hypothetical Ellis wormhole (TASK-0059) geometries. SI f64 in and out, no dependencies, `#![forbid(unsafe_code)]`. Conventions follow astro-models: every function returns `Result<Output<T>, Error>`; non-finite or non-physical input, or input outside the relation's domain, gives `Error::InvalidInput`; a result that is not representable (or a ray the integrator cannot classify) gives `Error::NumericalFailure`. `Output::classification()` names the relation, not the provenance of the inputs. The original special relativity and Schwarzschild functions are exposed through the stateless wasm-v1.8 `rel_*` exports and `apps/web/src/relativity/` (TASK-0041, ADR-0003); see "Adapter (wasm-v1.8)".
 
 c = 299 792 458 m/s, exact (`C_M_S`; NIST CODATA "Value?c", "exact"). Velocities are β = v/c. 4-vectors are `FourVector { t, x }` with the time component in spatial units (ct for events, E/c for momenta), signature (−, +, +, +).
 
 ## Classifications
 | Class | Meaning |
 |---|---|
-| `EstablishedTheory` | Exact within special relativity or the vacuum Schwarzschild metric (point mass, no rotation, no charge). |
+| `EstablishedTheory` | Exact relation within special relativity or the vacuum Schwarzschild or Kerr metric. |
 | `Approximation` | Leading-order weak-field expansion (`weak_field_deflection_rad`). |
 | `NumericalApproximation` | Numerical solution of an exact equation, reported with an error estimate (`trace_light_ray`). |
 
@@ -50,7 +50,49 @@ Ray tracing. In x = b u and ε = r_s/b the equation is x″ = −x + 1.5 ε x²,
 
 Tidal frame. `radial_tidal_acceleration` is the radial stretching between two points a proper distance L apart along the radial direction, measured in the orthonormal frame of an observer who is static or moving radially (for example falling freely from rest at infinity). In that frame the geodesic-deviation equation gives d²ξ/dτ² = (2GM/r³)ξ radially, because the radial–time Riemann component in that frame has magnitude 2GM/r³ (s⁻², with proper time in seconds) and is unchanged by radial boosts (MTW §31.2; not re-read on a fetched page for this task). It is therefore exact at any r > 0 in those frames, including inside the horizon for an infalling observer, to first order in L/r. It is not the tidal field for an observer moving tangentially (orbiting), and the transverse squeeze (−GM·L/r³ per axis) is not exported. A body's own rigidity, rotation and finite size beyond first order are not modelled; "spaghettification radius" means only the radius where this Δa equals the chosen limit.
 
-## Validation (crates/relativity/tests)
+## Kerr
+
+`relativity::kerr` and the stateless `kerr_*` adapter model an isolated, uncharged, stationary vacuum black hole. The relations are `EstablishedTheory`. Radii are Boyer–Lindquist coordinates in metres, not proper distances. Write m = GM/c² with GM > 0 in m³/s², x = r/m, a = a* = Jc/(GM²) in [0, 1), d = (1 − a)(1 + a), and s = +1 for prograde or −1 for retrograde. Angles θ and i are colatitudes from the spin axis in [0, π] rad. All inputs must be finite.
+
+[Bardeen, Press & Teukolsky (1972), ApJ 178, 347, §II](https://articles.adsabs.harvard.edu/pdf/1972ApJ...178..347B) (BPT) give the metric, orbit equations and limiting values. The following rates use Boyer–Lindquist time t in seconds.
+
+| Observable | Relation and domain | BPT equations |
+|---|---|---|
+| Outer and inner horizons | x± = 1 ± √d, roots of Δ = x² − 2x + a². Evaluate x− as a²/x+. At a = 0, zero denotes the limiting root only. Schwarzschild has no inner horizon. | 2.3, 2.6 |
+| Outer boundary of the ergosphere | x = 1 + √(d + a² sin²θ), equal to x+ at the poles and 2 at the equator | 2.7 |
+| Equatorial light ring | x_ph = 2[1 + cos((2/3) arccos(−sa))] | 2.17–18 |
+| Equatorial ISCO | x_ms = 3 + Z₂ − s√[(3 − Z₁)(3 + Z₁ + 2Z₂)], with Z₁ = 1 + ∛d [∛(1+a) + ∛(1−a)], Z₂ = √(3a² + Z₁²). Use (3 − Z₁)Z₁² = a²(3Z₁ − 1) to preserve the splitting near zero spin. | 2.20–21 |
+| Radiative efficiency | 1 − E_ISCO = 1 − √[1 − 2/(3x_ms)] by marginal stability. Ideal rest-mass fraction for a radiatively efficient disk with zero torque at the ISCO, neglecting capture of emitted photons. | 2.12, 2.20 |
+| Equatorial circular angular velocity | Ω = (c/m)s/(x^(3/2) + sa) rad/s at x ≥ x_ph for that direction. Equality is null, larger radii timelike, unstable below x_ms. | 2.16–18, 2.20 |
+| Frame dragging | Zero-angular-momentum observer (ZAMO) ω = (c/m)2ax/[(x²+a²)² − a²Δ sin²θ] rad/s for x > x+. On the axis use the continuous limit. | 2.3–5 |
+
+### Distant shadow
+
+Bardeen (1973), *Timelike and null geodesics in the Kerr metric*, eqs. 42, 48–49, via [Perlick & Tsupko (2022), Phys. Rep. 947, §IV.B, eqs. 54–58](https://arxiv.org/pdf/2105.07101#page=19). The review corrects a misprint in the original eq. 42b. In units of m, the spherical photon orbit at x gives
+
+- λ = [−x²(x−3) − a²(x+1)]/[a(x−1)], η = x³[4a² − x(x−3)²]/[a²(x−1)²].
+- α = −λ/sin i, β = ±√(η + a² cos²i − λ² cot²i). Only the interval with real β is visible. The equatorial endpoints are the two light rings.
+
+To sample both halves without dividing by a or sin i, set p = a sin i and u = x−1. Substitution gives R² = (α+p)² + β² = 4x²Δ/u². For φ = 2πj/N, solve
+
+    F(u) = u² − 2 − d − 2d/u + p² = p R cos φ
+    R = 2(1 + u) √(1 − d/u²)
+
+on √d < u ≤ 3. This covers the exterior spherical photon range up to the maximum retrograde radius. F/R is strictly increasing since its derivative is R′(x² + a² cos²i)/R². Bisection stops at adjacent floats or 80 halvings. Return m(R cos φ − p, R sin φ). At zero spin or on the axis the radius is independent of φ. This is a reparametrization of the same critical curve, with numerical inversion and finite polygon sampling.
+
+`shadow_outline_m` returns 3–16 384 vertices counterclockwise from the right, omitting the repeated endpoint. Join last to first. The cap bounds vertex storage to 256 KiB. `shadow_point_m` supplies the same indexed vertex for scalar Wasm reads. These are impact parameters in metres for an observer at infinity. Dividing by a large observer distance gives leading-order angles in radians. No finite-distance Kerr ray tracing, plasma, disk image or emission model is included.
+
+### Kerr validation
+
+Absolute test tolerances in `crates/relativity/tests/kerr.rs` (lengths normalized by m unless specified). These bounds apply at tested points, excluding interpolation between vertices.
+
+- At a = 0 and 1e−14, the outer horizon agrees with the Schwarzschild radius within 1e−14 r_s, light rings and ISCO within 1e−13 r_s, and all 101 shadow radii within 1e−13 b_c of the Schwarzschild critical impact parameter.
+- At a = 0.5, prograde/retrograde ISCO radii 4.233002529530825 and 7.554584714512358 solve BPT 2.20 independently by Newton iteration. BPT 2.12 gives efficiencies 0.0821179933392242 and 0.04514222695272374. Tolerance 1e−14 including the light rings. Ω at x = 4 and ω at x = 2 agree within 1e−15 in units of c/m.
+- At a = 1 − 2⁻⁵³, x_ms approaches 1 and 9 within 8e−6 and 1e−14 respectively. The prograde offset agrees with ∛[4(1−a)] within 1e−10 (BPT 2.22). Equatorial shadow endpoints approach −2 and 7 within 3e−8, the curved part agrees in β² within 1e−8 (Perlick & Tsupko Table II and eq. 63), and the polar radius approaches 2 + √8 within 1e−13.
+- For a = 0.5, 0.9, 0.998 and i = 0.1, π/3, π/2, 2.7, invert λ independently for each of 128 vertices. The direct η expression gives β² within 1e−11. Reflection symmetry holds within 2e−14.
+- `tests/e2e/abi-wasm.mjs` exercises all nine exports before reset, including equatorial α = −c/Ω at the light rings, and checks invalid selectors and inputs return NaN.
+
+## Special relativity and Schwarzschild validation (crates/relativity/tests)
 Actual values are from the committed code. "Verified" means the value was read on the page named, on 2026-12-22, via the web-fetch agent.
 | Check | Reference | Result |
 |---|---|---|
@@ -163,4 +205,4 @@ Sources (bibliographic data checked on Crossref and arXiv via the web-fetch agen
 Not modelled: stability and formation of the wormhole, the exotic matter itself, rotation or charge, the traveller's own gravity, acceleration phases of the trip, finite observer distance in the lensing (thin-lens geometry), and wave optics.
 
 ## Not modelled
-Kerr (rotation) and Reissner–Nordström (charge); extended or non-spherical bodies, matter inside r, and the interior solution; the motion of the lens (light is traced in the static frame); finite source and observer distances in `trace_light_ray` (both at infinity); massive-particle geodesics other than the circular-orbit clock rate; radiation reaction, gravitational waves and self-force; accelerated observers; wave optics; hypothetical spacetimes other than the Ellis wormhole (see "Wormholes (hypothetical)").
+Reissner–Nordström (charge); extended or non-spherical bodies, matter inside r, and the interior solution; the motion of the lens (light is traced in the static frame); finite source and observer distances in `trace_light_ray` (both at infinity); massive-particle trajectories beyond the circular-orbit relations above; radiation reaction, gravitational waves and self-force; accelerated observers; wave optics; hypothetical spacetimes other than the Ellis wormhole (see "Wormholes (hypothetical)").

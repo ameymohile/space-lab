@@ -13,6 +13,7 @@
 mod astro;
 pub mod galaxy;
 mod horizons;
+mod kerr;
 pub mod lab;
 pub mod overlays;
 mod rel;

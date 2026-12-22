@@ -14,7 +14,7 @@ if (!existsSync(wasmPath)) {
   process.exit(0);
 }
 
-const { asLabExports, createLab, Status, isValidSnapshot } = await import(
+const { asKerrExports, asLabExports, createLab, Status, isValidSnapshot } = await import(
   "../../apps/web/src/sim/abi.ts"
 );
 const { createRuntime } = await import("../../apps/web/src/sim/worker.ts");
@@ -24,6 +24,56 @@ const load = async () => {
   const raw = asLabExports(instance.exports);
   return { raw, lab: createLab(raw) };
 };
+
+test("Kerr observables work before reset and reject invalid scalar selectors", async () => {
+  const { instance } = await WebAssembly.instantiate(readFileSync(wasmPath), {});
+  const k = asKerrExports(instance.exports);
+  const c = 299_792_458;
+  const gm = c * c;
+  const equator = Math.PI / 2;
+  const near = (x, expected) => assert.ok(Math.abs(x - expected) < 1e-13, `${x} vs ${expected}`);
+  // Bardeen, Press & Teukolsky (1972), eqs. 2.5–7, 2.12, 2.16, 2.18 and 2.20.
+  near(k.kerr_outer_horizon(gm, 0.6), 1.8);
+  near(k.kerr_inner_horizon(gm, 0.6), 0.2);
+  near(k.kerr_ergosphere(gm, 0.6, equator), 2);
+  near(k.kerr_photon_orbit(gm, 0.5, 1), 2.3472963553338606);
+  near(k.kerr_isco(gm, 0.5, -1), 7.554584714512358);
+  near(k.kerr_efficiency(0.5, 1), 0.0821179933392242);
+  near(k.kerr_orbital_omega(gm, 0.5, 4, -1) / c, -1 / 7.5);
+  near(k.kerr_frame_dragging(gm, 0.5, 2, equator) / c, 1 / 9);
+  near(k.kerr_shadow(gm, 0, 0, 4, 1, 1), Math.sqrt(27));
+  // Equatorial light rings have signed impact parameter 1/Ω in c = 1 units.
+  for (const [sign, index] of [
+    [1, 32],
+    [-1, 0],
+  ]) {
+    const r = k.kerr_photon_orbit(gm, 0.9, sign);
+    near(
+      k.kerr_shadow(gm, 0.9, equator, 64, index, 0),
+      -c / k.kerr_orbital_omega(gm, 0.9, r, sign),
+    );
+    near(k.kerr_shadow(gm, 0.9, equator, 64, index, 1), 0);
+  }
+  for (const bad of [0, 0.5, 2, NaN, Infinity]) {
+    assert.ok(Number.isNaN(k.kerr_isco(gm, 0.5, bad)));
+    assert.ok(Number.isNaN(k.kerr_efficiency(0.5, bad)));
+  }
+  for (const [n, index, axis] of [
+    [3.5, 0, 0],
+    [16385, 0, 0],
+    [4, -1, 0],
+    [4, 1.5, 0],
+    [4, 4, 0],
+    [4, NaN, 1],
+    [4, 2 ** 32, 1],
+    [4, 0, 2],
+  ]) {
+    assert.ok(Number.isNaN(k.kerr_shadow(gm, 0.5, equator, n, index, axis)));
+  }
+  assert.ok(Number.isNaN(k.kerr_outer_horizon(gm, 1)));
+  assert.ok(Number.isNaN(k.kerr_frame_dragging(gm, 0, 2, 0)));
+  assert.equal(instance.exports.lab_step(1), Status.notReady);
+});
 
 test("before reset the lab is NOT_READY", async () => {
   const { raw } = await load();

@@ -1,18 +1,28 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { kopparapu2014 } from "../education/sources";
 import type { Body, Snapshot } from "../model";
 import { Sci, Tag } from "./bits";
 import { FieldHelp } from "./FieldHelp";
 import {
   AU_M,
+  daysText,
   distanceBetween,
+  elapsedDays,
   fixed,
+  isNova,
   isNum,
+  type MergeWatch,
   norm,
+  orbitSource,
+  radiusSource,
+  referenceBody,
+  referenceName,
+  relativeMass,
   SECONDS_PER_DAY,
   SYSTEM_MASS_BODIES,
   significant,
   stepText,
+  watchMerges,
 } from "./format";
 
 const FRAME = "Barycentric inertial frame, origin at the starting barycenter";
@@ -21,25 +31,27 @@ const FRAME = "Barycentric inertial frame, origin at the starting barycenter";
 export function Readout({
   body,
   bodies,
-  earthKg,
-  sunKg,
   epoch,
 }: {
   body: Body;
   bodies: readonly Body[];
-  earthKg: number | null;
-  sunKg: number | null;
+  /**
+   * TASK-0101: unused. The Earth- and solar-mass units are fixed constants (format.ts), not the
+   * catalog masses of bodies that may be absent. Kept so App's call stays valid.
+   */
+  earthKg?: number | null;
+  sunKg?: number | null;
   /** True for an epoch preset (observed initial vectors), false for idealized starts. */
   epoch: boolean;
 }) {
   const systemMass = epoch && !body.generated && SYSTEM_MASS_BODIES.has(body.name);
-  const sun = bodies.find((b) => b.name === "Sun");
-  const isSun = body === sun;
-  const fromSun = sun && !isSun ? distanceBetween(body.positionM, sun.positionM) : null;
+  // H2: distances are measured from the top of the host chain, named, and hidden without a host.
+  const reference = referenceBody(bodies, bodies.indexOf(body));
+  const refName = reference ? referenceName(reference) : null;
+  const fromRef = reference ? distanceBetween(body.positionM, reference.positionM) : null;
   const edited = !body.generated && isNum(body.catalogMassKg) && body.massKg !== body.catalogMassKg;
-  const relative = isSun
-    ? { value: sunKg === null ? null : body.massKg / sunKg, unit: "solar masses" }
-    : { value: earthKg === null ? null : body.massKg / earthKg, unit: "Earth masses" };
+  const relative = relativeMass(body);
+  const radius = radiusSource(body);
 
   return (
     <dl className="facts">
@@ -61,7 +73,14 @@ export function Readout({
         <dd>
           <Sci value={body.massKg} unit="kg" />
           <span className="sub">
-            <span className="num">{significant(relative.value, 4, true)}</span> {relative.unit}
+            <span className="num">{significant(relative.value, 4, true)}</span>{" "}
+            {relative.symbol === "M☉" ? (
+              <>
+                M☉ <span className="sr-only">(solar masses)</span>
+              </>
+            ) : (
+              relative.words
+            )}
           </span>
           {systemMass && (
             <span className="sub">
@@ -78,51 +97,57 @@ export function Readout({
 
       <div className="fact">
         <dt>
-          Radius <Tag kind={body.generated ? "Generated" : "Measured (JPL/NASA)"} />
+          Radius <Label text={radius.tag} />
           <FieldHelp field="radius" label="radius" />
         </dt>
         <dd>
           <span className="num">{fixed(body.radiusM / 1000, 0)}</span> km
-          <span className="sub">
-            {body.generated
-              ? "From Earth's bulk density, so it changes with Nova's mass."
-              : "Fixed. Mass edits do not change it."}
-          </span>
+          <span className="sub">{radius.text}</span>
         </dd>
       </div>
 
-      {!isSun && (
+      {reference && (
         <div className="fact">
           <dt>
-            {epoch ? "Starting distance from the Sun" : "Starting orbit radius"}{" "}
-            <Tag kind={epoch && !body.generated ? "Observed (JPL Horizons)" : "Idealized"} />
+            {body.generated && !isNova(body)
+              ? "Starting distance from its host"
+              : epoch
+                ? "Starting distance from the Sun"
+                : "Starting orbit radius"}{" "}
+            <Tag
+              kind={
+                epoch && !body.generated
+                  ? "Observed (JPL Horizons)"
+                  : body.generated && !isNova(body)
+                    ? "Generated"
+                    : "Idealized"
+              }
+            />
             <FieldHelp field="distanceFromSun" label="starting orbit radius" />
           </dt>
           <dd>
             <span className="num">{fixed(body.orbitM / AU_M, 4)}</span> AU
             <span className="sub">
               <span className="num">{fixed(body.orbitM / 1000, 0)}</span> km.{" "}
-              {body.generated
-                ? "Chosen when Nova was added, on an idealized circular orbit."
-                : epoch
-                  ? "At the epoch, from JPL Horizons state vectors."
-                  : "Catalog semi-major axis, used as a circular orbit."}
+              {orbitSource(body, epoch)}
             </span>
           </dd>
         </div>
       )}
 
-      {!isSun && (
+      {reference && (
         <div className="fact">
           <dt>
-            Distance from the Sun now <Tag kind="Simulated" />
-            <FieldHelp field="distanceFromSun" label="distance from the Sun" />
+            Distance from {refName} now <Tag kind="Simulated" />
+            <FieldHelp field="distanceFromSun" label={`distance from ${refName}`} />
           </dt>
           <dd>
-            <span className="num">{fixed(isNum(fromSun) ? fromSun / AU_M : null, 4)}</span> AU
+            <span className="num">{fixed(isNum(fromRef) ? fromRef / AU_M : null, 4)}</span> AU
             <span className="sub">
-              <span className="num">{fixed(isNum(fromSun) ? fromSun / 1000 : null, 0)}</span> km,
-              center to center
+              <span className="num">{fixed(isNum(fromRef) ? fromRef / 1000 : null, 0)}</span> km,
+              center to center.
+              {reference.name !== "Sun" &&
+                ` ${reference.name} is the top of this body's host chain (see Host under Orbit).`}
             </span>
           </dd>
         </div>
@@ -191,6 +216,12 @@ function Vector({
 
 /** Conservation diagnostics. These check the numerical method; they are not measurements. */
 export function Diagnostics({ snapshot }: { snapshot: Snapshot | null }) {
+  // M7: the engine keeps E₀, L₀ and P₀ from day 0, so after a merge the drift includes the energy
+  // and angular momentum the merge removed. Followed snapshot by snapshot (idempotent per snapshot).
+  const watch = useRef<MergeWatch | null>(null);
+  if (snapshot) watch.current = watchMerges(watch.current, snapshot);
+  const merged = snapshot ? watch.current : null;
+  const mergeDay = merged?.lastByS == null ? null : daysText(elapsedDays(merged.lastByS));
   return (
     <details className="diagnostics">
       <summary>Advanced diagnostics</summary>
@@ -208,6 +239,18 @@ export function Diagnostics({ snapshot }: { snapshot: Snapshot | null }) {
             <span className="sub">
               (E − E₀) / |E₀|. E is kinetic plus gravitational potential energy.
             </span>
+            {mergeDay !== null && merged && (
+              <span className="sub">
+                <strong>
+                  Includes {merged.merges === 1 ? "a merge" : `${merged.merges} merges`} by day{" "}
+                  {mergeDay}.
+                </strong>{" "}
+                Drift is measured from day 0, so it counts the energy the merge removed: sticking
+                two bodies together keeps momentum but loses energy of motion. A large value here is
+                expected and is not an integrator error. Angular momentum drift includes the merge
+                too. See "Collisions and merging" under Learn.
+              </span>
+            )}
           </dd>
         </div>
         <div className="fact">

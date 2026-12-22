@@ -1,6 +1,7 @@
 // TASK-0024: the all-bodies compare table (HCI-M1a F4) and the remaining HCI items F5, F6, F9,
 // F10, F11 plus the generalized Reset wording. Called from smoke.mjs with its browser, URL and
 // step(). Written against roles and labels where the requirement is about semantics.
+import { runReadoutTests } from "./readout.mjs";
 
 export async function runCompareTests({ browser, url, step }) {
   const open = async (viewport = { width: 1440, height: 900 }) => {
@@ -38,7 +39,7 @@ export async function runCompareTests({ browser, url, step }) {
       const t = table(page);
       const headers = await t.locator('thead th[scope="col"]').allInnerTexts();
       assert(headers.length === 5, `headers: ${headers.join(" | ")}`);
-      for (const unit of ["(AU)", "(km/s)", "(Earth masses)"])
+      for (const unit of ["(AU)", "(km/s)", "(M☉ or M⊕)"])
         assert(
           headers.some((h) => h.includes(unit)),
           `no ${unit} header in ${headers.join(" | ")}`,
@@ -129,7 +130,8 @@ export async function runCompareTests({ browser, url, step }) {
           .innerText();
         const row = await table(page)
           .locator("tbody tr")
-          .filter({ hasText: "Earth" })
+          // By the row's name button: mass cells now say "Earth masses" to screen readers.
+          .filter({ has: page.getByRole("button", { name: "Earth", exact: true }) })
           .locator("td")
           .nth(1)
           .innerText();
@@ -233,4 +235,7 @@ export async function runCompareTests({ browser, url, step }) {
       await context.close();
     }
   });
+
+  // TASK-0101: inspector and Compare identity (WALKTHROUGH-0100 H1, H2, M7).
+  await runReadoutTests({ browser, url, step });
 }

@@ -1,7 +1,15 @@
 // Library: save, list, load, duplicate, rename, delete, export and import scenario-v2 recipes,
 // plus autosave and "Restore last session" (TASK-0023). Storage and parsing live in
 // ../persistence; this file only drives them. Replay goes through the worker (./replay.ts).
-import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import {
   exportScenario,
   importScenario,
@@ -13,6 +21,7 @@ import {
   type ScenarioView,
 } from "../persistence/scenario";
 import {
+  type OddKey,
   type ScenarioList,
   type ScenarioStore,
   StoreError,
@@ -51,6 +60,26 @@ export type LibraryDeps = {
   beforeLoad?: () => string | null;
   store?: ScenarioStore;
 };
+
+/**
+ * A status sentence with each “quoted” name wrapped in <bdi> (scenario-v1 displayed-name safety),
+ * so a right-to-left name cannot reorder the sentence around it. The text itself is unchanged.
+ */
+function isolateQuoted(text: string): ReactNode[] {
+  const nodes: ReactNode[] = [];
+  let at = 0;
+  for (const match of text.matchAll(/“([^”]*)”/g)) {
+    const start = match.index;
+    nodes.push(text.slice(at, start), "“", <bdi key={start}>{match[1]}</bdi>, "”");
+    at = start + match[0].length;
+  }
+  nodes.push(text.slice(at));
+  return nodes;
+}
+
+/** How the Library names an unreadable row: its id, or a safe label for an odd key (L4). */
+const unreadableName = (id: number | OddKey): string =>
+  typeof id === "number" ? `${id}` : id.label;
 
 const errorText = (error: unknown): string =>
   error instanceof StoreError ? error.message : "Local storage failed unexpectedly.";
@@ -506,7 +535,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   }, []);
   const [importError, setImportError] = useState<string | null>(null);
   const [renaming, setRenaming] = useState<number | null>(null);
-  const [askDelete, setAskDelete] = useState<{ id: number; name: string } | null>(null);
+  const [askDelete, setAskDelete] = useState<{ id: number | OddKey; name: string } | null>(null);
   const storeReason = lib.storeState && !lib.storeState.ok ? lib.storeState.reason : null;
   const storeOk = lib.storeState?.ok === true;
   const loadBlocked = !deps.canLoad || lib.replaying;
@@ -689,8 +718,14 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
       {progress && (
         <div className="lib-progress">
           <label htmlFor={`${uid}-progress`} className="field-label">
-            {progress.undo ? "Undoing" : `Loading “${progress.name}”`}: step{" "}
-            {Math.max(progress.step, 1)} of {progress.steps}
+            {progress.undo ? (
+              "Undoing"
+            ) : (
+              <>
+                Loading “<bdi>{progress.name}</bdi>”
+              </>
+            )}
+            : step {Math.max(progress.step, 1)} of {progress.steps}
           </label>
           <progress id={`${uid}-progress`} max={progress.steps} value={progress.step} />
         </div>
@@ -700,7 +735,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
         className={lib.status?.error ? "field-error lib-status" : "hint lib-status"}
         tabIndex={-1}
       >
-        {lib.status?.text ?? ""}
+        {isolateQuoted(lib.status?.text ?? "")}
       </p>
 
       {storeOk && (
@@ -717,7 +752,9 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           <ul className="lib-list" aria-label="Saved scenarios">
             {saved.map(({ id, scenario }) => (
               <li key={id} id={`lib-row-${id}`} className="lib-row">
-                <p className="lib-name">{scenario.name}</p>
+                <p className="lib-name">
+                  <bdi>{scenario.name}</bdi>
+                </p>
                 <p className="hint">{summary(scenario, deps.presetName)}</p>
                 {renaming === id ? (
                   <RenameForm
@@ -786,14 +823,16 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
               </li>
             ))}
             {unreadable.map(({ id, message }) => (
-              <li key={id} className="lib-row">
-                <p className="lib-name">Unreadable save {id}</p>
+              <li key={typeof id === "number" ? id : id.token} className="lib-row">
+                <p className="lib-name">Unreadable save {unreadableName(id)}</p>
                 <p className="field-error">{message}</p>
                 <div className="form-actions">
                   <button
                     type="button"
                     className="btn btn-small"
-                    onClick={() => setAskDelete({ id, name: `unreadable save ${id}` })}
+                    onClick={() =>
+                      setAskDelete({ id, name: `unreadable save ${unreadableName(id)}` })
+                    }
                   >
                     Delete…
                   </button>

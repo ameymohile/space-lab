@@ -1,10 +1,20 @@
 // Local scenario storage. The IndexedDB factory is injected so the logic runs against a fake in
 // node (tests/e2e/persistence-unit.mjs). Rows are untrusted on read and validated both ways.
-import { requireScenario, type Scenario, ScenarioError } from "./scenario";
+import { quote, requireScenario, type Scenario, ScenarioError } from "./scenario";
 
 export type SavedScenario = { id: number; scenario: Scenario };
-/** A stored row that no longer validates (corrupt, or saved by a newer app). Kept, not hidden. */
-export type UnreadableScenario = { id: number; message: string };
+/**
+ * A row stored under a key the app never writes (not a positive safe integer, not the autosave
+ * slot): planted by other same-origin code or corrupt (SECURITY-0087 L4). Listed so it can be
+ * seen and deleted. `label` is safe display text; `token` is unique within one list() result.
+ * Only a handle from list() can delete the row: the raw key stays inside the store.
+ */
+export type OddKey = { readonly label: string; readonly token: string };
+/**
+ * A stored row that no longer validates (corrupt, or saved by a newer app), or any row under an
+ * odd key. Kept, not hidden.
+ */
+export type UnreadableScenario = { id: number | OddKey; message: string };
 export type ScenarioList = { saved: SavedScenario[]; unreadable: UnreadableScenario[] };
 
 export type StoreErrorCode = "unavailable" | "blocked" | "failed" | "invalid" | "notFound";
@@ -27,7 +37,8 @@ export interface ScenarioStore {
   put(scenario: Scenario, id?: number): Promise<number>;
   /** Independent copy under a new id, new name and new createdAt. */
   duplicate(id: number, name: string): Promise<number>;
-  delete(id: number): Promise<void>;
+  /** Delete a manual save by id, or an odd-key row by the handle list() returned for it. */
+  delete(id: number | OddKey): Promise<void>;
   getAutosave(): Promise<Scenario | undefined>;
   saveAutosave(scenario: Scenario): Promise<void>;
   clearAutosave(): Promise<void>;
@@ -58,6 +69,18 @@ function validated(scenario: unknown): Scenario {
     if (error instanceof ScenarioError) throw new StoreError("invalid", error.message);
     throw error;
   }
+}
+
+const ODD_ROW =
+  "This entry is stored under a key Space Lab never uses, so it was not saved by this app. Delete it.";
+
+/** Safe display text for an untrusted IndexedDB key. */
+function describeKey(key: unknown): string {
+  if (typeof key === "string") return `with key ${quote(key)}`;
+  if (typeof key === "number") return `with number key ${String(key)}`;
+  if (Array.isArray(key)) return "with a list key";
+  if (key instanceof Date) return "with a date key";
+  return "with an unusual key";
 }
 
 /** A row's recipe, or the reason it cannot be used. Rows are `{ id, scenario }`. */
@@ -163,14 +186,29 @@ export function createIndexedDbStore(
     return savedId(stored);
   }
 
+  // Raw keys of odd rows, reachable only through the handles list() hands out.
+  const oddKeys = new WeakMap<OddKey, IDBValidKey>();
+
   return {
     async list() {
       const rows = await transact<unknown[]>("readonly", (store) => store.getAll());
       const result: ScenarioList = { saved: [], unreadable: [] };
+      let odd = 0;
       for (const row of rows) {
         const id = row !== null && typeof row === "object" ? (row as { id?: unknown }).id : null;
-        // Skip the autosave slot and anything without a manual key.
-        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) continue;
+        if (id === AUTOSAVE_KEY) continue; // offered by getAutosave, not listed
+        if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1) {
+          // With keyPath "id", a row's id is its key; null only for a malformed fake row.
+          if (id === null || id === undefined) continue;
+          odd++;
+          const handle: OddKey = Object.freeze({
+            label: `entry ${odd} ${describeKey(id)}`,
+            token: `odd-${odd}`,
+          });
+          oddKeys.set(handle, id as IDBValidKey);
+          result.unreadable.push({ id: handle, message: ODD_ROW });
+          continue;
+        }
         try {
           result.saved.push({ id, scenario: readRow(row) });
         } catch (error) {
@@ -191,6 +229,12 @@ export function createIndexedDbStore(
       return put({ ...source, name, createdAt: new Date().toISOString() });
     },
     async delete(id) {
+      if (typeof id === "object" && id !== null) {
+        const raw = oddKeys.get(id);
+        if (raw === undefined) throw new StoreError("invalid", "Choose a valid saved scenario.");
+        await transact("readwrite", (store) => store.delete(raw));
+        return;
+      }
       const key = savedId(id);
       await transact("readwrite", (store) => store.delete(key));
     },

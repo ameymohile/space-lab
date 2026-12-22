@@ -2,12 +2,14 @@ import { StrictMode, Suspense, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { routeFor } from "./routes";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
 import "./styles.css";
 
 // Hash routing (TASK-0042, generalised by the orchestrator; the table is routes.ts since
 // TASK-0063): each experience page has a route; everything else renders App. Once App has been
 // shown it stays mounted (hidden) while another page is open, so a sandbox run and its unsaved
-// edits survive the visit (App pauses a running sandbox when the hash changes).
+// edits survive the visit (App pauses a running sandbox when the hash changes). Error boundaries
+// (TASK-0090) keep a render failure in one part from unmounting the others.
 const APP_TITLE = document.title;
 
 function Root() {
@@ -27,13 +29,18 @@ function Root() {
     <>
       {appSeen ? (
         <div hidden={route !== null} style={{ display: route !== null ? "none" : "contents" }}>
-          <App />
+          <ErrorBoundary part="the solar system lab">
+            <App />
+          </ErrorBoundary>
         </div>
       ) : null}
       {route !== null ? (
-        <Suspense fallback={<p role="status">{route.loading}</p>}>
-          <route.Page />
-        </Suspense>
+        // Keyed by route: a failed page recovers when the learner opens another lab.
+        <ErrorBoundary key={route.id} part={route.label}>
+          <Suspense fallback={<p role="status">{route.loading}</p>}>
+            <route.Page />
+          </Suspense>
+        </ErrorBoundary>
       ) : null}
     </>
   );

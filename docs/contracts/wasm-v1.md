@@ -187,3 +187,15 @@ These exports read no Lab state, and invalid input gives NaN. Every value is cla
 The `gal_*` exports are specified in docs/contracts/galaxy-v1.md and docs/models/GALAXY.md. They keep their own state, separate from Lab.
 
 - Review clarifications (CODEX-SCIENCE-M1c L3): in v1.11 `astro_ms` field 5 (classification) is also NaN past t_MS. The v1.3 host rule "largest acceleration" is replaced by the v1.5 Hill-sphere rule. After any merge whose survivor is a black hole, its radius is 2GM/c² at the merged mass. Core sets it inside the merge (TASK-0068), so later merges in the same `lab_step` interval see that radius, and the radius at a given merged mass does not depend on `lab_set_step_s`; it holds even when the mass increment rounds away in f64. Whether an approach merges or is refused (ENCOUNTER) can still depend on h, because the minimum substep does (CODEX-0068 L1). T_eq (lab_derived field 4) is computed from each star's luminosity, not from its radius (TASK-0064). If any star (`lab_body` field 10 = 0) has a non-finite luminosity (`lab_derived` field 6), fields 4 and 5 return NaN for every body (TASK-0073). A black hole (field 10 = 4) has NaN luminosity by design, contributes no starlight and does not trigger this rule. If no luminous star remains, both fields are NaN.
+
+## v1.14 Kerr (accepted 2026-12-22, TASK-0075)
+
+TASK-0075, stateless. All arguments and returns are f64. No Lab access or reset required. Invalid input or numerical failure gives NaN. GM (`gm`) is positive in m³/s², `spin` is a* in [0, 1), `sign` is exactly +1 prograde or −1 retrograde, angles are measured from the spin axis in [0, π] rad. All inputs must be finite. See docs/models/RELATIVITY.md under Kerr.
+
+- `kerr_outer_horizon(gm, spin)` and `kerr_inner_horizon(gm, spin)` give Boyer–Lindquist radii in m. The inner value at spin zero is the limit 0.
+- `kerr_ergosphere(gm, spin, theta_rad)` gives the outer static limit in m. Use π/2 at the equator.
+- `kerr_photon_orbit(gm, spin, sign)` and `kerr_isco(gm, spin, sign)` give equatorial radii in m.
+- `kerr_efficiency(spin, sign)` gives the dimensionless ideal efficiency 1 − E_ISCO.
+- `kerr_orbital_omega(gm, spin, r_m, sign)` gives signed equatorial dφ/dt in rad/s at or above that direction's photon radius. Equality describes light.
+- `kerr_frame_dragging(gm, spin, r_m, theta_rad)` gives ZAMO dφ/dt in rad/s strictly outside the outer horizon.
+- `kerr_shadow(gm, spin, inclination_rad, n, index, axis)` returns one Bardeen impact coordinate in m at infinity. Integer n is 3–16384 inclusive, integer index is 0 through n−1, axis 0 selects α and 1 selects β. Sample counterclockwise from the rightmost vertex about (−a* sin(i) GM/c², 0) at increments of 2π/n. Close the polyline by joining last to first.

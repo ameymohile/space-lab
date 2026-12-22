@@ -13,7 +13,7 @@
     "gaia-dr3": {
       "citation": "Gaia Collaboration, Vallenari et al. 2023, A&A 674, A1 (Gaia DR3; astrometry identical to EDR3, Gaia Collaboration, Brown et al. 2021, A&A 649, A1)",
       "url": "https://gea.esac.esa.int/archive/",
-      "licence": "CC BY-SA 3.0 IGO, ESA/Gaia/DPAC (attribution required)",
+      "licence": "CC BY-NC 3.0 IGO, Credit: ESA, Gaia DPAC (attribution required; non-commercial)",
       "checked": true
     },
     "wikipedia-index": {
@@ -61,7 +61,7 @@
     "gaia-dr2-index": {
       "citation": "Gaia Collaboration, Brown et al. 2018, A&A 616, A1 (Gaia DR2), as cited by the index; no DR3 solution above 199 mas matched this star",
       "url": null,
-      "licence": "CC BY-SA 3.0 IGO, ESA/Gaia/DPAC",
+      "licence": "CC BY-NC 3.0 IGO, Credit: ESA, Gaia DPAC",
       "checked": false
     },
     "gatewood2003": {

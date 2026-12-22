@@ -3,7 +3,7 @@
 Extends the 53-row nearby-stars set (schema 1, apps/web/public/data/nearby-stars.json, which stays immutable and verified) with a larger, generated-from-source catalogue for the #/stars page.
 
 ## Data (TASK-0083)
-- Source: Gaia DR3 (gaia_source), via the ESA Gaia archive TAP service, query and retrieval date recorded. Licence: Gaia data are CC BY-SA 3.0 IGO (verify on the ESA page and record the URL + text in docs/DATA_SOURCES.md). No other source unless its licence is verified and recorded.
+- Source: Gaia DR3 (gaia_source), via the ESA Gaia archive TAP service, query and retrieval date recorded. Licence: Gaia data are CC BY-NC 3.0 IGO (amended 2026-12-22 per TASK-0083, which read https://www.cosmos.esa.int/web/gaia-users/license); credit line "Credit: ESA, Gaia DPAC"; non-commercial use only without ESA authorisation. Record the URL + text in docs/DATA_SOURCES.md. No other source unless its licence is verified and recorded.
 - Selection: parallax ≥ 40 mas (≤ 25 pc) and parallax_over_error ≥ 10, plus the 53 index systems matched by Gaia source_id where available. Record the exact ADQL.
 - Files: apps/web/public/data/stars-v2/index.json + shell tiles `shell-0-5.json`, `shell-5-10.json`, `shell-10-15.json`, `shell-15-20.json`, `shell-20-25.json` (distance shells in pc). index.json: { schema: 2, retrieved, adql, licence, citation, tiles: [{ file, minPc, maxPc, count, sha256 }], columns }.
 - Row (compact arrays, column order in index.columns): source_id (string), ra_deg, dec_deg (epoch 2016.0, ICRS), parallax_mas, parallax_error_mas, pmra_masyr, pmdec_masyr, phot_g_mean_mag, bp_rp (nullable), radial_velocity_kms (nullable), name (nullable; only from the 53-row index match).

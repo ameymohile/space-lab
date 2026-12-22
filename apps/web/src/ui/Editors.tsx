@@ -8,10 +8,14 @@ import {
   clampRoundoff,
   daysText,
   draftText,
+  EARTH_MASS_KG,
+  earthMassesText,
   inRange,
+  isNova,
   isNum,
   MAX_NUMBER_INPUT,
   parseDecimal,
+  radiusSource,
   SYSTEM_MASS_BODIES,
 } from "./format";
 import type { EditorBody, EditResult } from "./useSim";
@@ -52,9 +56,12 @@ function massLimits(body: Body, limits: Limits): [number, number] {
 
 /** What a mass edit does to the rest of the run, said before it is applied. */
 function massNote(body: Body, epoch: boolean): string {
-  const radius = body.generated
+  // TASK-0101 (H1): the radius rule of this body's own origin; Nova's text is for Nova alone.
+  const radius = isNova(body)
     ? "Nova's radius follows Earth's bulk density, so it changes with the mass."
-    : "The radius stays fixed.";
+    : !body.generated
+      ? "The radius stays fixed."
+      : `Radius: ${radiusSource(body).text}`;
   const system =
     epoch && !body.generated && SYSTEM_MASS_BODIES.has(body.name)
       ? ` This is a system mass, so the edit scales ${body.name} and its moons together.`
@@ -284,20 +291,24 @@ export function RemoveBody({
       >
         <p>{lossText(gate.days)}</p>
         <p>
-          {body.generated
+          {isNova(body)
             ? "Your Nova settings are discarded. You can add Nova again afterwards."
-            : "Reset to the starting system brings it back."}
+            : body.generated
+              ? "Undo brings it back."
+              : "Reset to the starting system brings it back."}
         </p>
       </ConfirmDialog>
     </div>
   );
 }
 
-/** Add the single generated planet. Earth's catalog mass defines the Earth-mass unit. */
+/**
+ * Add the single generated planet, Nova, to a catalog system. TASK-0101: the Earth-mass unit is the
+ * fixed EARTH_MASS_KG, so Nova no longer needs a body named "Earth".
+ */
 export function NovaPanel({
   bodies,
   limits,
-  earthKg,
   gate,
   onAdd,
   onSelectNova,
@@ -307,7 +318,8 @@ export function NovaPanel({
   epoch: boolean;
   bodies: readonly Body[];
   limits: Limits;
-  earthKg: number | null;
+  /** TASK-0101: unused (fixed unit). Kept so App's call stays valid. */
+  earthKg?: number | null;
   gate: Gate;
   onAdd: (orbitM: number, massKg: number) => Promise<EditResult>;
   onSelectNova: () => void;
@@ -319,7 +331,10 @@ export function NovaPanel({
   const [errors, setErrors] = useState<{ orbit?: string; mass?: string; form?: string }>({});
   const orbitInput = useRef<HTMLInputElement>(null);
   const massInput = useRef<HTMLInputElement>(null);
-  const hasNova = bodies.some((b) => b.generated);
+  const hasNova = bodies.some(isNova);
+  // The engine adds Nova only to a system of catalog bodies (lab.rs `add_planet`).
+  const built = !hasNova && bodies.some((b) => b.generated);
+  const earthKg = EARTH_MASS_KG;
   // Stable handlers for the StableInputs, so a snapshot does not re-render them (TASK-0062).
   const onOrbit = useCallback((e: { target: HTMLInputElement }) => {
     setOrbit(e.target.value);
@@ -333,19 +348,19 @@ export function NovaPanel({
   // Validation happens in the units the learner typed; conversion roundoff alone is absorbed.
   const minAu = limits.addOrbitMinM / AU_M;
   const maxAu = limits.addOrbitMaxM / AU_M;
-  const minE = earthKg === null ? null : limits.addMassMinKg / earthKg;
-  const maxE = earthKg === null ? null : limits.addMassMaxKg / earthKg;
+  const minE = limits.addMassMinKg / earthKg;
+  const maxE = limits.addMassMaxKg / earthKg;
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (earthKg === null || minE === null || maxE === null || !gate.editable) return;
+    if (!gate.editable) return;
     const next: typeof errors = {};
     const au = parseDecimal(orbit);
     const earths = parseDecimal(mass);
     if (au === null || !inRange(au, minAu, maxAu))
       next.orbit = `Enter an orbit radius from ${boundText(minAu, "min")} to ${boundText(maxAu, "max")} AU.`;
     if (earths === null || !inRange(earths, minE, maxE))
-      next.mass = `Enter a mass from ${boundText(minE, "min")} to ${boundText(maxE, "max")} Earth masses.`;
+      next.mass = `Enter a mass from ${boundText(minE, "min")} to ${earthMassesText(boundText(maxE, "max"))}.`;
     setErrors(next);
     if (au === null || earths === null || next.orbit || next.mass) {
       announce(`Not applied. ${[next.orbit, next.mass].filter(Boolean).join(" ")}`);
@@ -368,7 +383,7 @@ export function NovaPanel({
           epoch
             ? "around the Sun in the reference plane, not from observations"
             : "at a synthetic phase"
-        }. Its radius follows Earth's bulk density. This lab keeps to one added planet so every run stays small enough to compare.`}
+        }. Its radius follows Earth's bulk density. This panel adds one Nova to a system of catalog bodies; for more bodies, or in a system made with Build, use the Build panel.`}
       </p>
       {hasNova ? (
         <>
@@ -377,10 +392,10 @@ export function NovaPanel({
             Select Nova
           </button>
         </>
-      ) : earthKg === null ? (
+      ) : built ? (
         <p className="hint gate">
-          Adding Nova is unavailable: its mass is entered in Earth masses, and Earth is not in this
-          run. Reset to the starting system to bring Earth back.
+          Nova can't be added here: this system has bodies added with Build. Use the Build panel to
+          add more planets, moons or small bodies.
         </p>
       ) : (
         <form className="edit-form" noValidate onSubmit={submit}>
@@ -404,8 +419,7 @@ export function NovaPanel({
             {errors.orbit}
           </p>
           <label htmlFor={`${uid}-mass`} className="field-label">
-            Mass in Earth masses, from {boundText(minE ?? Number.NaN, "min")} to{" "}
-            {boundText(maxE ?? Number.NaN, "max")}
+            Mass in Earth masses, from {boundText(minE, "min")} to {boundText(maxE, "max")}
           </label>
           <StableInput
             ref={massInput}

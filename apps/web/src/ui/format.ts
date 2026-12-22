@@ -279,3 +279,169 @@ export function rateLimitText(
   }
   return `limited by computing speed (${bodies.length} bodies at ${stepText(stepS)} steps)`;
 }
+
+// ---------- TASK-0101 readout identity (WALKTHROUGH-0100 H1, H2, M7, L5) ----------
+
+/** Newtonian constant of gravitation (CODATA 2018), the value the engine uses. */
+const G_SI = 6.6743e-11;
+/**
+ * Earth-mass unit M⊕ = GM⊕ / G with the engine's catalog GM⊕ (JPL DE440), so a catalog Earth is
+ * exactly 1 and the unit needs no body named "Earth". About 5.9722 × 10²⁴ kg. Same value as
+ * `earth_mass_kg()` in crates/simulation-wasm/src/lab.rs.
+ */
+export const EARTH_MASS_KG = 3.986_004_355_07e14 / G_SI;
+/** Solar-mass unit M☉ = GM☉ / G (DE440 GM☉), bit-identical to astro_models::SOLAR_MASS_KG. */
+export const SOLAR_MASS_KG = 1.327_124_400_412_794_2e20 / G_SI;
+
+export const isStarLike = (b: Body) => b.kind === "star" || b.kind === "blackHole";
+
+/** Nova, the planet the "Add a planet" panel adds: generated, with no template or star kind. */
+export const isNova = (b: Body) => b.generated && b.originId === null;
+
+/** "1 Earth mass" but "1.000 Earth masses" and "2 Earth masses" (L5). */
+export function earthMassesText(text: string): string {
+  return `${text} ${text === "1" ? "Earth mass" : "Earth masses"}`;
+}
+
+/** A body's mass in the unit that suits it: M☉ for stars and black holes, M⊕ otherwise. */
+export function relativeMass(b: Body): { value: number; symbol: "M☉" | "M⊕"; words: string } {
+  return isStarLike(b)
+    ? { value: b.massKg / SOLAR_MASS_KG, symbol: "M☉", words: "solar masses" }
+    : { value: b.massKg / EARTH_MASS_KG, symbol: "M⊕", words: "Earth masses" };
+}
+
+/**
+ * The body that distances are measured from: the top of `bodies[index]`'s host chain (wasm-v1.5
+ * Hill-sphere hosts), so a moon is measured from the star its planet orbits, as from the Sun.
+ * Null when the body has no host. A cycle stops at the last new host.
+ */
+export function referenceBody(bodies: readonly Body[], index: number): Body | null {
+  let at = bodies[index]?.derived.host ?? null;
+  const seen = new Set([index]);
+  while (at !== null) {
+    const host = bodies[at];
+    if (!host) return null;
+    const up = host.derived.host;
+    if (up === null || seen.has(up)) return host;
+    seen.add(at);
+    at = up;
+  }
+  return null;
+}
+
+/** "the Sun", else the body's own name ("Sun (black hole)", "Star 1"). */
+export const referenceName = (b: Body) => (b.name === "Sun" ? "the Sun" : b.name);
+
+/** Builder templates 0–17 (wasm-v1.3 `TEMPLATES`); 0–9 carry the catalog body's radius. */
+const CATALOG_TEMPLATES = [
+  "Mercury",
+  "Venus",
+  "Earth",
+  "Mars",
+  "Jupiter",
+  "Saturn",
+  "Uranus",
+  "Neptune",
+  "Moon",
+  "Pluto",
+];
+/** Archetypes 10–17: name and measured representative (docs/DATA_SOURCES.md, Builder). */
+const ARCHETYPES: Record<number, readonly [string, string]> = {
+  10: ["Super-Earth", "Kepler-10 b"],
+  11: ["Mini-Neptune", "GJ 1214 b"],
+  12: ["Hot Jupiter", "HD 209458 b"],
+  13: ["Ice giant", "GJ 436 b"],
+  14: ["Ocean world", "LHS 1140 b"],
+  15: ["Rocky world", "Mars"],
+  16: ["Asteroid", "1 Ceres"],
+  17: ["Comet", "1P/Halley's nucleus"],
+};
+/** wasm-v1.3 star kind 4, the present-day Sun with observed (IAU nominal) values. */
+const PRESENT_SUN_KIND = 4;
+
+export type Source = { tag: string; text: string };
+
+/** Where a body's radius comes from, by its origin (H1): Nova's text is for Nova alone. */
+export function radiusSource(b: Body): Source {
+  if (b.kind === "blackHole")
+    return {
+      tag: "Approximation",
+      text: "Schwarzschild radius 2GM/c², used only as the contact radius. It changes with the mass.",
+    };
+  if (isNova(b))
+    return { tag: "Generated", text: "From Earth's bulk density, so it changes with Nova's mass." };
+  if (!b.generated)
+    return { tag: "Measured (JPL/NASA)", text: "Fixed. Mass edits do not change it." };
+  const id = b.originId ?? -1;
+  if (b.kind === "star") {
+    if (id === PRESENT_SUN_KIND)
+      return {
+        tag: "Observed",
+        text: "The present-day Sun's radius (IAU 2015 nominal). Fixed: mass edits do not change it.",
+      };
+    return b.stellarProvenance === "evolved"
+      ? {
+          tag: "Evolved (Hurley et al. 2000)",
+          text: "From the main-sequence model at this mass and age, so it changes with both.",
+        }
+      : {
+          tag: "Zero-age fit (Tout et al. 1996)",
+          text: "From the zero-age main-sequence fit at this mass, so it changes with the mass.",
+        };
+  }
+  const catalog = CATALOG_TEMPLATES[id];
+  if (catalog)
+    return {
+      tag: "Measured (JPL/NASA)",
+      text: `${catalog}'s catalog radius, kept by the ${catalog} template. Fixed: mass edits do not change it.`,
+    };
+  const archetype = ARCHETYPES[id];
+  if (archetype) {
+    const rule =
+      id >= 16
+        ? "at constant density"
+        : "by the Chen & Kipping (2017) mass-radius power law for its class";
+    return {
+      tag: "Template, scaled with mass",
+      text: `${archetype[0]} template: the measured radius of ${archetype[1]}, scaled ${rule}.`,
+    };
+  }
+  return { tag: "Generated", text: "Set by the body's template." };
+}
+
+/** Where a body's starting distance comes from (H1). */
+export function orbitSource(b: Body, epoch: boolean): string {
+  if (isNova(b)) return "Chosen when Nova was added, on an idealized circular orbit.";
+  if (b.generated) return "Set when this body was added with Build: its distance from its host.";
+  return epoch
+    ? "At the epoch, from JPL Horizons state vectors."
+    : "Catalog semi-major axis, used as a circular orbit.";
+}
+
+/**
+ * Merges seen in the run so far, from consecutive snapshots (M7). A merge is the only way a run
+ * loses a body while its clock moves forward: every edit restarts at day 0. A clock that goes
+ * back starts a new run with no merges.
+ */
+export type MergeWatch = Readonly<{
+  elapsedS: number;
+  count: number;
+  /** Bodies lost to merges in this run. */
+  merges: number;
+  /** End of the step in which the latest merge was first seen; null before any merge. */
+  lastByS: number | null;
+}>;
+
+export function watchMerges(
+  prev: MergeWatch | null,
+  s: Readonly<{ elapsedS: number; bodies: readonly unknown[] }>,
+): MergeWatch {
+  const count = s.bodies.length;
+  if (!prev || !(s.elapsedS >= prev.elapsedS))
+    return { elapsedS: s.elapsedS, count, merges: 0, lastByS: null };
+  const lost = s.elapsedS > prev.elapsedS ? prev.count - count : 0;
+  return lost > 0
+    ? { elapsedS: s.elapsedS, count, merges: prev.merges + lost, lastByS: s.elapsedS }
+    : { ...prev, elapsedS: s.elapsedS, count };
+}
+// ---------- end TASK-0101 ----------

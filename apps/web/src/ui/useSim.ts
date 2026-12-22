@@ -8,7 +8,7 @@
 //   any later events until a fresh `ready` arrives after Retry (#3).
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import type { Body, RateLimit, Snapshot, Vec3 } from "../model";
-import type { HistoryEntry, Scenario } from "../persistence/scenario";
+import type { ExpectedMerge, HistoryEntry, Scenario } from "../persistence/scenario";
 import { createSimClient } from "../sim/client";
 import type {
   AgeClamped,
@@ -81,11 +81,30 @@ export type Recipe = Readonly<{
   history: readonly HistoryEntry[];
   rev: number;
   /**
-   * TASK-0056 (STATE-M1c #2): a merge happened since the last reset or preset load. A merge
-   * changes the configuration later edits rebuild from, and no scenario edit records it, so the
-   * run cannot be saved until the next reset or preset load (scenario-v2 "Known limits").
+   * TASK-0056 (STATE-M1c #2): a merge happened since the last reset or preset load. Undo and redo
+   * stay off while it is set (scenario-v2 "Undo").
    */
   merged: boolean;
+  /**
+   * TASK-0108 (scenario-v2 "Runs with a collision"): the first merge since the last reset or
+   * preset load. With no edit after it, replaying the log merges again, so the run is saveable
+   * and the save records this merge as its `expectedMerge`.
+   */
+  firstMerge: Merge | null;
+  /**
+   * TASK-0108: an edit was accepted after the first merge. It rebuilt from the merged
+   * configuration, which no edit records, so the run cannot be saved until the next reset or
+   * preset load (STATE-M1c #2, unchanged for this case).
+   */
+  editedAfterMerge: boolean;
+  /**
+   * TASK-0108: the merge a library load's scenario recorded, until the next accepted change, and
+   * how this run compares with it: "pending" until the run reaches its time or merges, then
+   * "matched" (same bodies, same step end), "missing" (the time passed with no merge) or
+   * "differs" (another first merge, or a late one). Null when nothing was recorded.
+   */
+  expected: ExpectedMerge | null;
+  check: MergeCheck | null;
   /**
    * TASK-0085, UI only (never saved): the learner action each `history` entry belongs to, one
    * id per entry. Adjacent entries with the same id (a canvas placement's addBody and setState)
@@ -119,6 +138,7 @@ export type PriorRecipe = Readonly<{
     | { kind: "load"; name: string; scenario: Scenario }
   >;
 }>;
+export type MergeCheck = "pending" | "matched" | "missing" | "differs";
 export type Transport = "play" | "pause" | null;
 
 /** UI only. Empty space has no catalog removal restrictions. */
@@ -184,7 +204,8 @@ type Action =
       steps: readonly number[];
       before: PriorRecipe | null;
     }
-  | { type: "markLoad"; rev: number; before: PriorRecipe };
+  | { type: "markLoad"; rev: number; before: PriorRecipe }
+  | { type: "expectMerge"; rev: number; expected: ExpectedMerge };
 
 export const initialState: SimState = {
   phase: "loading",
@@ -201,7 +222,18 @@ export const initialState: SimState = {
   transport: null,
   completed: null,
   customized: false,
-  recipe: { preset: 0, history: [], rev: 0, merged: false, steps: [], before: null },
+  recipe: {
+    preset: 0,
+    history: [],
+    rev: 0,
+    merged: false,
+    firstMerge: null,
+    editedAfterMerge: false,
+    expected: null,
+    check: null,
+    steps: [],
+    before: null,
+  },
   merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
   rateStatus: IDLE_RATE,
@@ -228,7 +260,7 @@ function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
           before: recipe.before,
           cause: edit.kind === "reset" ? { kind: "reset" } : { kind: "loadPreset", preset },
         };
-    return { preset, history: [], rev, merged: false, steps: [], before };
+    return { ...initialState.recipe, preset, rev, before };
   }
   return edit.record
     ? {
@@ -236,13 +268,116 @@ function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
         history: [...recipe.history, edit.record],
         steps: [...recipe.steps, edit.step ?? -rev],
         rev,
+        // TASK-0108: this edit rebuilt from the merged configuration; a loaded record no longer
+        // describes the run.
+        editedAfterMerge: recipe.editedAfterMerge || recipe.merged,
+        expected: null,
+        check: null,
       }
     : recipe;
 }
 
-/** STATE-M1c #2: why a run with a merge cannot be saved, exported or autosaved. */
+/**
+ * STATE-M1c #2, narrowed by TASK-0108: why a run with an edit after a merge cannot be saved,
+ * exported or autosaved.
+ */
 export const MERGED_REASON =
   "This run includes a collision. A saved recipe can't reproduce it yet; Reset or load a system to save again.";
+
+/** TASK-0108: whether the run can be saved, exported and autosaved as far as merges go. */
+export const mergeAllowsSave = (recipe: Recipe): boolean => !recipe.editedAfterMerge;
+
+/**
+ * TASK-0108: the `expectedMerge` a save of this run records. The run's own first merge when it
+ * had one (an edit after it makes the run unsaveable, so null); before that, a loaded record not
+ * yet contradicted, so re-saving a loaded collision scenario before playing keeps it.
+ */
+export function savedMerge(recipe: Recipe): ExpectedMerge | null {
+  if (recipe.editedAfterMerge) return null;
+  const m = recipe.firstMerge;
+  if (m) return { absorbed: m.absorbed, survivor: m.survivor, timeS: m.timeS };
+  return recipe.check === "pending" ? recipe.expected : null;
+}
+
+/** Same bodies and the same step end (a JSON round trip keeps the f64 exactly). */
+const sameMerge = (m: Merge, e: ExpectedMerge): boolean =>
+  m.absorbed === e.absorbed &&
+  m.survivor === e.survivor &&
+  Math.abs(m.timeS - e.timeS) <= 1e-9 * Math.max(1, Math.abs(e.timeS));
+
+/** Text with each body name kept apart, so the UI can isolate names in <bdi>. */
+export type NamedText = readonly (string | { name: string })[];
+
+/** "the Sun", "Mars": like `bodyName`, with the name itself as a separate part. */
+const who = (name: string): NamedText =>
+  /^(Sun|Moon)\b/.test(name) ? ["the ", { name }] : [{ name }];
+
+/** "by day 1.0", rounded up like `mergeText`; with the step end in s when two days look equal. */
+const byDay = (timeS: number, seconds: boolean): string => {
+  const tenths = Math.ceil((timeS * 10) / SECONDS_PER_DAY - 1e-9);
+  const s = seconds ? ` (step ended at ${timeS.toLocaleString("en-US")} s)` : "";
+  return `by day ${daysText(tenths / 10)}${s}`;
+};
+
+const WHY_DIFFERENT =
+  " The step size depends on the simulation rate and this computer's speed, so a collision can come at a different time, or not at all.";
+
+/** TASK-0108: how this run compares with the loaded scenario's recorded collision, or null. */
+export function mergeCheckParts(recipe: Recipe): NamedText | null {
+  const e = recipe.expected;
+  if (!e || !recipe.check) return null;
+  const m = recipe.firstMerge;
+  switch (recipe.check) {
+    case "pending":
+      return [
+        "This scenario recorded a collision: ",
+        ...who(e.absorbed),
+        " hit ",
+        ...who(e.survivor),
+        ` ${byDay(e.timeS, false)}. Play the run to check that it happens again.`,
+      ];
+    case "matched":
+      return [
+        "The recorded collision happened again: ",
+        ...who(e.absorbed),
+        " hit ",
+        ...who(e.survivor),
+        ` ${byDay(e.timeS, false)}, at the same step end.`,
+      ];
+    case "missing":
+      return [
+        "Not as recorded: this scenario recorded ",
+        ...who(e.absorbed),
+        " hitting ",
+        ...who(e.survivor),
+        ` ${byDay(e.timeS, false)}, but this run has passed that time with no collision.${WHY_DIFFERENT}`,
+      ];
+    case "differs": {
+      if (!m) return null;
+      const seconds = byDay(m.timeS, false) === byDay(e.timeS, false) && m.timeS !== e.timeS;
+      return [
+        "Not as recorded: this scenario recorded ",
+        ...who(e.absorbed),
+        " hitting ",
+        ...who(e.survivor),
+        ` ${byDay(e.timeS, seconds)}, but in this run `,
+        ...who(m.absorbed),
+        " hit ",
+        ...who(m.survivor),
+        ` ${byDay(m.timeS, seconds)}.${WHY_DIFFERENT}`,
+      ];
+    }
+  }
+}
+
+export const namedText = (parts: NamedText): string =>
+  parts.map((p) => (typeof p === "string" ? p : p.name)).join("");
+
+/** TASK-0108: `mergeCheckParts` as plain text (announcements, tests). */
+export function mergeCheckText(recipe: Recipe): string | null {
+  const parts = mergeCheckParts(recipe);
+  return parts ? namedText(parts) : null;
+}
 
 /** The recipe edits the log holds: entries after its latest preset load or reset. */
 export function recipeEditCount(recipe: Recipe): number {
@@ -421,20 +556,41 @@ function onSnapshot(state: SimState, e: Extract<WorkerEvent, { type: "snapshot" 
     (state.transport === "play" && e.running) || (state.transport === "pause" && !e.running);
   // TASK-0047: a shortfall is announced once when it starts, changes reason or ends.
   const shortfall = rateStatusText(state.rateStatus, next.rateStatus, e.snapshot, e.rate);
+  const said =
+    state.transport === "pause" && !e.running
+      ? `Paused at day ${days}.`
+      : state.transport === "play" && e.running
+        ? // HCI-M1b N12: a rate chosen while Play was pending is the one in effect.
+          `Running at ${rateText(next.pendingRate ?? e.rate)}.`
+        : shortfall;
+  // TASK-0108: the run passed the recorded collision's step end without merging. A merge in that
+  // step would have arrived first (worker-v1.3 sends `merged` before its snapshot).
+  const r = state.recipe;
+  const missed =
+    r.check === "pending" && r.expected !== null && e.snapshot.elapsedS >= r.expected.timeS;
+  const recipe: Recipe = missed ? { ...r, check: "missing" } : r;
+  const checkText = missed ? mergeCheckText(recipe) : null;
+  const text = [said, checkText].filter(Boolean).join(" ");
   return {
     ...next,
     phase,
     transport: settled ? null : state.transport,
-    announcement:
-      state.transport === "pause" && !e.running
-        ? announce(state, `Paused at day ${days}.`)
-        : state.transport === "play" && e.running
-          ? // HCI-M1b N12: a rate chosen while Play was pending is the one in effect.
-            announce(state, `Running at ${rateText(next.pendingRate ?? e.rate)}.`)
-          : shortfall
-            ? announce(state, shortfall)
-            : state.announcement,
+    recipe,
+    announcement: text ? announce(state, text) : state.announcement,
   };
+}
+
+/** TASK-0108: the log after a merge event whose first merge is `first`. */
+function withMerge(recipe: Recipe, first: Merge): Recipe {
+  if (recipe.firstMerge) return recipe.merged ? recipe : { ...recipe, merged: true };
+  const { expected, check } = recipe;
+  const compared =
+    expected && (check === "pending" || check === "missing")
+      ? check === "pending" && sameMerge(first, expected)
+        ? "matched"
+        : "differs"
+      : check;
+  return { ...recipe, merged: true, firstMerge: first, check: compared };
 }
 
 function onEvent(state: SimState, e: WorkerEvent): SimState {
@@ -491,11 +647,14 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
       // after dismissal or an edit clears the notices.
       let anchorName = state.anchorName;
       for (const m of e.merges) if (m.absorbed === anchorName) anchorName = m.survivor;
+      const recipe = withMerge(state.recipe, e.merges[0] as Merge);
+      const checkText = recipe.check !== state.recipe.check ? mergeCheckText(recipe) : null;
       return {
         ...state,
         anchorName,
-        // The merged configuration is what later edits rebuild from; no edit can record it.
-        recipe: state.recipe.merged ? state.recipe : { ...state.recipe, merged: true },
+        // TASK-0108: later edits rebuild from the merged configuration; until one does, replaying
+        // the log merges again (scenario-v2 "Runs with a collision").
+        recipe,
         merges: {
           list: [...state.merges.list, ...e.merges],
           latest: e.merges,
@@ -506,6 +665,7 @@ function onEvent(state: SimState, e: WorkerEvent): SimState {
           [
             ...e.merges.map(mergeText),
             ...(e.ageClamped ? [ageClampedText(e.ageClamped, "The merged star")] : []),
+            ...(checkText ? [checkText] : []),
           ].join(" "),
         ),
       };
@@ -564,6 +724,12 @@ export function reducer(state: SimState, action: Action): SimState {
       if (cause.kind !== "load") return state;
       if (r.rev !== action.rev || r.history.length !== cause.scenario.edits.length) return state;
       return { ...state, recipe: { ...r, before: action.before } };
+    }
+    case "expectMerge": {
+      // TASK-0108: a loaded scenario's recorded collision, for the run its replay left at `rev`.
+      const r = state.recipe;
+      if (r.rev !== action.rev || r.firstMerge) return state;
+      return { ...state, recipe: { ...r, expected: action.expected, check: "pending" } };
     }
   }
 }
@@ -869,6 +1035,14 @@ export function useSim() {
       };
       dispatch({ type: "markLoad", rev, before });
     }, []),
+    /**
+     * TASK-0108: checks the run a library load's replay left at `rev` against the collision its
+     * scenario recorded (scenario-v2 "Runs with a collision").
+     */
+    expectMerge: useCallback(
+      (rev: number, expected: ExpectedMerge) => dispatch({ type: "expectMerge", rev, expected }),
+      [],
+    ),
     /** Whether the last transport command sent was Play (read synchronously, TASK-0079). */
     playSent: useCallback(() => lastTransport.current === "play", []),
     /** The newest snapshot received, read synchronously (not a render value). */

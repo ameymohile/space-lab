@@ -320,7 +320,7 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     }
   });
 
-  await step("TASK-0069 H2: Retry preserves the pre-collision slot until an edit", async () => {
+  await step("TASK-0069 H2: Retry preserves the autosave slot until an edit", async () => {
     const stars = [0, 3e9].map((x) => ({
       type: "addStar",
       kind: 0,
@@ -332,12 +332,21 @@ export async function runReviewAppFixTests({ browser, url, step }) {
     ]);
     try {
       await button(page, "Load Pair").click();
-      const saved = await waitForSaved(page, 2);
+      await waitForSaved(page, 2);
       await page.locator("#play-button").click();
       await page
         .locator(".library")
         .getByText(/This run includes a collision/)
         .waitFor();
+      // TASK-0108: a collision with no later edit is saveable, so autosave records it once; the
+      // slot Retry must preserve is that save.
+      let saved = null;
+      for (let i = 0; i < 50 && !saved; i++) {
+        const row = await autosaveRow(page);
+        if (row?.scenario.expectedMerge) saved = row.scenario;
+        else await page.waitForTimeout(100);
+      }
+      assert(saved?.edits.length === 2, "the collision was not autosaved");
       await page.evaluate(() => window.failWorker());
       await button(page, /^Retry$/).click();
       await page.locator("#play-button:enabled").waitFor();

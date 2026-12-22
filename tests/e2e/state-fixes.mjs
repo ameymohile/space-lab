@@ -19,7 +19,9 @@ if (!existsSync(wasmPath)) {
 }
 const wasm = readFileSync(wasmPath);
 const { createRuntime } = await import("../../apps/web/src/sim/worker.ts");
-const { reducer, initialState, MERGED_REASON } = await import("../../apps/web/src/ui/useSim.ts");
+const { reducer, initialState, MERGED_REASON, savedMerge, mergeCheckText } = await import(
+  "../../apps/web/src/ui/useSim.ts"
+);
 const { recipeFromHistory, parseScenario } = await import(
   "../../apps/web/src/persistence/scenario.ts"
 );
@@ -172,6 +174,9 @@ async function boot() {
     sim,
     tick,
     flush,
+    dispatch: (action) => {
+      state = reducer(state, action);
+    },
     get state() {
       return state;
     },
@@ -593,4 +598,147 @@ test("TASK-0103 M2: the unbound announcement fires once per body per run, never 
   a = flow.unboundAnnouncement(a.known, bound, 0);
   a = flow.unboundAnnouncement(a.known, free, 3);
   assert.match(a.text ?? "", /^Earth 1 is no longer bound/);
+});
+
+// ---------- TASK-0108 (WALKTHROUGH-0100 M8): saving a run that contains a collision ----------
+
+/** Builds two stars that fall together in Empty space, plus an Earth, in `h`. */
+async function buildCollision(h) {
+  const star = h.state.starKinds[0];
+  const earth = h.state.templates.find((t) => t.id === 2);
+  assert.ok((await h.sim.loadPreset(preset(h, "Empty space"))).ok);
+  assert.ok((await h.sim.addStar(star, [0, 0, 0], [0, 0, 0])).ok);
+  assert.ok((await h.sim.addStar(star, [3e9, 0, 0], [0, 0, 0])).ok);
+  assert.ok((await h.sim.addBody(earth, 0, 1.5e11, null)).ok);
+}
+
+/** Plays until the first merge (or 400 ticks), then pauses. */
+async function playToMerge(h) {
+  h.sim.play();
+  await h.flush();
+  for (let i = 0; i < 400 && h.state.merges.list.length === 0; i++) await h.tick(10);
+  // What the merge event announced, before Pause replaces it.
+  h.said = h.state.announcement.text;
+  h.sim.pause();
+  await h.flush();
+  assert.ok(h.state.merges.list.length > 0, "the two stars did not merge");
+  return h.state.merges.list[0];
+}
+
+test("TASK-0108 engine: a collision with no later edit saves; replays merge at the same step end", async () => {
+  const h = await boot();
+  await buildCollision(h);
+  const first = await playToMerge(h);
+  // Saveable: no edit after the merge. The recipe records the merge it expects.
+  assert.equal(h.state.recipe.merged, true, "undo stays off after a merge");
+  assert.equal(h.state.recipe.editedAfterMerge, false);
+  const expected = savedMerge(h.state.recipe);
+  assert.deepEqual(expected, {
+    absorbed: first.absorbed,
+    survivor: first.survivor,
+    timeS: first.timeS,
+  });
+  const built = recipeFromHistory(
+    {
+      name: "Collision",
+      createdAt: "2026-12-22T00:00:00.000Z",
+      appVersion: "t",
+      preset: h.state.recipe.preset,
+      expectedMerge: expected,
+    },
+    h.state.recipe.history,
+  );
+  assert.ok(built.ok, built.message);
+  const saved = parseScenario(JSON.parse(JSON.stringify(built.value)));
+  assert.ok(saved.ok, saved.message);
+  // Determinism: two fresh replays of the saved recipe merge at the identical step-end time.
+  const times = [];
+  for (let run = 0; run < 2; run++) {
+    const r = await boot();
+    const out = await r.replayInto(saved.value);
+    assert.ok(out.ok, out.message);
+    r.dispatch({
+      type: "expectMerge",
+      rev: r.state.recipe.rev,
+      expected: saved.value.expectedMerge,
+    });
+    assert.equal(r.state.recipe.check, "pending");
+    assert.match(mergeCheckText(r.state.recipe), /recorded a collision/);
+    const again = await playToMerge(r);
+    times.push(again.timeS);
+    assert.deepEqual([again.absorbed, again.survivor], [first.absorbed, first.survivor]);
+    assert.equal(r.state.recipe.check, "matched", mergeCheckText(r.state.recipe));
+    assert.match(mergeCheckText(r.state.recipe), /happened again/);
+    assert.match(r.said, /merged into it\. The recorded collision happened again/, "announced");
+  }
+  assert.equal(times[0], first.timeS);
+  assert.equal(times[1], first.timeS);
+  // An edit after the merge rebuilds from the merged configuration: no longer saveable.
+  const earth = h.state.templates.find((t) => t.id === 2);
+  assert.ok((await h.sim.addBody(earth, 0, 3e11, null)).ok);
+  assert.equal(h.state.recipe.editedAfterMerge, true);
+  assert.equal(savedMerge(h.state.recipe), null);
+  assert.ok((await h.sim.reset()).ok);
+  assert.deepEqual([h.state.recipe.merged, h.state.recipe.editedAfterMerge], [false, false]);
+});
+
+test("TASK-0108 engine: a recorded collision that does not happen is reported, never silent", async () => {
+  const h = await boot();
+  await buildCollision(h);
+  const first = await playToMerge(h);
+  const r = await boot();
+  const built = recipeFromHistory(
+    { name: "Early", createdAt: "2026-12-22T00:00:00.000Z", appVersion: "t", preset: 2 },
+    h.state.recipe.history,
+  );
+  assert.ok((await r.replayInto(built.value)).ok);
+  // Recorded one step before the real merge: the run passes that time without it.
+  const early = { ...savedMerge(h.state.recipe), timeS: first.timeS - 3600 };
+  r.dispatch({ type: "expectMerge", rev: r.state.recipe.rev, expected: early });
+  // A stale revision (the run changed since the load) is ignored.
+  r.dispatch({ type: "expectMerge", rev: r.state.recipe.rev - 1, expected: first });
+  await playToMerge(r);
+  assert.equal(r.state.recipe.check, "differs");
+  assert.match(mergeCheckText(r.state.recipe), /^Not as recorded/);
+  // The recorded merge (not yet contradicted) is what a re-save keeps; the actual one wins after.
+  assert.equal(savedMerge(r.state.recipe).timeS, first.timeS);
+});
+
+test("TASK-0108 reducer: pending, missing, late and different collisions", () => {
+  const snap = (elapsedS) => ({
+    type: "event",
+    event: {
+      type: "snapshot",
+      snapshot: { preset: 2, bodies: [], elapsedS },
+      running: true,
+      rate: 5,
+    },
+  });
+  const expected = { absorbed: "Star 2", survivor: "Star 1", timeS: 86_400 };
+  let s = reducer(initialState, snap(0));
+  s = reducer(s, { type: "expectMerge", rev: s.recipe.rev, expected });
+  assert.equal(s.recipe.check, "pending");
+  assert.deepEqual(savedMerge(s.recipe), expected, "a re-save before playing keeps the record");
+  s = reducer(s, snap(43_200));
+  assert.equal(s.recipe.check, "pending");
+  s = reducer(s, snap(86_400));
+  assert.equal(s.recipe.check, "missing");
+  assert.match(s.announcement.text, /^Not as recorded.*no collision/);
+  assert.match(mergeCheckText(s.recipe), /Star 2 hitting Star 1 by day 1\.0/);
+  assert.equal(savedMerge(s.recipe), null, "a contradicted record is not saved again");
+  const late = { survivor: "Star 1", absorbed: "Star 2", timeS: 90_000 };
+  s = reducer(s, { type: "event", event: { type: "merged", merges: [late] } });
+  assert.equal(s.recipe.check, "differs");
+  assert.match(s.announcement.text, /Not as recorded/);
+  assert.deepEqual(savedMerge(s.recipe), { absorbed: "Star 2", survivor: "Star 1", timeS: 90_000 });
+  // A different pair at the recorded time also differs.
+  let t = reducer(reducer(initialState, snap(0)), { type: "expectMerge", rev: 0, expected });
+  t = reducer(t, {
+    type: "event",
+    event: { type: "merged", merges: [{ survivor: "Star 2", absorbed: "Star 1", timeS: 86_400 }] },
+  });
+  assert.equal(t.recipe.check, "differs");
+  // No expectation: a merge is recorded but nothing is checked.
+  const u = reducer(initialState, { type: "event", event: { type: "merged", merges: [late] } });
+  assert.deepEqual([u.recipe.check, mergeCheckText(u.recipe)], [null, null]);
 });

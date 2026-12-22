@@ -32,7 +32,15 @@ import {
 } from "../persistence/store";
 import { ConfirmDialog, StableInput } from "./bits";
 import { describeEdit, type ReplayOutcome, replay, replayOps, replaySteps } from "./replay";
-import { MERGED_REASON, type Recipe, recipeEditCount, type Sim } from "./useSim";
+import {
+  MERGED_REASON,
+  mergeAllowsSave,
+  mergeCheckParts,
+  type Recipe,
+  recipeEditCount,
+  type Sim,
+  savedMerge,
+} from "./useSim";
 
 export const LIBRARY_HEADING_ID = "library-heading";
 const STATUS_ID = "library-status";
@@ -96,13 +104,16 @@ const messageText = (message: Message): string =>
  */
 export function markLoad(sim: Sim, prior: Recipe, scenario: Scenario, outcome: ReplayOutcome) {
   if (!outcome.ok && outcome.applied === 0) return;
-  // A partial load applied no view, so Redo of it applies none either (TASK-0105).
-  const { view: _view, ...withoutView } = scenario;
+  // A partial load applied no view, so Redo of it applies none either (TASK-0105). Nor does it
+  // build the run its recorded collision describes (TASK-0108).
+  const { view: _view, expectedMerge: _merge, ...withoutView } = scenario;
   const applied = outcome.ok
     ? scenario
     : { ...withoutView, edits: scenario.edits.slice(0, outcome.applied - 1) };
   const rev = prior.rev + (outcome.ok ? outcome.steps : outcome.applied);
   sim.markLoad(prior, rev, scenario.name, applied);
+  // TASK-0108: once the run plays, check the collision the scenario recorded.
+  if (outcome.ok && scenario.expectedMerge) sim.expectMerge(rev, scenario.expectedMerge);
 }
 
 /** A status sentence with each name in <bdi> (scenario-v1 displayed-name safety). */
@@ -156,7 +167,8 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export function summary(scenario: Scenario, presetName: (id: number) => string): string {
   const changes = scenario.edits.map(describeEdit);
   const head = `${presetName(scenario.preset)}, ${plural(changes.length, "change")}`;
-  return changes.length ? `${head}: ${changes.join(", ")}` : head;
+  const text = changes.length ? `${head}: ${changes.join(", ")}` : head;
+  return scenario.expectedMerge ? `${text}; records a collision` : text;
 }
 
 /** State and actions shared by the Library panel and the restore banner. */
@@ -282,7 +294,7 @@ export function useLibrary(deps: LibraryDeps) {
   const current = useCallback(
     (name: string): { ok: true; value: Scenario } | { ok: false; message: string } => {
       const { recipe: r } = depsRef.current.sim.state;
-      if (r.merged) return { ok: false, message: MERGED_REASON };
+      if (!mergeAllowsSave(r)) return { ok: false, message: MERGED_REASON };
       if (recipeEditCount(r) > MAX_EDITS) {
         return {
           ok: false,
@@ -293,6 +305,8 @@ export function useLibrary(deps: LibraryDeps) {
       const bodies = depsRef.current.sim.latestSnapshot()?.bodies ?? [];
       if (view.selected && !bodies.some((b) => b.name === view.selected)) delete view.selected;
       // TASK-0038: the edit log (builder edits, star ages, preset loads) becomes a v2 recipe.
+      // TASK-0108: with the collision a load should see again, if the run has one.
+      const expectedMerge = savedMerge(r);
       return recipeFromHistory(
         {
           name,
@@ -300,6 +314,7 @@ export function useLibrary(deps: LibraryDeps) {
           appVersion: APP_VERSION,
           preset: r.preset,
           view,
+          ...(expectedMerge ? { expectedMerge } : {}),
         },
         r.history,
       );
@@ -309,6 +324,9 @@ export function useLibrary(deps: LibraryDeps) {
 
   // Autosave after each successful edit (recipe.rev), never during a replay (saved at its end),
   // and never before the first edit, so startup cannot overwrite the session it offers back.
+  // TASK-0108: a merge (or a check that contradicts a loaded record) changes what `current`
+  // saves at the same revision; the hold rules below still apply to it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: firstMerge and check change the saved recipe
   useEffect(() => {
     if (recipe.rev === 0) {
       // Retry starts a new revision sequence. A failed replay held the old engine's revision.
@@ -316,7 +334,7 @@ export function useLibrary(deps: LibraryDeps) {
       if (autosaveOffRef.current?.kind === "recipe") setAutosaveOff(null);
       return;
     }
-    if (replaying || recipe.merged) return;
+    if (replaying || recipe.editedAfterMerge) return;
     if (autosaveHeld.current === "failed") autosaveHeld.current = recipe.rev;
     if (autosaveHeld.current === recipe.rev) return;
     autosaveHeld.current = null;
@@ -349,7 +367,17 @@ export function useLibrary(deps: LibraryDeps) {
     return () => {
       stale = true;
     };
-  }, [recipe.rev, recipe.merged, replaying, storeOk, checkedStore, current, store]);
+  }, [
+    recipe.rev,
+    recipe.editedAfterMerge,
+    recipe.firstMerge,
+    recipe.check,
+    replaying,
+    storeOk,
+    checkedStore,
+    current,
+    store,
+  ]);
 
   /**
    * Replays a recipe through the worker with the library's replay state: autosave waits for the
@@ -390,7 +418,10 @@ export function useLibrary(deps: LibraryDeps) {
       markLoad(depsRef.current.sim, prior, scenario, outcome);
       if (outcome.ok) {
         if (scenario.view) depsRef.current.applyView(scenario.view);
-        say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.`, false, true);
+        const check = scenario.expectedMerge
+          ? " It recorded a collision; play the run to check that it happens again."
+          : "";
+        say(named`Loaded “${scenario.name}”. Run restarted at day 0, paused.${check}`, false, true);
       } else {
         // The engine's "The run is unchanged." describes the refused step only; with earlier
         // steps applied the run has changed, so say what the run holds instead.
@@ -603,8 +634,12 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const storeOk = lib.storeState?.ok === true;
   const loadBlocked = !deps.canLoad || lib.replaying;
   const loadWhy = lib.replaying ? "A scenario is loading." : deps.loadReason;
-  // STATE-M1c #2: a run with a merge cannot be saved or exported until a reset or preset load.
-  const mergedWhy = deps.sim.state.recipe.merged ? MERGED_REASON : null;
+  // STATE-M1c #2, TASK-0108: a run with an edit after a merge cannot be saved or exported until
+  // a reset or preset load. With no edit after it, the save records the merge.
+  const { recipe } = deps.sim.state;
+  const mergedWhy = mergeAllowsSave(recipe) ? null : MERGED_REASON;
+  const mergeSaveable = recipe.merged && mergedWhy === null;
+  const mergeCheck = mergeCheckParts(recipe);
   // CLAUDE-0093 L3: after a load, Undo replays the replaced edits (TASK-0085), except after a
   // collision, which replay cannot reproduce. Elapsed time never comes back.
   const undoBringsBack = deps.sim.state.recipe.history.length > 0 && !deps.sim.state.recipe.merged;
@@ -761,6 +796,12 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
             {mergedWhy} Autosave is off until then.
           </p>
         )}
+        {mergeSaveable && (
+          <p className="hint">
+            This run includes a collision. Saving records it, and loading the save checks that it
+            happens again. A change to the run now makes it unsaveable until Reset.
+          </p>
+        )}
         {lib.autosaveOff && !mergedWhy && storeOk && (
           <div className="hint gate lib-autosave-off" id={`${uid}-autosave-off`}>
             {lib.autosaveOff.kind === "unreadable" ? (
@@ -798,6 +839,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
           <progress id={`${uid}-progress`} max={progress.steps} value={progress.step} />
         </div>
       )}
+      {mergeCheck && <p className="hint lib-merge-check">{renderMessage(mergeCheck)}</p>}
       <p
         id={STATUS_ID}
         className={lib.status?.error ? "field-error lib-status" : "hint lib-status"}

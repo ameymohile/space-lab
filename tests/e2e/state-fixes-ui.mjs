@@ -28,6 +28,7 @@ const NO_IDB = () => {
   });
 };
 
+const SAVEABLE = /This run includes a collision\. Saving records it/;
 const MERGED =
   /This run includes a collision\. A saved recipe can't reproduce it yet; Reset or load a system to save again\./;
 
@@ -132,34 +133,82 @@ export async function runStateFixTests({ browser, url, step }) {
     }
   });
 
-  await step("state #2: a merge disables Save, Export and autosave until Reset", async () => {
+  // TASK-0108 (WALKTHROUGH-0100 M8) replaced the STATE-M1c #2 rule: a merge with no later edit
+  // is saveable (replay merges again); an edit after the merge is not, until Reset.
+  await step(
+    "state #2: a collision run saves with its merge; an edit after it does not",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        const save = button(page, "Save current experiment");
+        const exportButton = button(page, "Export current as JSON");
+        await page.evaluate(() =>
+          window.__deliver({
+            type: "merged",
+            merges: [{ survivor: "Earth", absorbed: "Mars", timeS: 86_400 }],
+          }),
+        );
+        await page.locator(".library").getByText(SAVEABLE).waitFor();
+        assert(await save.isEnabled(), "Save disabled after a merge with no later edit");
+        assert(await exportButton.isEnabled(), "Export disabled after a merge with no later edit");
+        assert((await page.locator(".library").getByText(MERGED).count()) === 0, "merged reason");
+        const value = await exported(page);
+        const want = JSON.stringify({ absorbed: "Mars", survivor: "Earth", timeS: 86_400 });
+        assert(JSON.stringify(value.expectedMerge) === want, JSON.stringify(value.expectedMerge));
+        // A later edit rebuilds from the merged configuration: not saveable until Reset.
+        await removeBody(page, "Venus");
+        await page.locator(".library").getByText(MERGED).waitFor();
+        assert(await save.isDisabled(), "Save enabled after an edit on a merged run");
+        assert(await exportButton.isDisabled(), "Export enabled after an edit on a merged run");
+        const why = await save.evaluate(
+          (el) =>
+            document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+        );
+        assert(MERGED.test(why), `Save is not described by the reason: ${why}`);
+        await button(page, "Reset to the starting system…").first().click();
+        await button(page, "Reset and restart").click();
+        await waitLive(page, /Starting system restored/);
+        assert(await save.isEnabled(), "Save still disabled after Reset");
+        assert(await exportButton.isEnabled(), "Export still disabled after Reset");
+        assert((await page.locator(".library").getByText(MERGED).count()) === 0, "reason left");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step("TASK-0108: loading a recorded collision checks it and says how it went", async () => {
     const { context, page, errors } = await open();
     try {
-      const save = button(page, "Save current experiment");
-      const exportButton = button(page, "Export current as JSON");
+      const check = page.locator(".library .lib-merge-check");
+      const load = async (name, timeS) => {
+        await importText(page, {
+          ...recipe(name, 0, []),
+          expectedMerge: { absorbed: "Mars", survivor: "Earth", timeS },
+        });
+        // A run at day 0 with no changes loads without asking first.
+        await button(page, `Load ${name}`).click();
+        await waitStatus(page, new RegExp(`Loaded “${name}”`));
+      };
+      await load("Recorded", 86_400);
+      await check.getByText(/recorded a collision: Mars hit Earth by day 1\.0/).waitFor();
+      assert((await check.locator("bdi").count()) === 2, "names are not isolated in <bdi>");
+      // The engine reports the same merge: as recorded.
       await page.evaluate(() =>
         window.__deliver({
           type: "merged",
           merges: [{ survivor: "Earth", absorbed: "Mars", timeS: 86_400 }],
         }),
       );
-      await page.locator(".library").getByText(MERGED).waitFor();
-      assert(await save.isDisabled(), "Save enabled after a merge");
-      assert(await exportButton.isDisabled(), "Export enabled after a merge");
-      const why = await save.evaluate(
-        (el) =>
-          document.getElementById(el.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
-      );
-      assert(MERGED.test(why), `Save is not described by the reason: ${why}`);
-      // A later edit keeps the mark; Reset clears it.
-      await removeBody(page, "Venus");
-      assert(await save.isDisabled(), "Save enabled after an edit on a merged run");
-      await button(page, "Reset to the starting system…").first().click();
-      await button(page, "Reset and restart").click();
-      await waitLive(page, /Starting system restored/);
-      assert(await save.isEnabled(), "Save still disabled after Reset");
-      assert(await exportButton.isEnabled(), "Export still disabled after Reset");
-      assert((await page.locator(".library").getByText(MERGED).count()) === 0, "reason left");
+      await check.getByText(/happened again/).waitFor();
+      await waitLive(page, /happened again/);
+      // The real run passes day 1 with no collision: said plainly.
+      await load("Missing", 86_400);
+      await check.getByText(/recorded a collision/).waitFor();
+      await page.locator("#play-button").click();
+      await check.getByText(/Not as recorded.*no collision/).waitFor({ timeout: 15_000 });
+      await waitLive(page, /Not as recorded/);
       assert(errors.length === 0, errors.join(" | "));
     } finally {
       await context.close();

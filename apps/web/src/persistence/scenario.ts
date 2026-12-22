@@ -39,6 +39,13 @@ export type ScenarioView = {
   overlays?: ScenarioOverlays;
 };
 
+/**
+ * TASK-0108 (scenario-v2 "Runs with a collision"): the first merge the recipe's run is expected
+ * to have once it plays, as the engine reported it. `timeS` is the end of the step in which the
+ * bodies touched, in s since day 0. Metadata only: replay never sends it to the engine.
+ */
+export type ExpectedMerge = { absorbed: string; survivor: string; timeS: number };
+
 export type Scenario = {
   schema: typeof SCENARIO_SCHEMA;
   version: typeof SCENARIO_VERSION;
@@ -48,6 +55,7 @@ export type Scenario = {
   preset: Preset;
   edits: ScenarioEdit[];
   view?: ScenarioView;
+  expectedMerge?: ExpectedMerge;
 };
 
 export type Result = { ok: true; value: Scenario } | { ok: false; message: string };
@@ -133,7 +141,8 @@ export function builderName(base: string, taken: ReadonlySet<string>): string {
 
 const TOO_LARGE = "The scenario file is larger than the 64 KiB limit.";
 const HEADER_KEYS = ["schema", "version", "name", "createdAt", "appVersion", "preset", "edits"];
-const TOP_KEYS = [...HEADER_KEYS, "view"];
+const TOP_KEYS = [...HEADER_KEYS, "view", "expectedMerge"];
+const MERGE_KEYS = ["absorbed", "survivor", "timeS"];
 const V1_EDITS = ["setMass", "addPlanet", "removeBody"];
 // C0/C1 controls and unpaired UTF-16 surrogates have no business in a display name.
 const BAD_TEXT = /[\p{Cc}\p{Cs}]/u;
@@ -475,6 +484,23 @@ function readView(value: unknown, staged: Staged, source: number): ScenarioView 
   return view;
 }
 
+/**
+ * TASK-0108. No edit follows the merge (the UI refuses to save one that does), so both bodies are
+ * in the system the recipe builds: merges happen only while the run advances, after every edit.
+ */
+function readExpectedMerge(value: unknown, staged: Staged): ExpectedMerge {
+  const where = "The recorded collision";
+  const fields = record(value, MERGE_KEYS, where);
+  for (const key of MERGE_KEYS) {
+    if (!(key in fields)) fail(`${where} is missing ${key}.`);
+  }
+  const absorbed = presentBody(fields.absorbed, staged, where);
+  const survivor = presentBody(fields.survivor, staged, where);
+  if (absorbed === survivor) fail(`${where} names a body merging into itself.`);
+  const timeS = positive(fields.timeS, `${where}: the time in seconds`);
+  return { absorbed, survivor, timeS };
+}
+
 function readName(value: unknown, rule: NameRule): string {
   const message = `Give the scenario a name of 1 to ${MAX_NAME_CHARS} characters.`;
   // Cheap bound first: a code point is at most two UTF-16 units.
@@ -571,6 +597,10 @@ export function requireScenario(value: unknown, rule: NameRule = "current"): Sce
     edits: readEdits(data.edits, staged, source),
   };
   if ("view" in data) scenario.view = readView(data.view, staged, source);
+  if ("expectedMerge" in data) {
+    if (source === 1) fail("A version 1 scenario cannot record a collision.");
+    scenario.expectedMerge = readExpectedMerge(data.expectedMerge, staged);
+  }
   return scenario;
 }
 
@@ -585,6 +615,8 @@ export type RecipeHeader = {
   /** The preset in effect before the first history entry. */
   preset: number;
   view?: ScenarioView;
+  /** TASK-0108: the first merge the run had, when no edit followed it. */
+  expectedMerge?: ExpectedMerge;
 };
 
 /**
@@ -616,6 +648,7 @@ export function recipeFromHistory(header: RecipeHeader, history: readonly Histor
     edits,
   };
   if (header.view !== undefined) recipe.view = header.view;
+  if (header.expectedMerge !== undefined) recipe.expectedMerge = header.expectedMerge;
   return parseScenario(recipe);
 }
 

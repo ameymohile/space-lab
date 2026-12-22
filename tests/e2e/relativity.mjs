@@ -136,11 +136,17 @@ export async function runRelativityTests({ browser, url, step }) {
       "TASK-0042: shadow and Einstein ring angles follow the observer distance",
       async () => {
         const L = lensing();
+        // Exact for a static observer (Synge 1966): sin θ = (b_c / D) √(1 − r_s / D).
+        const synge = (D) => (2 * Math.asin((BC / D) * Math.sqrt(1 - 1 / D)) * 180) / Math.PI;
         await setExact(L, /observer distance, exact/i, "100", "Shadow angular diameter");
-        const deg = (2 * Math.asin(BC / 100) * 180) / Math.PI; // 2.977°
         const shadow = await value(L, "Shadow angular diameter");
         assert(shadow.endsWith("°"), `shadow unit: ${shadow}`);
-        near(readNumber(shadow), deg, 2e-3, "shadow angular diameter at 100 r_s");
+        near(readNumber(shadow), synge(100), 2e-3, "shadow angular diameter at 100 r_s (2.963°)");
+        // TASK-0065 (L3): 28.5° at 10 r_s, where the thin-lens sin θ = b_c / D gives 30.1°.
+        await setExact(L, /observer distance, exact/i, "10", "Shadow angular diameter");
+        const near10 = await value(L, "Shadow angular diameter");
+        near(readNumber(near10), synge(10), 2e-3, `shadow angular diameter at 10 r_s (${near10})`);
+        assert((await L.innerText()).includes("exact for a static observer (Synge 1966)"), "tag");
         // Far away the ring tends to the weak-field Einstein radius √(2 r_s / D) (rad).
         await setExact(L, /observer distance, exact/i, "10000", "Shadow angular diameter");
         const ring = await value(L, "Einstein ring angular radius");
@@ -427,5 +433,54 @@ export async function runRelativityTests({ browser, url, step }) {
     });
   } finally {
     await context.close();
+  }
+
+  // TASK-0065 (CODEX-EXPERIENCES-M1c L1): the drawn shadow at the farthest observer. Device
+  // pixel ratio 2 so the shadow is about 6 device pixels in radius rather than 3.
+  const hiDpi = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 2,
+    reducedMotion: "reduce",
+  });
+  try {
+    await step("TASK-0065: shadow drawn at 1e4 r_s within 10% of 2 asin(b_c / D)", async () => {
+      const p = await hiDpi.newPage();
+      p.setDefaultTimeout(10_000);
+      await p.goto(`${url}#/relativity`, { waitUntil: "load" });
+      const L = p.getByRole("region", { name: /^lensing/i });
+      const box = L.getByRole("textbox", { name: /observer distance, exact/i });
+      await box.fill("10000");
+      await box.blur();
+      const canvas = L.getByRole("img", { name: /seen from 10,000 r_s/i });
+      await canvas.waitFor();
+      await p.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+      const label = (await canvas.getAttribute("aria-label")) ?? "";
+      const tall = /view is ([^ ]+) tall/.exec(label)?.[1] ?? "";
+      const unit = tall.endsWith("′") ? 1 / 60 : tall.endsWith("°") ? 1 : Number.NaN;
+      const halfFov = ((readNumber(tall) * unit) / 2) * (Math.PI / 180);
+      assert(Number.isFinite(halfFov), `view size in "${label}"`);
+      // Only the shadow is exactly black: the darkest sky is (0.012, 0.016, 0.03) before mapping.
+      const { black, h } = await canvas.evaluate((c) => {
+        const probe = document.createElement("canvas");
+        probe.width = c.width;
+        probe.height = c.height;
+        const g = probe.getContext("2d");
+        g.drawImage(c, 0, 0);
+        const d = g.getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] === 0) n++;
+        return { black: n, h: c.height };
+      });
+      const rPx = Math.sqrt(black / Math.PI); // radius of a disc of the same area
+      const drawn = 2 * Math.atan((rPx / (h / 2)) * Math.tan(halfFov));
+      const want = 2 * Math.asin(BC / 1e4);
+      console.log(
+        `  shadow at 1e4 r_s: ${black} black px of ${h} rows, drawn ${drawn.toExponential(3)} rad, want ${want.toExponential(3)}`,
+      );
+      near(drawn, want, 0.1, `drawn shadow diameter (rad; ${black} black pixels)`);
+      await p.close();
+    });
+  } finally {
+    await hiDpi.close();
   }
 }

@@ -129,9 +129,24 @@ export function alphaAt(table: LensTable, q: number, bcOverRs: number): number {
 /** b_c / r_s = 3√3/2, from the engine's landmarks (criticalBM / rsM). */
 export type Geometry = { bcOverRs: number; distanceRs: number };
 
-/** Shadow angular radius for the distant observer: sin θ = b_c / D (straight-line geometry). */
+/**
+ * Shadow angular radius in the thin-lens picture: sin θ = b_c / D (b = D sin θ, straight-line
+ * geometry). This is the shadow the lensing image draws; the readout uses shadowRadiusStaticRad.
+ */
 export const shadowRadiusRad = ({ bcOverRs, distanceRs }: Geometry): number =>
   Math.asin(Math.min(1, bcOverRs / distanceRs));
+
+/**
+ * Exact shadow angular radius for a static observer at D: sin θ = (b_c / D) √(1 − r_s / D)
+ * (Synge 1966, MNRAS 131, 463; Perlick & Tsupko 2022, Phys. Rep. 947, 1, eq. 6, read
+ * 2026-12-22). √(1 − r_s / D) is passed in as the engine's static clock rate at D
+ * (rel_static_rate), so no relativity formula is evaluated here. The arcsin branch holds for
+ * D ≥ 1.5 r_s (the page's minimum is 10 r_s); NaN inside that.
+ */
+export function shadowRadiusStaticRad(g: Geometry, staticRateAtD: number): number {
+  if (!(g.distanceRs >= 1.5 && staticRateAtD > 0 && staticRateAtD <= 1)) return Number.NaN;
+  return Math.asin(Math.min(1, (g.bcOverRs / g.distanceRs) * staticRateAtD));
+}
 
 /**
  * Einstein ring angular radius: the image angle θ at which a ray leaving the observer is bent by

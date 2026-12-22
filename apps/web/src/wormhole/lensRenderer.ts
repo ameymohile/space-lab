@@ -99,7 +99,7 @@ vec3 otherSky(vec3 dir) {
   col += stars(dir, 30.0, 0.4, vec3(1.0, 0.8, 0.45), vec3(1.0, 0.55, 0.75), 91.0);
   col += 0.6 * stars(dir, 300.0, 0.1, vec3(1.0, 0.8, 0.45), vec3(1.0, 0.55, 0.75), 91.0);
   if (uBeacon > 0.0) {
-    float ang = acos(clamp(dir.z, -1.0, 1.0));
+    float ang = atan(length(dir.xy), dir.z);
     col += vec3(1.0, 0.85, 0.35) * (1.0 - smoothstep(uBeacon * 0.5, uBeacon, ang));
   }
   return col;
@@ -107,7 +107,9 @@ vec3 otherSky(vec3 dir) {
 
 void main() {
   vec3 d = normalize(vec3(vNdc.x * uAspect * uTanHalf, vNdc.y * uTanHalf, -1.0));
-  float theta = acos(clamp(-d.z, -1.0, 1.0));
+  // atan, not acos(-d.z): in float32 -d.z rounds to 1 near the axis, so acos can only return
+  // 0, 4.9e-4, 6.9e-4 rad there, coarser than the whole field far away (CODEX-EXPERIENCES-M1c H1).
+  float theta = atan(length(d.xy), -d.z);
   vec2 e2 = length(d.xy) > 0.0 ? normalize(d.xy) : vec2(1.0, 0.0);
   float q = uR * sin(theta);
   vec3 col;

@@ -99,7 +99,7 @@ export async function runCompareTests({ browser, url, step }) {
         await page.goto(url);
         await ready(page);
         // Eccentric observed orbits, so the 3-decimal readings visibly change at 60 d/s.
-        await page.getByRole("radio", { name: /Solar System/ }).click({ force: true });
+        await page.getByRole("button", { name: /^Load Solar System/ }).click();
         await page.getByRole("button", { name: "Load and restart" }).click();
         await page.waitForFunction(
           () => document.querySelectorAll('.picker input[type="radio"]').length === 11,

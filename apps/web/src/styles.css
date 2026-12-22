@@ -1410,3 +1410,121 @@ input[type="radio"] {
   min-height: 24px;
 }
 /* ---------- end TASK-0038 ---------- */
+
+/* ---------- TASK-0045: HCI-M1b panels ---------- */
+/* N2, N10: the starting system is a statement of the current one plus load buttons. The
+   current name keeps ink on amber in every phase, so it stays readable while running. */
+.preset-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s2);
+  min-width: 0;
+}
+
+.preset-field legend {
+  float: left;
+  margin: 0;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  min-width: 0;
+}
+
+.preset-current {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px var(--s2);
+  background: var(--accent);
+  color: var(--ink);
+  border-radius: 4px;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+/* N7: every disclosure shows its state with a chevron drawn from borders. It has no text, so
+   it adds nothing to the summary's accessible name; it points right when closed, down when open. */
+details > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  list-style: none;
+  cursor: pointer;
+}
+
+details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details > summary::before {
+  content: "";
+  flex: none;
+  width: 0.45em;
+  height: 0.45em;
+  margin-inline: 0.15em 0.1em;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+}
+
+details[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.learn-more {
+  width: 100%;
+  display: grid;
+  gap: var(--s2);
+}
+
+.learn-more summary {
+  min-height: 32px;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+/* N8: in-page links to the inspector's sections, directly under the body picker. */
+.section-index ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1) var(--s4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.section-index a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+/* N6: all reset hints share one cell, so the transport keeps its height across Play/Pause. */
+.reset-hints {
+  display: grid;
+}
+
+.reset-hints > * {
+  grid-area: 1 / 1;
+}
+
+.reset-hint-ghost {
+  visibility: hidden;
+}
+
+.transport-selection-tag {
+  color: var(--text-2);
+}
+
+@media (pointer: coarse) {
+  .learn-more summary,
+  .section-index a {
+    min-height: 44px;
+  }
+}
+/* ---------- end TASK-0045 ---------- */

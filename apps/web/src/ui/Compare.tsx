@@ -127,9 +127,11 @@ export function Compare({
           <caption>
             Bodies side by side <span className="sub">{order}</span>
             <span className="sub">
-              Simulated values{running ? ", refreshed twice a second while running" : ""}. Speed is
-              relative to the starting barycenter. Orbital period is osculating, around each body's
-              host. Select a row to inspect that body.
+              Distance, speed and orbital period are simulated
+              {running ? ", refreshed twice a second while running" : ""}. Mass is the starting
+              input: the catalog value, derived from JPL GM, or your edit. Speed is relative to the
+              starting barycenter. Orbital period is osculating, around each body's host. Select a
+              row to inspect that body.
             </span>
           </caption>
           <thead>

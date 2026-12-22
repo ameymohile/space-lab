@@ -20,8 +20,8 @@ export async function runDerivedTests({ browser, url, step }) {
     return { context, page };
   };
   const loadHorizons = async (page) => {
-    // The preset radio stays unchecked until the confirmed load lands, so click, not check.
-    await page.getByRole("radio", { name: /JPL Horizons/ }).click({ force: true });
+    // HCI-M1b N2: each other starting system is a "Load …" button that opens the dialog.
+    await page.getByRole("button", { name: /^Load .*JPL Horizons/ }).click();
     await page.getByRole("dialog").waitFor();
     await page.getByRole("button", { name: "Load and restart" }).click();
     await page.getByText(/Initial state: JPL Horizons/).waitFor();
@@ -134,6 +134,8 @@ export async function runDerivedTests({ browser, url, step }) {
       assert(Math.abs(firstNumber(await earth.innerText()) - 365.25) < 5, "Earth period cell");
 
       const learn = page.locator(".learn");
+      // HCI-M1b N8: the topic list is folded under "More topics (n)".
+      await learn.getByText(/^More topics \(\d+\)$/).click();
       for (const topic of ["Habitable zone", "Equilibrium temperature", "Collisions and merging"])
         assert(
           (await learn.getByRole("button", { name: topic, exact: true }).count()) === 1,

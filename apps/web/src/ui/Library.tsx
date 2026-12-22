@@ -135,6 +135,18 @@ export function useLibrary(deps: LibraryDeps) {
     };
   }, [refresh, store]);
 
+  // HCI-M1b N14: the restore banner is announced once, with the ready message if the engine is
+  // already ready (one combined message, so neither replaces the other unheard), else alone.
+  const offered = useRef(false);
+  const engineReady = sim.state.phase !== "loading" && sim.state.snapshot !== null;
+  const lastSaid = sim.state.announcement.text;
+  useEffect(() => {
+    if (!offer || !engineReady || offered.current) return;
+    offered.current = true;
+    const note = "A previous session can be restored from the banner above the view.";
+    sim.announce(lastSaid.startsWith("Simulation ready.") ? `${lastSaid} ${note}` : note);
+  }, [offer, engineReady, lastSaid, sim.announce]);
+
   /** The current recipe as a scenario, or the reason it cannot be one. */
   const current = useCallback(
     (name: string): { ok: true; value: Scenario } | { ok: false; message: string } => {
@@ -397,11 +409,18 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const loadWhy = lib.replaying ? "A scenario is loading." : deps.loadReason;
   const focus = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
 
+  /** HCI-M1b N3: a refusal is shown at the field, focused there, and announced once. */
+  const refuse = (lead: string, message: string) => {
+    setNameError(message);
+    document.getElementById(`${uid}-name`)?.focus();
+    deps.sim.announce(`${lead} ${message}`);
+  };
+
   const save = async (e: FormEvent) => {
     e.preventDefault();
     const scenario = lib.current(name);
     if (!scenario.ok) {
-      setNameError(scenario.message);
+      refuse("Not saved.", scenario.message);
       return;
     }
     setNameError(null);
@@ -414,7 +433,7 @@ export function Library({ lib, deps }: { lib: LibraryState; deps: LibraryDeps })
   const exportCurrent = () => {
     const scenario = lib.current(name);
     if (scenario.ok) lib.exportScenario(scenario.value);
-    else setNameError(scenario.message);
+    else refuse("Not exported.", scenario.message);
   };
 
   const onImport = async (input: HTMLInputElement) => {

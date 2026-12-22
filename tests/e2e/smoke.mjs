@@ -13,6 +13,7 @@ import { runAgeTests } from "./age.mjs";
 import { runBuilderTests } from "./builder.mjs";
 import { runCompareTests } from "./compare.mjs";
 import { runDerivedTests } from "./derived.mjs";
+import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
 import { runOverlayTests } from "./overlays.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
@@ -210,6 +211,8 @@ try {
   if (ready) await runOverlayTests({ browser, url, step });
   // TASK-0038: star age, Play refusal in the transport, scenario v2 save and restore.
   if (ready) await runAgeTests({ browser, url, step });
+  // TASK-0045: HCI-M1b panel findings (preset buttons, focus, announcements, stability).
+  if (ready) await runHciUiTests({ browser, url, step });
 } finally {
   await browser.close();
   await server.close();

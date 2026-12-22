@@ -18,6 +18,9 @@ type Props = {
 
 const audioSupported = () => typeof AudioContext !== "undefined";
 
+/** The Sound heading, a target of the inspector's section index (HCI-M1b N8). */
+export const SOUND_HEADING_ID = "sound-heading";
+
 export function Sound({ snapshot, running, rate, announce }: Props) {
   const uid = useId();
   const sonifier = useRef<Sonifier | null>(null);
@@ -84,8 +87,8 @@ export function Sound({ snapshot, running, rate, announce }: Props) {
   };
 
   return (
-    <section className="editor sound" aria-labelledby={`${uid}-h`}>
-      <h2 id={`${uid}-h`} className="lib-heading">
+    <section className="editor sound" aria-labelledby={SOUND_HEADING_ID}>
+      <h2 id={SOUND_HEADING_ID} className="lib-heading" tabIndex={-1}>
         Sound
       </h2>
       <p className="sound-note">{NOTE}</p>

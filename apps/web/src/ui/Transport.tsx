@@ -27,6 +27,12 @@ type Props = {
   bodies?: readonly Body[];
 };
 
+const RESET_HINTS = [
+  "Available once the engine is running.",
+  "Pause to reset.",
+  "Restarts this system at day 0 with its default values.",
+] as const;
+
 const STATE_TEXT: Record<Phase, string> = {
   loading: "Loading",
   paused: "Paused",
@@ -70,10 +76,10 @@ export function Transport({
               : null;
   const resetReason =
     phase === "loading" || phase === "load-failed"
-      ? "Available once the engine is running."
+      ? RESET_HINTS[0]
       : running || transport === "play"
-        ? "Pause to reset."
-        : "Restarts this system at day 0 with its default values.";
+        ? RESET_HINTS[1]
+        : RESET_HINTS[2];
   // While the worker confirms Play or Pause the button stays focusable but inert (aria-disabled),
   // so keyboard focus is not dropped and a second press cannot race the first.
   const waiting = transport !== null;
@@ -160,9 +166,18 @@ export function Transport({
         >
           {resetNeedsConfirm ? "Reset to the starting system…" : "Reset to the starting system"}
         </button>
-        <p id="reset-hint" className="hint">
-          {resetReason}
-        </p>
+        {/* HCI-M1b N6: every hint shares one grid cell, so the block is as tall as the longest
+            and Play/Pause does not move when the hint changes. Only the current one is read. */}
+        <div className="reset-hints">
+          <p id="reset-hint" className="hint">
+            {resetReason}
+          </p>
+          {RESET_HINTS.filter((t) => t !== resetReason).map((t) => (
+            <p key={t} className="hint reset-hint-ghost" aria-hidden="true">
+              {t}
+            </p>
+          ))}
+        </div>
       </div>
 
       {playReason && (
@@ -192,6 +207,8 @@ function SelectionSummary({ body, bodies }: { body: Body; bodies: readonly Body[
           <span className="num">{fixed(row.distanceAu, 3)}</span> AU from the Sun
         </span>
       )}
+      {/* HCI-M1b N11: these readings are simulated, like the compare table's. */}
+      <span className="transport-selection-tag">(simulated)</span>
     </p>
   );
 }

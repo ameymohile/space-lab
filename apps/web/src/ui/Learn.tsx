@@ -37,6 +37,9 @@ const TOPICS = [
 ] as const;
 type Topic = (typeof TOPICS)[number];
 
+/** The Learn panel's heading, a target of the inspector's section index (HCI-M1b N8). */
+export const LEARN_HEADING_ID = "learn-heading";
+
 /** The same topics in labelled groups, so the list stays scannable. */
 const TOPIC_GROUPS: readonly { label: string; ids: readonly Topic[] }[] = [
   {
@@ -112,7 +115,7 @@ export function Learn({ body, templates }: { body: Body; templates: readonly Bui
   const [stack, setStack] = useState<string[]>([]);
   const navigated = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const headingId = useId();
+  const headingId = LEARN_HEADING_ID;
 
   const topicId = stack.at(-1);
   const resolved = topicId ? null : bodyEntry(body, templates);
@@ -137,6 +140,10 @@ export function Learn({ body, templates }: { body: Body; templates: readonly Bui
   };
 
   const title = entry?.title ?? (topicId ? "Topic" : bodyName);
+  const topicCount = TOPIC_GROUPS.reduce(
+    (n, group) => n + group.ids.filter((id) => id !== topicId && getEntry(id)).length,
+    0,
+  );
 
   return (
     <section className="learn" aria-labelledby={headingId}>
@@ -158,24 +165,29 @@ export function Learn({ body, templates }: { body: Body; templates: readonly Bui
       ) : (
         <p className="hint">An explanation for {title} is unavailable.</p>
       )}
-      {TOPIC_GROUPS.map((group, g) => (
-        <div className="learn-topics" key={group.label}>
-          <p className="learn-label" id={`${headingId}-topics-${g}`}>
-            {group.label}
-          </p>
-          <ul aria-labelledby={`${headingId}-topics-${g}`}>
-            {group.ids
-              .filter((id) => id !== topicId && getEntry(id))
-              .map((id) => (
-                <li key={id}>
-                  <button type="button" className="btn btn-small" onClick={() => open(id)}>
-                    {getEntry(id)?.title ?? id}
-                  </button>
-                </li>
-              ))}
-          </ul>
-        </div>
-      ))}
+      {/* HCI-M1b N8: the topic list is folded, so it no longer puts ~20 tab stops between
+          the selected body and the Library. */}
+      <details className="learn-more">
+        <summary>More topics ({topicCount})</summary>
+        {TOPIC_GROUPS.map((group, g) => (
+          <div className="learn-topics" key={group.label}>
+            <p className="learn-label" id={`${headingId}-topics-${g}`}>
+              {group.label}
+            </p>
+            <ul aria-labelledby={`${headingId}-topics-${g}`}>
+              {group.ids
+                .filter((id) => id !== topicId && getEntry(id))
+                .map((id) => (
+                  <li key={id}>
+                    <button type="button" className="btn btn-small" onClick={() => open(id)}>
+                      {getEntry(id)?.title ?? id}
+                    </button>
+                  </li>
+                ))}
+            </ul>
+          </div>
+        ))}
+      </details>
     </section>
   );
 }

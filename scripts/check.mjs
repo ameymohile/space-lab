@@ -115,6 +115,11 @@ const gates = [
   },
   { id: "stars-unit", name: "nearby-star catalogue", fn: nodeTest("tests/e2e/stars-unit.mjs") },
   {
+    id: "graphs-unit",
+    name: "graph ring buffer and ticks",
+    fn: nodeTest("tests/e2e/graphs-unit.mjs"),
+  },
+  {
     id: "build-wasm",
     name: "build lab.wasm",
     fn: () =>

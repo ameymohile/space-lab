@@ -16,6 +16,7 @@ import { runDerivedTests } from "./derived.mjs";
 import { runExperimentTests } from "./experiments.mjs";
 import { runFastTimeTests } from "./fast-time.mjs";
 import { runGalaxyTests } from "./galaxies.mjs";
+import { runGraphsTests } from "./graphs.mjs";
 import { runHciSceneTests } from "./hci-scene.mjs";
 import { runHciUiTests } from "./hci-ui.mjs";
 import { runLibraryTests } from "./library.mjs";
@@ -237,6 +238,7 @@ try {
   if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav
   if (loaded) await runGalaxyTests({ browser, url, step, axeSource }); // TASK-0058 galaxies
   if (loaded) await runWormholeTests({ browser, url, step, axeSource }); // TASK-0059 wormholes
+  if (ready) await runGraphsTests({ browser, url, step, axeSource }); // TASK-0060 graphs
 } finally {
   await browser.close();
   await server.close();

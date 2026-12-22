@@ -363,17 +363,11 @@ fn template_radius(template: u32, mass_kg: f64) -> f64 {
 }
 
 /// Physical model of a star kind at a mass: (radius, luminosity W, T_eff K).
-/// Luminosity and T_eff are NaN for the black hole.
-fn star_model(kind: u32, mass_kg: f64) -> Result<(f64, f64, f64), Status> {
+/// Luminosity and T_eff are NaN for the black hole. `age_s` is used only by
+/// the generated main-sequence kinds 0–3 (wasm-v1.7).
+fn star_model(kind: u32, mass_kg: f64, age_s: f64) -> Result<(f64, f64, f64), Status> {
     match kind {
-        0..=3 => {
-            let star = astro_models::zero_age_star(mass_kg, PRESET_Z).map_err(model_status)?;
-            Ok((
-                star.radius_m.value,
-                star.luminosity_w.value,
-                star.effective_temperature_k.value,
-            ))
-        }
+        0..=3 => aged_star(mass_kg, age_s),
         // Observed present-day values; they do not follow mass edits.
         PRESENT_SUN => Ok((
             CATALOG[0].radius_m,
@@ -410,6 +404,55 @@ fn star_range(kind: u32) -> (f64, f64) {
         (min.max(0.1 * sun), max.min(100.0 * sun))
     } else {
         (min, max)
+    }
+}
+
+/// wasm-v1.7: (radius, L, T_eff) of a generated main-sequence star at
+/// Z = `PRESET_Z`. Age 0 is the Tout et al. (1996) ZAMS exactly as before
+/// v1.7; a positive age uses Hurley, Pols & Tout (2000) at constant mass.
+/// Ages past t_MS are INVALID.
+fn aged_star(mass_kg: f64, age_s: f64) -> Result<(f64, f64, f64), Status> {
+    if age_s == 0.0 {
+        let star = astro_models::zero_age_star(mass_kg, PRESET_Z).map_err(model_status)?;
+        return Ok((
+            star.radius_m.value,
+            star.luminosity_w.value,
+            star.effective_temperature_k.value,
+        ));
+    }
+    let star = astro_models::main_sequence_star(mass_kg, PRESET_Z, age_s).map_err(|e| match e {
+        astro_models::EvolutionError::NumericalFailure => Status::Numerical,
+        astro_models::EvolutionError::InvalidInput
+        | astro_models::EvolutionError::LeftMainSequence { .. } => Status::Invalid,
+    })?;
+    Ok((
+        star.radius_m.value,
+        star.luminosity_w.value,
+        star.effective_temperature_k.value,
+    ))
+}
+
+/// Main-sequence lifetime t_MS (s) at Z = `PRESET_Z`, Hurley et al. (2000)
+/// eqs. 4–7; the same value `main_sequence_star` compares ages against.
+fn main_sequence_lifetime_s(mass_kg: f64) -> Result<f64, Status> {
+    astro_models::zero_age_star(mass_kg, PRESET_Z)
+        .map(|star| star.main_sequence_lifetime_s.value)
+        .map_err(model_status)
+}
+
+/// wasm-v1.7 `lab_star_age_clamped` codes: what the most recent mass change
+/// did to an aged star's age.
+pub const AGE_KEPT: u32 = 0;
+pub const AGE_CLAMPED: u32 = 1;
+pub const AGE_RESET: u32 = 2;
+
+/// Contract `lab_end_state` codes, from `astro_models::Remnant`.
+fn end_state_code(remnant: astro_models::Remnant) -> u32 {
+    match remnant {
+        astro_models::Remnant::WhiteDwarf => 1,
+        astro_models::Remnant::WhiteDwarfOrNeutronStar => 2,
+        astro_models::Remnant::NeutronStar => 3,
+        astro_models::Remnant::NeutronStarOrBlackHole => 4,
     }
 }
 
@@ -481,6 +524,11 @@ impl Origin {
         }
     }
 
+    /// wasm-v1.7: generated main-sequence kinds, the only ones with an age.
+    fn ages(self) -> bool {
+        matches!(self, Self::Star(0..=3))
+    }
+
     fn albedo(self) -> f64 {
         match self {
             Self::Template(t) if t < CATALOG_TEMPLATES => CATALOG_ALBEDO[t as usize],
@@ -519,6 +567,8 @@ struct Entry {
     /// Name of the star a builder body was placed around, directly or through
     /// its host planet (contract v1.3 clarification on field 8).
     star: Option<&'static str>,
+    /// wasm-v1.7 age in s for kinds 0–3 (0 = ZAMS), NaN for everything else.
+    age_s: f64,
 }
 
 impl Entry {
@@ -556,23 +606,50 @@ impl Entry {
         }
     }
 
-    /// Update mass-dependent model quantities after a mass edit.
-    fn set_mass(&mut self, mass_kg: f64) -> Result<(), Status> {
+    /// Update mass-dependent model quantities after a mass edit. Returns the
+    /// `lab_star_age_clamped` code.
+    fn set_mass(&mut self, mass_kg: f64) -> Result<u32, Status> {
         self.mass_kg = mass_kg;
+        let outcome = self.retune_age();
         match (self.builder, self.origin) {
             // Nova's radius follows the Earth-density rule (contract v1.1 #3)
             // for its current mass, so it never depends on edit history.
             (_, Origin::Nova) => self.radius_m = nova_radius_m(mass_kg),
             (true, Origin::Template(t)) => self.radius_m = template_radius(t, mass_kg),
             (true, Origin::Star(k)) => {
-                let (radius, _, _) = star_model(k, mass_kg)?;
+                let (radius, _, _) = star_model(k, mass_kg, self.age_s)?;
                 self.radius_m = radius;
             }
             // Catalog radii are observations and stay fixed.
             (false, _) => {}
         }
         self.refresh_light();
-        Ok(())
+        Ok(outcome)
+    }
+
+    /// wasm-v1.7: after a mass change, keep an aged star's age, clamped to
+    /// t_MS at the new mass. If the model cannot evaluate the star there, the
+    /// age resets to 0 (ZAMS).
+    fn retune_age(&mut self) -> u32 {
+        if !(self.origin.ages() && self.age_s > 0.0) {
+            return AGE_KEPT;
+        }
+        let Ok(t_ms) = main_sequence_lifetime_s(self.mass_kg) else {
+            self.age_s = 0.0;
+            return AGE_RESET;
+        };
+        let age = self.age_s.min(t_ms);
+        if aged_star(self.mass_kg, age).is_err() {
+            self.age_s = 0.0;
+            return AGE_RESET;
+        }
+        let outcome = if age < self.age_s {
+            AGE_CLAMPED
+        } else {
+            AGE_KEPT
+        };
+        self.age_s = age;
+        outcome
     }
 
     /// True when a star's L and T_eff come from the zero-age relation: the
@@ -591,6 +668,9 @@ impl Entry {
     fn refresh_light(&mut self) {
         self.light = match self.origin {
             Origin::Star(BLACK_HOLE) | Origin::Nova | Origin::Template(_) => None,
+            Origin::Star(0..=3) => aged_star(self.mass_kg, self.age_s)
+                .ok()
+                .map(|(_, l, t)| (l, t)),
             Origin::Star(_) if self.zero_age_light() => {
                 astro_models::zero_age_star(self.mass_kg, PRESET_Z)
                     .ok()
@@ -630,6 +710,9 @@ pub struct Lab {
     merges: Vec<MergeRecord>,
     last_substeps: u32,
     last_min_substep_s: f64,
+    /// wasm-v1.7 `lab_star_age_clamped` of the most recent committed edit or
+    /// step call.
+    age_outcome: u32,
 }
 
 /// One merge during a `step` call (wasm-v1.4 `lab_merge`).
@@ -703,6 +786,7 @@ impl Lab {
                     builder: false,
                     light,
                     star: None,
+                    age_s: f64::NAN,
                 }
             })
             .collect();
@@ -716,6 +800,7 @@ impl Lab {
             merges: Vec::new(),
             last_substeps: 0,
             last_min_substep_s: f64::NAN,
+            age_outcome: AGE_KEPT,
         };
         lab.rebuild(entries)?;
         Ok(lab)
@@ -796,6 +881,7 @@ impl Lab {
         self.merges.clear();
         self.last_substeps = 0;
         self.last_min_substep_s = f64::NAN;
+        self.age_outcome = AGE_KEPT;
         Ok(())
     }
 
@@ -807,8 +893,47 @@ impl Lab {
             return Err(Status::Invalid);
         }
         let mut entries = self.entries.clone();
-        entries[index].set_mass(mass_kg)?;
+        let outcome = entries[index].set_mass(mass_kg)?;
+        self.rebuild(entries)?;
+        self.age_outcome = outcome;
+        Ok(())
+    }
+
+    /// Contract `lab_set_star_age` (wasm-v1.7): set the age of a generated
+    /// main-sequence star (kinds 0–3) and take its radius, L and T_eff from
+    /// Hurley et al. (2000) at its current mass and Z = 0.02. Mass and
+    /// initial state are unchanged; like every edit it rebuilds from t = 0.
+    pub fn set_star_age(&mut self, index: usize, age_s: f64) -> Result<(), Status> {
+        let entry = self.entries.get(index).ok_or(Status::Invalid)?;
+        if !entry.origin.ages() || !age_s.is_finite() || age_s < 0.0 {
+            return Err(Status::Invalid);
+        }
+        // Store −0 as +0.
+        let age_s = age_s + 0.0;
+        let (radius_m, luminosity, teff) = aged_star(entry.mass_kg, age_s)?;
+        let mut entries = self.entries.clone();
+        let e = &mut entries[index];
+        e.age_s = age_s;
+        e.radius_m = radius_m;
+        e.light = Some((luminosity, teff));
         self.rebuild(entries)
+    }
+
+    /// Contract `lab_star_age_clamped`: `AGE_KEPT`, `AGE_CLAMPED` or
+    /// `AGE_RESET` for the most recent committed edit or step call.
+    pub fn star_age_clamped(&self) -> u32 {
+        self.age_outcome
+    }
+
+    /// Contract `lab_end_state(i)`: 0 not applicable, else the
+    /// `astro_models::end_state` remnant code for the star's current mass.
+    pub fn end_state(&self, index: usize) -> u32 {
+        match self.entries.get(index) {
+            Some(e) if matches!(e.origin, Origin::Star(0..=PRESENT_SUN)) => {
+                astro_models::end_state(e.mass_kg).map_or(0, |s| end_state_code(s.value.remnant))
+            }
+            _ => 0,
+        }
     }
 
     pub fn add_planet(&mut self, orbit_m: f64, mass_kg: f64) -> Result<(), Status> {
@@ -837,6 +962,7 @@ impl Lab {
             builder: false,
             light: None,
             star: None,
+            age_s: f64::NAN,
         });
         self.rebuild(entries)
     }
@@ -960,6 +1086,7 @@ impl Lab {
             builder: true,
             light: None,
             star: star.map(|s| self.entries[s].name),
+            age_s: f64::NAN,
         };
         let mut entries = self.entries.clone();
         entries.push(entry);
@@ -1005,7 +1132,8 @@ impl Lab {
             return Err(Status::Invalid);
         }
         let mass_kg = star_default_mass(kind)?;
-        let (radius_m, luminosity, teff) = star_model(kind, mass_kg)?;
+        let age_s = if kind <= 3 { 0.0 } else { f64::NAN };
+        let (radius_m, luminosity, teff) = star_model(kind, mass_kg, age_s)?;
         Ok(Entry {
             name: label("Star", |n| self.entries.iter().any(|e| e.name == n)),
             mass_kg,
@@ -1020,6 +1148,7 @@ impl Lab {
             builder: true,
             light: luminosity.is_finite().then_some((luminosity, teff)),
             star: None,
+            age_s,
         })
     }
 
@@ -1056,6 +1185,7 @@ impl Lab {
         self.merges.clear();
         self.last_substeps = 0;
         self.last_min_substep_s = f64::NAN;
+        self.age_outcome = AGE_KEPT;
         if count > MAX_STEPS_PER_CALL {
             return Err(Status::Invalid);
         }
@@ -1087,6 +1217,8 @@ impl Lab {
             for (entry, body) in self.entries.iter_mut().zip(bodies) {
                 if entry.mass_kg != body.mass_kg {
                     entry.mass_kg = body.mass_kg;
+                    // An aged survivor keeps its age, clamped (v1.7).
+                    self.age_outcome = self.age_outcome.max(entry.retune_age());
                     // A surviving star's L and T_eff follow its new mass (v1.5).
                     entry.refresh_light();
                 }
@@ -1206,6 +1338,11 @@ impl Lab {
             11 => entry.origin.id(),
             // wasm-v1.6: added by a builder export or as Nova.
             12 => f64::from(u8::from(entry.builder || entry.origin == Origin::Nova)),
+            // wasm-v1.7: age and t_MS of generated main-sequence stars.
+            13 => entry.age_s,
+            14 if entry.origin.ages() => {
+                main_sequence_lifetime_s(entry.mass_kg).unwrap_or(f64::NAN)
+            }
             _ => f64::NAN,
         }
     }
@@ -1230,11 +1367,18 @@ impl Lab {
             5 if !star => self.habitable_status(&states, index).unwrap_or(f64::NAN),
             6 => entry.light.map_or(f64::NAN, |(l, _)| l),
             7 => entry.light.map_or(f64::NAN, |(_, t)| t),
-            // Classification of fields 6 and 7: 0 observed (IAU nominal),
-            // 1 empirical fit (Tout et al. 1996 zero-age relation).
-            8 => entry
-                .light
-                .map_or(f64::NAN, |_| f64::from(u8::from(entry.zero_age_light()))),
+            // Provenance of fields 6 and 7: 0 observed (IAU nominal), 1 zero-age
+            // fit (Tout et al. 1996), 2 evolved (Hurley et al. 2000, v1.7).
+            8 => entry.light.map_or(f64::NAN, |_| {
+                if entry.age_s > 0.0 {
+                    2.0
+                } else {
+                    f64::from(u8::from(entry.zero_age_light()))
+                }
+            }),
+            // wasm-v1.7: the Bond albedo field 4 uses (template value or the
+            // 0.3 default); NaN for stars and black holes.
+            9 if !star => entry.origin.albedo(),
             _ => f64::NAN,
         }
     }
@@ -1517,6 +1661,7 @@ mod tests {
             builder: false,
             light: None,
             star: None,
+            age_s: f64::NAN,
         };
         let baseline = Baseline {
             energy_j: system.energy_j(),
@@ -1534,6 +1679,7 @@ mod tests {
             merges: Vec::new(),
             last_substeps: 0,
             last_min_substep_s: f64::NAN,
+            age_outcome: AGE_KEPT,
         }
     }
 

@@ -14,7 +14,7 @@ import {
   parseDecimal,
   SYSTEM_MASS_BODIES,
 } from "./format";
-import type { EditResult } from "./useSim";
+import type { EditorBody, EditResult } from "./useSim";
 
 export type Gate = { editable: boolean; reason: string | null; days: number | null };
 
@@ -237,7 +237,7 @@ export function RemoveBody({
   gate,
   onRemove,
 }: {
-  body: Body;
+  body: EditorBody;
   index: number;
   count: number;
   gate: Gate;
@@ -246,12 +246,11 @@ export function RemoveBody({
   const uid = useId();
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const blocked =
-    index === 0
-      ? `${body.name} anchors this system and cannot be removed.`
-      : count <= 2
-        ? "At least two bodies must remain."
-        : null;
+  const blocked = body.catalogAnchor
+    ? `${body.name} anchors this system and cannot be removed.`
+    : body.catalogAnchor === false && count <= 2
+      ? "At least two bodies must remain."
+      : null;
   const reason = blocked ?? gate.reason;
   return (
     <div className="editor-entry">

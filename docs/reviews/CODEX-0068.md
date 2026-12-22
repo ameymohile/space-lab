@@ -188,3 +188,5 @@ fn main() {
     println!("Both rollback cases, both controls and compact tie passed");
 }
 ```
+
+**2026-12-22 · [TASK-0071](../tasks/TASK-0071-merge-identity.md) in review.** M1 rebuilds at 51,588.558 m/s and protects the remnant. M2 notices and announcements give the same interval bounds across batches. All 22 gates passed. Graph annotations still need a separate fix.

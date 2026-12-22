@@ -245,6 +245,56 @@ fn distance(lab: &Lab, i: usize, j: usize) -> f64 {
         .sqrt()
 }
 
+// CODEX-0068 M1: the lighter hole absorbs the catalog Sun and keeps its own slot.
+#[test]
+fn catalog_anchor_follows_the_suns_survivor_across_edits() {
+    let sun = astro_models::SOLAR_MASS_KG;
+    let mut lab = Lab::new().unwrap();
+    lab.set_mass(0, 2.0 * sun).unwrap();
+    lab.add_star(BLACK_HOLE, 7e8, 0.0, 0.0, 0.0).unwrap();
+    lab.set_mass(5, sun).unwrap();
+    lab.step(1).unwrap();
+    assert_eq!(lab.merge_name(0), Some("Sun"));
+    assert_eq!(lab.merge_field(0, 0), 4.0);
+    assert_eq!(lab.name(3), Some("Mars"));
+    lab.remove_body(3).unwrap();
+    assert_eq!(lab.name(0), Some("Mercury"));
+    assert_eq!(lab.name(2), Some("Earth"));
+    assert_eq!(lab.name(3), Some("Star 1"));
+    let v = (5..=7)
+        .map(|k| (lab.body_field(2, k) - lab.body_field(3, k)).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    // Reviewer value rounded to 1 mm/s. Relative distance allows f64 recentering.
+    assert!((v - 51_588.558).abs() < 0.001, "{v} m/s");
+    assert!(rel(distance(&lab, 2, 3), lab.body_field(2, 8)) < 1e-14);
+    assert_eq!(lab.remove_body(3), Err(Status::Invalid));
+    lab.remove_body(0).unwrap();
+    assert_eq!(lab.name(2), Some("Star 1"));
+    assert_eq!(lab.remove_body(2), Err(Status::Invalid));
+
+    // A new moon around Earth uses the remnant for its star-relative guide.
+    lab.add_body(8, 1, 3.84e8, f64::NAN).unwrap();
+    assert!(rel(lab.body_field(3, 8), distance(&lab, 3, 2)) < 1e-14);
+}
+
+#[test]
+fn catalog_anchor_motion_is_inherited_by_circular_orbits() {
+    let mut lab = Lab::new().unwrap();
+    lab.replace_star(0, BLACK_HOLE).unwrap();
+    let earth = lab.bodies()[3];
+    let sun = lab.bodies()[0];
+    lab.set_state(0, [1e9, -3e9, 2e9], [100.0, 200.0, -50.0])
+        .unwrap();
+    for k in 0..3 {
+        let dx = lab.bodies()[3].position_m[k] - lab.bodies()[0].position_m[k];
+        let dv = lab.bodies()[3].velocity_m_s[k] - lab.bodies()[0].velocity_m_s[k];
+        // A few ulps at 1 au and 30 km/s.
+        assert!((dx - (earth.position_m[k] - sun.position_m[k])).abs() < 1e-4);
+        assert!((dv - (earth.velocity_m_s[k] - sun.velocity_m_s[k])).abs() < 1e-10);
+    }
+}
+
 /// T_eq = [L(1 − A)/(16πσd²)]^¼, computed here from an independent L.
 fn t_eq_from_l(l: f64, albedo: f64, d: f64) -> f64 {
     (l * (1.0 - albedo) / (16.0 * std::f64::consts::PI * SIGMA * d * d)).powf(0.25)

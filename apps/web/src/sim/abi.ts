@@ -178,7 +178,7 @@ const INVALID_MESSAGES: Record<Operation, string> = {
   addPlanet:
     "Nova could not be added. Check that the orbit and mass are within the stated limits and that no planet has been added already. The run is unchanged.",
   removeBody:
-    "That body cannot be removed. The Sun must stay, and at least two bodies must remain. The run is unchanged.",
+    "That body cannot be removed. Catalog systems must keep the Sun or its remnant and at least one other body. The run is unchanged.",
   loadPreset: "That starting system does not exist. The run is unchanged.",
   addStar:
     "That star could not be added. Check the star type, that the position and velocity are numbers, and that the system has fewer than 16 bodies. The run is unchanged.",
@@ -512,9 +512,11 @@ export function createLab(x: LabExports): Lab {
     if (!Number.isInteger(count) || count < 0 || count > MAX_BODIES) return [];
     const list: Merge[] = [];
     for (let i = 0; i < count; i++) {
-      const survivor = x.lab_merge(i, 0);
+      // Field 0 follows the lineage to the end of the call, even across multiple
+      // intervals. Field 1 ends the interval containing this particular merge.
+      const finalIndex = x.lab_merge(i, 0);
       list.push({
-        survivor: (isIndex(survivor) && name(survivor)) || "An unnamed body",
+        survivor: (isIndex(finalIndex) && name(finalIndex)) || "An unnamed body",
         absorbed: text(x.lab_merge_name_ptr(i), x.lab_merge_name_len(i)) || "An unnamed body",
         timeS: x.lab_merge(i, 1),
       });

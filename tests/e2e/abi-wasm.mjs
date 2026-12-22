@@ -369,6 +369,41 @@ test("v1.4: a head-on builder pair merges into one non-runnable body", async () 
   assert.equal(lab.step(1).outcome.code, "notReady");
 });
 
+test("CODEX-0068 M2: cascade reports the same interval ends across call boundaries", async () => {
+  const { mergeText } = await import("../../apps/web/src/ui/useSim.ts");
+  const { lab } = await load();
+  const cascade = (h, counts) => {
+    assert.ok(lab.loadPreset(2).ok);
+    assert.ok(lab.addStar(1, [0, 0, 0], [0, 0, 0]).ok);
+    assert.ok(lab.addStar(1, [1.24e9, 0, 0], [-2e5, 0, 0]).ok);
+    assert.ok(lab.addStar(5, [-1.45e9, 0, 0], [3e6, 0, 0]).ok);
+    assert.ok(lab.setStepS(h).ok);
+    return counts.flatMap((count) => {
+      const result = lab.step(count);
+      assert.ok(result.outcome.ok);
+      assert.equal(result.taken, count);
+      return result.merges;
+    });
+  };
+  const split = cascade(120, [1, 1]);
+  const batch = cascade(120, [2]);
+  assert.deepEqual(
+    split.map((m) => m.survivor),
+    ["Star 1", "Star 3"],
+  );
+  assert.deepEqual(
+    batch.map((m) => m.survivor),
+    ["Star 3", "Star 3"],
+  );
+  const notices = ["Star 2 merged by 120 s.", "Star 1 merged by 240 s."];
+  assert.deepEqual(batch.map(mergeText), notices);
+  assert.deepEqual(split.map(mergeText), notices);
+  assert.deepEqual(cascade(240, [1]).map(mergeText), [
+    "Star 2 merged by 240 s.",
+    "Star 1 merged by 240 s.",
+  ]);
+});
+
 test("worker-v1.3 on the real engine: merged event, then a paused snapshot and a notice", async () => {
   const events = [];
   const clock = { t: 0 };

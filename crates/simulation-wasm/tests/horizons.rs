@@ -92,8 +92,9 @@ fn nova_uses_current_count_and_a_circular_heliocentric_orbit() {
 
 #[test]
 fn preset_switch_is_atomic_and_reset_restores_current_defaults() {
-    assert_eq!(lab_preset_count(), 2);
-    assert_eq!((lab_preset_name_ptr(2), lab_preset_name_len(2)), (0, 0));
+    // wasm-v1.3 adds preset 2, "Empty space" (TASK-0021).
+    assert_eq!(lab_preset_count(), 3);
+    assert_eq!((lab_preset_name_ptr(3), lab_preset_name_len(3)), (0, 0));
     assert_eq!(
         lab_preset_name_len(1) as usize,
         "Solar System (JPL Horizons)".len()

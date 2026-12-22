@@ -224,7 +224,8 @@ fn nova_at_most_once_and_uses_add_limits() {
 /// Catalog radii stay fixed through mass edits. Checked in both presets.
 #[test]
 fn nova_radius_is_independent_of_edit_history() {
-    for preset in lab::PRESETS {
+    // The catalog presets; preset 2 (wasm-v1.3) starts empty and has no Nova.
+    for preset in [lab::Preset::Inner, lab::Preset::Horizons] {
         let base = Lab::from_preset(preset).unwrap();
         let earth = catalog_mass(&base, EARTH);
         let nova = base.body_count();
@@ -431,7 +432,8 @@ fn abi_round_trip() {
     assert_ne!(lab_name_ptr(3), 0);
     assert_eq!((lab_name_ptr(5), lab_name_len(5)), (0, 0));
     assert!(lab_body(5, 0).is_nan());
-    assert!(lab_body(0, 10).is_nan());
+    // Fields 10 and 11 exist since wasm-v1.3; 12 is the first unknown field.
+    assert!(lab_body(0, 12).is_nan());
     assert_eq!(lab_step(20_001), 1);
     assert_eq!(lab_step(24), 0);
     assert_eq!(lab_steps_taken(), 24);

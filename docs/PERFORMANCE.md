@@ -329,7 +329,7 @@ page's and the solar-system lab's.
   take the solar-system lab and three out of the first load of the experience routes. three would
   then load with the routes that draw with it. #/stars-life would load React and its own chunks
   only. Estimate, not measured: from the source map, react-dom is about half of the index
-  chunk's source.
+  chunk's source. (Done in TASK-0091; measured below.)
 - **#/relativity and #/stars** have no context or worker leaks and no long tasks. The star map
   draws on demand at 18 draws/s for 20 keys/s.
 
@@ -341,3 +341,65 @@ node tests/e2e/perf-experiences.mjs                       # load + act, 5 runs, 
 node tests/e2e/perf-experiences.mjs load,act --dists=/tmp/base,dist   # A/B, interleaved
 node tests/e2e/perf-experiences.mjs memory,churn --runs=1 [--rounds=15]
 ```
+
+## Route splitting (TASK-0091)
+
+`App` (the solar system lab) is now a lazy chunk like the experience pages: `routes.ts` gives
+`SOLAR` a `Page` and `preload`, and `main.tsx` renders `<SOLAR.Page />` inside the same hidden
+wrapper and error boundary as before. The entry chunk now holds React, `main.tsx`, `routes.ts`
+and the error boundary only.
+
+**React 19's Suspense throttle.** Making `App` lazy on its own moved Play-enabled on #/ from about
+130 ms to about 430 ms, although every chunk had arrived by 46 ms. React 19 keeps a Suspense
+fallback up for at least 300 ms once it has been shown (`FALLBACK_THROTTLE_MS`). The experience
+routes already paid this: their 386–453 ms Ready times in the base were mostly the throttle. So
+`main.tsx` now awaits the first route's chunk (`preload()`) before the first render. A page whose
+chunk has loaded renders its component directly and never suspends; a page opened later by
+navigation still goes through `React.lazy` and its fallback, as before. Each mounted page keeps the
+component type it started with, so the hidden `App` is never remounted. If the preload fails, the
+render retries the import and the error boundary shows the failure.
+
+Probe: `node tests/e2e/perf-experiences.mjs load --dists=<base>,<after> --runs=5
+--routes=solar,relativity,kerr,stars-life,stars,galaxies,wormhole`. `solar` (#/, ready when an input
+is usable, no loading message is shown and the plate has drawn) is new and opt-in. The probe's
+loading-message test now stops at a line break: before, the lab's "Starting system" legend, plus
+later text ending in "…", read as a loading message and #/ never became ready. Base is 5a44eb8
+(dd1efc7 adds only the task file); after is the TASK-0091 commit. Same machine as above, Chrome
+159.0.8154.113 headless, 1440×900, DPR 1. Builds alternated run by run (A B, B A, ...). The
+1-minute load average was 2.0 at the start and 3.0 at the end (10 cores).
+
+### First load per route, median of 5 (base → after)
+
+| Route | First-load JS gzip | Ready ms (runs, after) | Base runs |
+|---|---|---|---|
+| #/ (solar system lab) | 300.5 → 302.3 KB | 125.9 → 125.7 (125.7, 115.8, 129.8, 116.2, 125.8) | 157.2, 118.5, 125.9, 131.3, 122.2 |
+| #/relativity | 323.1 → 252.6 KB | **452.8 → 130.1** (127.0, 131.7, 130.1, 137.0, 121.4) | 452.8, 468.3, 454.7, 450.0, 452.4 |
+| #/relativity Kerr | 323.1 → 252.6 KB | **444.2 → 136.1** (123.9, 151.2, 147.1, 131.3, 136.1) | 460.8, 434.8, 444.2, 450.1, 437.9 |
+| #/stars-life | **313.1 → 112.8 KB** | **386.5 → 86.2** (80.3, 87.2, 87.7, 86.2, 75.0) | 393.3, 386.5, 384.7, 385.2, 404.5 |
+| #/stars | 314.0 → 213.5 KB | **409.8 → 89.9** (93.0, 89.0, 83.2, 89.9, 91.3) | 411.3, 391.1, 407.7, 409.8, 418.7 |
+| #/galaxies | 313.4 → 242.4 KB | **419.2 → 91.1** (91.1, 100.3, 109.0, 86.9, 89.6) | 419.2, 419.9, 421.7, 415.0, 415.1 |
+| #/wormhole | 313.0 → 242.0 KB | **419.8 → 97.6** (101.1, 101.3, 87.0, 96.7, 97.6) | 403.5, 421.4, 436.7, 419.8, 417.5 |
+
+Every after run was faster than every base run on each experience route. No route had a long task
+while loading except #/ (one, 54–59 ms, in both builds: the lab's start-up). First-load JS is the
+sum of gzip -9 of each fetched file, so splitting adds a little per-file overhead: #/ is 1.8 KB
+larger and now just over the 300 KB budget line above (302.3 KB; Play-enabled is unchanged).
+The base experience figures are 4 KB above TASK-0088's because the shared `fmt()` formatter
+(5a44eb8) landed since.
+
+Chunks (gzip -9 KB) after: entry `index` 63.3, `jsx-runtime` 4.6 and `react-dom` 1.4 (React,
+split out by Rolldown), `App` 72.3 (+ `App` CSS 2.1, the plate's `scene.css`, which no experience
+page uses), `education` 30.1 (the education barrel, used by App and four pages), `three` 129.3,
+`relativity` 3.3, `LabsNav` 0.8, `blackbody` 0.5, pages unchanged. #/stars-life loads neither
+`App` nor `three`; #/stars, #/galaxies, #/wormhole and #/relativity load `three` but not `App`.
+#/ loads no page chunk. `tests/e2e/smoke.mjs` now checks both (and that
+`dist/third-party-licenses.md` names react, react-dom, scheduler and three with their MIT text and
+is served by `vite preview`, SECURITY-0087 L3).
+
+**Cost moved, not removed:** the first visit to #/ from an experience page now fetches `App`
+(and `three` if not loaded) and shows "Loading the solar system lab…" for at least 300 ms (the
+throttle), as the experience pages already did when opened from #/. Not measured; a later task
+could preload a lab's chunk on hover or focus of its link in `LabsNav`.
+
+Not done: the education barrel (30.1 KB) loads in full on #/ and every page but #/stars. Splitting
+it means changing `education/index.ts` imports, outside this task's files.

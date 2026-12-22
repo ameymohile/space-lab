@@ -209,3 +209,11 @@ its 320 px minimum, for example 1277 px at 1024×768), which is intended. Below 
 stack in one scroll flow, as before.
 
 Reproduce: `node tests/e2e/perf.mjs play` against each build (five times each, alternating).
+
+**View overlay checkboxes (TASK-0066).** The three overlay checkboxes in `scene/Viewport` were the
+last inputs re-rendered by every snapshot. They are now `OverlayChecks`, memoised on their three
+flags with one stable handler (a ref to the newest `toggle`). Attribute writes on inputs during
+2 s of play at 60 days/s, default system, 1440×900, 3 runs each: before 540, 549, 540 (all of
+them on these checkboxes: 360 `name` + 180 `type` in the ui-perf run); after 0, 0, 0. ui-perf's
+"no input re-renders during play" assertion now counts the view's inputs too and fails on the
+old Viewport.

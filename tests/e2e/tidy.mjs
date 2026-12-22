@@ -1,6 +1,6 @@
 // TASK-0063: the view's Center control names what the plate is actually centred on (the frame
 // origin of scene/scale.ts originOf: the heaviest star or black hole, else body 0, else the
-// coordinate origin). Called from overlays.mjs with its browser, URL and step(), in Chrome
+// coordinate origin). Called from smoke.mjs with its browser, URL and step(), in Chrome
 // against the real lab.wasm. Checks the button text and the follow legend against the newest
 // worker snapshot, never only against a hard-coded name.
 const RECORD = () => {

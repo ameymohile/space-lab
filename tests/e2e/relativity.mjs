@@ -37,7 +37,8 @@ export function readNumber(text) {
   return mant * 10 ** exp;
 }
 
-export async function runRelativityTests({ browser, url, step }) {
+/** `chromePath` launches a second, SwiftShader Chrome for the strict-float32 shadow check. */
+export async function runRelativityTests({ browser, url, step, chromePath }) {
   const assert = (ok, message) => {
     if (!ok) throw new Error(message);
   };
@@ -437,16 +438,26 @@ export async function runRelativityTests({ browser, url, step }) {
 
   // TASK-0065 (CODEX-EXPERIENCES-M1c L1): the drawn shadow at the farthest observer. Device
   // pixel ratio 2 so the shadow is about 6 device pixels in radius rather than 3.
-  const hiDpi = await browser.newContext({
-    viewport: { width: 1440, height: 900 },
-    deviceScaleFactor: 2,
-    reducedMotion: "reduce",
-  });
-  try {
-    await step("TASK-0065: shadow drawn at 1e4 r_s within 10% of 2 asin(b_c / D)", async () => {
+  // TASK-0066: run it on the host GPU and again on SwiftShader. Strict float32 (SwiftShader)
+  // shows the acos(-d.z) quantisation the shader once had (332 black px, 8.31e-4 rad); some
+  // hardware GPUs evaluate it more precisely and hide it, so the software run is the real guard.
+  const shadowAt1e4 = async (b, gpu) => {
+    const hiDpi = await b.newContext({
+      viewport: { width: 1440, height: 900 },
+      deviceScaleFactor: 2,
+      reducedMotion: "reduce",
+    });
+    try {
       const p = await hiDpi.newPage();
       p.setDefaultTimeout(10_000);
       await p.goto(`${url}#/relativity`, { waitUntil: "load" });
+      const renderer = await p.evaluate(() => {
+        const gl = document.createElement("canvas").getContext("webgl");
+        const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+        return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : "unknown";
+      });
+      if (gpu === "SwiftShader")
+        assert(/swiftshader/i.test(renderer), `expected a SwiftShader renderer, got "${renderer}"`);
       const L = p.getByRole("region", { name: /^lensing/i });
       const box = L.getByRole("textbox", { name: /observer distance, exact/i });
       await box.fill("10000");
@@ -475,12 +486,27 @@ export async function runRelativityTests({ browser, url, step }) {
       const drawn = 2 * Math.atan((rPx / (h / 2)) * Math.tan(halfFov));
       const want = 2 * Math.asin(BC / 1e4);
       console.log(
-        `  shadow at 1e4 r_s: ${black} black px of ${h} rows, drawn ${drawn.toExponential(3)} rad, want ${want.toExponential(3)}`,
+        `  shadow at 1e4 r_s (${renderer}): ${black} black px of ${h} rows, drawn ${drawn.toExponential(3)} rad, want ${want.toExponential(3)}`,
       );
       near(drawn, want, 0.1, `drawn shadow diameter (rad; ${black} black pixels)`);
-      await p.close();
+    } finally {
+      await hiDpi.close();
+    }
+  };
+  await step("TASK-0065: shadow drawn at 1e4 r_s within 10% of 2 asin(b_c / D)", () =>
+    shadowAt1e4(browser, "host"),
+  );
+  await step("TASK-0066: same shadow under SwiftShader (strict float32)", async () => {
+    assert(chromePath, "no Chrome executable passed for the SwiftShader launch");
+    const soft = await browser.browserType().launch({
+      executablePath: chromePath,
+      headless: true,
+      args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
     });
-  } finally {
-    await hiDpi.close();
-  }
+    try {
+      await shadowAt1e4(soft, "SwiftShader");
+    } finally {
+      await soft.close();
+    }
+  });
 }

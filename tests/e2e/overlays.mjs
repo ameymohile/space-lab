@@ -6,7 +6,6 @@
 import "./ts-hooks.mjs";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { runTidyTests } from "./tidy.mjs";
 
 const { hzNormal, invariableNormal, overlayControl, pairNormal, rocheNormal, Z_NORMAL } =
   await import("../../apps/web/src/scene/overlays.ts");
@@ -218,6 +217,4 @@ export async function runOverlayTests({ browser, url, step }) {
   } finally {
     await context.close();
   }
-  // TASK-0063: the Center control names the actual frame origin (fresh context).
-  await runTidyTests({ browser, url, step });
 }

@@ -1,6 +1,7 @@
 // Orbital sonification on Web Audio (TASK-0017). A data-to-sound mapping, not space sound:
 // space is silent. See docs/AUDIO.md and the pure mapping in ./mapping.ts.
 import type { Snapshot } from "../model";
+import { type CockpitLayer, createCockpitLayer } from "./cockpit";
 import {
   createOrbitTracker,
   MAX_VOICES,
@@ -25,13 +26,18 @@ export type Sonifier = {
    */
   setEnabled(on: boolean): Promise<void>;
   readonly enabled: boolean;
-  /** Volume in [0, 1] (clamped) for a bus. Takes effect smoothly. */
+  /**
+   * Volume in [0, 1] (clamped) for a bus. Takes effect smoothly. The ambient bus carries the
+   * optional cockpit layer (./cockpit.ts); unmuting it is the cockpit toggle and builds the layer
+   * on first use. It starts muted.
+   */
   setVolume(bus: Bus, volume: number): void;
   setMuted(bus: Bus, muted: boolean): void;
   bus(bus: Bus): BusState;
   /**
    * Feeds the latest snapshot. `daysPerS` is the simulated rate; 0 means paused, which fades the
-   * tones out. Cheap: no allocation per call. Does nothing while disabled.
+   * tones out. The same rate drives the cockpit rumble. Cheap: no allocation per call. Does
+   * nothing while disabled.
    */
   update(snapshot: Snapshot, daysPerS: number): void;
   /** The AudioContext, once created (for tests and diagnostics). */
@@ -64,6 +70,8 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
   const lastPulseAt = new Float64Array(MAX_VOICES + 1).fill(-Infinity);
   let ctx: BaseAudioContext | null = null;
   let gains: Record<Bus, GainNode> | null = null;
+  let limiterNode: DynamicsCompressorNode | null = null;
+  let cockpit: CockpitLayer | null = null;
   let enabled = false;
   let disposed = false;
 
@@ -84,11 +92,12 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
     const sonification = c.createGain();
     sonification.gain.value = target("sonification");
     sonification.connect(master);
-    // Reserved for the optional cockpit layer (design.md); nothing feeds it yet.
+    // The optional cockpit layer (design.md, ./cockpit.ts), built when this bus is first unmuted.
     const ambient = c.createGain();
     ambient.gain.value = target("ambient");
     ambient.connect(master);
     gains = { master, sonification, ambient };
+    limiterNode = limiter;
     for (let k = 0; k <= MAX_VOICES; k++) {
       const osc = c.createOscillator();
       osc.type = "sine"; // pure partials keep simple period ratios consonant
@@ -104,6 +113,13 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
       osc.start();
       voices.push({ osc, level, pulse, on: false });
     }
+    ensureCockpit();
+  };
+
+  /** Builds the cockpit layer once the ambient bus is first unmuted with a context present. */
+  const ensureCockpit = () => {
+    if (cockpit || !ctx || !gains || state.ambient.muted) return;
+    cockpit = createCockpitLayer(ctx, gains.ambient);
   };
 
   const ramp = (p: AudioParam, value: number, tau: number) => {
@@ -147,6 +163,7 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
     },
     setMuted(b, muted) {
       state[b].muted = muted;
+      if (b === "ambient") ensureCockpit();
       if (gains) ramp(gains[b].gain, b === "master" ? masterTarget() : target(b), BUS_TAU_S);
     },
     bus(b) {
@@ -154,6 +171,7 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
     },
     update(snapshot, daysPerS) {
       if (!enabled || !ctx || disposed) return;
+      cockpit?.setRate(daysPerS);
       const n = tracker.update(snapshot);
       const tau = smoothingTau(daysPerS);
       const paused = !(daysPerS > 0);
@@ -194,8 +212,11 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
       disposed = true;
       enabled = false;
       const c = ctx;
+      const g = gains;
       ctx = null;
       gains = null;
+      cockpit?.dispose();
+      cockpit = null;
       for (const v of voices) {
         try {
           v.osc.stop();
@@ -203,8 +224,13 @@ export function createSonifier(options: SonifierOptions = {}): Sonifier {
           // already stopped
         }
         v.osc.disconnect();
+        v.level.disconnect();
+        v.pulse.disconnect();
       }
       voices.length = 0;
+      if (g) for (const b of ["sonification", "ambient", "master"] as const) g[b].disconnect();
+      limiterNode?.disconnect();
+      limiterNode = null;
       if (c && isRealtime(c) && c.state !== "closed") await c.close();
     },
   };

@@ -47,6 +47,7 @@ import { Merges } from "./ui/Merges";
 import { DerivedFacts, Diagnostics, Readout } from "./ui/Readout";
 import { SOUND_HEADING_ID, Sound } from "./ui/Sound";
 import { StarAge } from "./ui/StarAge";
+import { Tour } from "./ui/Tour";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
 
@@ -738,6 +739,8 @@ export function App() {
             </ul>
           </nav>
         )}
+        {/* TASK-0061: first-visit card and the way back to the tour, under the section index. */}
+        {snapshot && <Tour />}
         <Compare
           bodies={bodies}
           selected={body?.name ?? null}

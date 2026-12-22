@@ -26,6 +26,7 @@ import { runRelativityTests } from "./relativity.mjs";
 import { runStarsTests } from "./stars.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
+import { runTourTests } from "./tour.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
 import { runWormholeTests } from "./wormhole.mjs";
 
@@ -239,6 +240,7 @@ try {
   if (loaded) await runGalaxyTests({ browser, url, step, axeSource }); // TASK-0058 galaxies
   if (loaded) await runWormholeTests({ browser, url, step, axeSource }); // TASK-0059 wormholes
   if (ready) await runGraphsTests({ browser, url, step, axeSource }); // TASK-0060 graphs
+  if (ready) await runTourTests({ browser, url, step, axeSource }); // TASK-0061 first-visit tour
 } finally {
   await browser.close();
   await server.close();

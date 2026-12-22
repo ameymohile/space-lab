@@ -1,0 +1,9 @@
+# TASK-0020 Resolve close encounters with substeps before merging
+Assigned. Owner: **Codex** "physics". Branch task/0020-substeps, worktree .tools/0020-substeps, base 4c84b1b.
+**Problem.** TASK-0015's step_merging merges whenever the conservative guard trips on an approach, so near misses get merged (see its open issues). Fixed h = 3600 s also halts or merges whenever any pair gets tight. That is scientifically wrong and will be common in the M2 builder.
+**Allowed:** crates/simulation-core/**, docs/SCIENCE.md, docs/contracts/v2-core-merging.md (propose edits in a marked "Proposed v2.1" section), this file.
+## Acceptance
+- [ ] Inside one external step of h, when a guard trips, recursively subdivide that step (symmetric velocity-Verlet substeps, bisecting to depth ≤ 12, i.e. h/4096) until the guards pass. Merge **only** on actual surface contact detected at substep resolution (or at max depth with a closing contact predicted within the substep, documented). Keep atomicity, determinism and fixed external time. Expose the substep count and minimum substep through a lightweight `StepStats` from an additive method (for example `step_merging_stats`), and keep the existing methods source-compatible.
+- [ ] Document that variable substepping breaks strict symplecticity during encounters (time-reversible only if the subdivision is symmetric), and quantify the energy error in a test.
+- [ ] Tests: a near miss (periapsis just outside the radii sum) does **not** merge and conserves energy within a stated bound; a true graze merges; a Moon-like satellite around an Earth with h = 3600 s that previously tripped the local-phase guard (e.g. a 10× tighter orbit) now runs through substeps; a performance bound on the worst-case substeps per step; existing tests still pass; and the inner-system run takes no substeps (no cost in the common case).
+- [ ] Pass fmt, clippy -D warnings, cargo test --workspace, and the release ignored tests.

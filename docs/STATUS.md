@@ -74,3 +74,8 @@ Updated 2026-12-22 ~02:30 EST by the Claude Code orchestrator.
 - Running: 0070 cross-review (Codex reviews 0068, Claude reviews 0069).
 - Note for agents: smoke tests the root dist/ (built by `vite build` at the repo root), not apps/web/dist.
 - Open: no real screen reader / Safari / Firefox pass (Firefox not installed; WebKit would need a download); one new biome warning in ui-state.mjs (unused `timer` per biome).
+
+## Update (after TASK-0073)
+- Integrated: 0070 cross-reviews (Codex on 0068: M1 anchor identity, M2 merge attribution, L1 contracts; Claude on 0069: M1 unknown luminosity, L1–L4), 0071 catalog anchor through merges + interval-end merge reporting (Codex), 0072 autosave follow-ups (Claude), 0073 unknown luminosity withholds T_eq/HZ (Codex). Contract clarifications pasted (core v2 compact rule; wasm-v1 lab_merge survivor rule and field 1; T_eq NaN rule). Replay refusal text de-duplicated. Gates 22/22.
+- All review findings from STATE/CODEX-SCIENCE/CODEX-APP/CODEX-EXPERIENCES-M1c, CODEX-SECOND-M1c, CODEX-0068 and CLAUDE-0069 are fixed.
+- Open: real screen reader, Safari, Firefox; multi-tab autosave out of scope.

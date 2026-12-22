@@ -44,13 +44,17 @@ const SUP: Record<string, string> = {
   "9": "⁹",
 };
 
+// One shared formatter: toLocaleString with options builds a new Intl.NumberFormat per call, the
+// largest script cost on several pages (TASK-0088). Same output on 200,000 random values.
+const FIXED = new Intl.NumberFormat("en-US", { maximumFractionDigits: 10 });
+
 /** n significant figures; scientific "1.23 × 10⁶" outside 1e-3..1e5. */
 export function fmt(x: number, sig = 4): string {
   if (!Number.isFinite(x)) return String(x);
   if (x === 0) return "0";
   const a = Math.abs(x);
   if (a >= 1e-3 && a < 1e5) {
-    return Number(x.toPrecision(sig)).toLocaleString("en-US", { maximumFractionDigits: 10 });
+    return FIXED.format(Number(x.toPrecision(sig)));
   }
   const [raw, e] = x.toExponential(sig - 1).split("e");
   // Trailing zeros are dropped, as in the fixed-point branch ("1 × 10¹⁰", "4.3 × 10⁶").

@@ -16,7 +16,8 @@ import {
 import { catalogMass, daysText, elapsedDays, tdbCalendar } from "./ui/format";
 import { Learn } from "./ui/Learn";
 import { Library, type LibraryDeps, RestoreBanner, useLibrary } from "./ui/Library";
-import { Diagnostics, Readout } from "./ui/Readout";
+import { Merges } from "./ui/Merges";
+import { DerivedFacts, Diagnostics, Readout } from "./ui/Readout";
 import { Sound } from "./ui/Sound";
 import { PLAY_BUTTON_ID, Transport } from "./ui/Transport";
 import { type Phase, useSim } from "./ui/useSim";
@@ -126,6 +127,15 @@ export function App() {
         break;
     }
   }, [completed]);
+
+  // TASK-0031: a merge that absorbed the selected body moves the selection to its survivor.
+  // Runs once per merged event (or when the notice is cleared, with nothing to do).
+  const latestMerges = sim.state.merges.latest;
+  useLayoutEffect(() => {
+    let name = selectedRef.current;
+    for (const m of latestMerges) if (m.absorbed === name) name = m.survivor;
+    if (name !== selectedRef.current) setSelectedName(name);
+  }, [latestMerges]);
 
   // After Retry, land on Play once the engine is ready again.
   useEffect(() => {
@@ -289,6 +299,8 @@ export function App() {
           </p>
         )}
 
+        <Merges merges={sim.state.merges.list} onDismiss={sim.dismissMerges} />
+
         {/* With retained data, the fatal state still gets its own persistent recovery panel. */}
         {snapshot && phase === "load-failed" && (
           <div className="halted">
@@ -420,6 +432,7 @@ export function App() {
               </section>
             )}
             <Readout body={body} bodies={bodies} earthKg={earthKg} sunKg={sunKg} epoch={epoch} />
+            <DerivedFacts body={body} bodies={bodies} />
             {limits && (
               <NovaPanel
                 bodies={bodies}
@@ -438,7 +451,7 @@ export function App() {
                 epoch={epoch}
               />
             )}
-            <Learn key={`learn-${body.name}`} bodyName={body.name} />
+            <Learn key={`learn-${body.name}`} body={body} templates={sim.state.templates} />
           </>
         ) : (
           <>

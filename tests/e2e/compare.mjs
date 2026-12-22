@@ -37,7 +37,7 @@ export async function runCompareTests({ browser, url, step }) {
       await openTable(page);
       const t = table(page);
       const headers = await t.locator('thead th[scope="col"]').allInnerTexts();
-      assert(headers.length === 4, `headers: ${headers.join(" | ")}`);
+      assert(headers.length === 5, `headers: ${headers.join(" | ")}`);
       for (const unit of ["(AU)", "(km/s)", "(Earth masses)"])
         assert(
           headers.some((h) => h.includes(unit)),

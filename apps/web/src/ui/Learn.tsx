@@ -1,14 +1,98 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { type Classification, type Entry, getBodyEntry, getEntry } from "../education";
+import {
+  type Classification,
+  type Entry,
+  getBodyEntry,
+  getEntry,
+  getStarKindEntry,
+  getTemplateEntry,
+} from "../education";
+import type { Body } from "../model";
+import type { BuilderOption } from "../sim/protocol";
+import { spectralClass } from "./Readout";
 
-/** Concepts that can open in the panel from any body. */
+/** Concepts that can open in the panel from any body (education-unit scans this list). */
 const TOPICS = [
   "newtonian-gravity",
   "velocity-verlet",
   "barycenter",
   "synthetic-phases",
   "scale",
+  // TASK-0031: builder and derived-value topics.
+  "main-sequence",
+  "spectral-classes",
+  "binary-stars",
+  "black-holes",
+  "super-earths",
+  "mini-neptunes",
+  "hot-jupiters",
+  "ocean-worlds",
+  "osculating-orbits",
+  "equilibrium-temperature",
+  "habitable-zone",
+  "collisions-merging",
+  "close-encounters",
+  "horizons-epoch",
+  "system-masses",
 ] as const;
+type Topic = (typeof TOPICS)[number];
+
+/** The same topics in labelled groups, so the list stays scannable. */
+const TOPIC_GROUPS: readonly { label: string; ids: readonly Topic[] }[] = [
+  {
+    label: "Concepts",
+    ids: ["newtonian-gravity", "velocity-verlet", "barycenter", "synthetic-phases", "scale"],
+  },
+  { label: "Stars", ids: ["main-sequence", "spectral-classes", "binary-stars", "black-holes"] },
+  {
+    label: "Planet archetypes",
+    ids: ["super-earths", "mini-neptunes", "hot-jupiters", "ocean-worlds"],
+  },
+  {
+    label: "Orbits, climate and events",
+    ids: [
+      "osculating-orbits",
+      "equilibrium-temperature",
+      "habitable-zone",
+      "collisions-merging",
+      "close-encounters",
+    ],
+  },
+  { label: "Real Solar System data", ids: ["horizons-epoch", "system-masses"] },
+];
+
+/** Builder bodies are named "<Template> N" (wasm-v1.3). */
+const BUILDER_SUFFIX = /\s\d+$/;
+/** wasm-v1.3 star kinds, by id. */
+const STAR_KIND = { redDwarf: 0, sunLike: 1, fType: 2, bType: 3, presentSun: 4, blackHole: 5 };
+
+/**
+ * The selected body's entry: its own by name, else its template's or star kind's topic.
+ * Snapshots carry no template or star-kind id (lab_body field 11 is not exposed), so the template
+ * is matched by the "<Template> N" name and a star by its kind, provenance and spectral class.
+ */
+export function bodyEntry(
+  body: Body,
+  templates: readonly BuilderOption[],
+): { entry: Entry | undefined; own: boolean } {
+  const own = getBodyEntry(body.name);
+  if (own) return { entry: own, own: true };
+  if (body.kind === "blackHole")
+    return { entry: getStarKindEntry(STAR_KIND.blackHole), own: false };
+  if (body.kind === "star") {
+    if (body.stellarProvenance === "observed")
+      return { entry: getStarKindEntry(STAR_KIND.presentSun), own: false };
+    const kind =
+      { M: STAR_KIND.redDwarf, F: STAR_KIND.fType, B: STAR_KIND.bType }[
+        spectralClass(body.teffK) ?? ""
+      ] ?? STAR_KIND.sunLike;
+    return { entry: getStarKindEntry(kind), own: false };
+  }
+  const prefix = body.name.replace(BUILDER_SUFFIX, "");
+  const template = templates.find((t) => t.name === prefix);
+  const entry = (template && getTemplateEntry(template.id)) ?? getBodyEntry(prefix);
+  return { entry, own: false };
+}
 
 const CLASS_LABEL: Record<Classification, string> = {
   observed: "Observed",
@@ -23,14 +107,16 @@ const CLASS_LABEL: Record<Classification, string> = {
  * The selected body's explanation, with concept topics that open in the same panel.
  * Key it by body name so the topic history resets when the selection changes.
  */
-export function Learn({ bodyName }: { bodyName: string }) {
+export function Learn({ body, templates }: { body: Body; templates: readonly BuilderOption[] }) {
+  const bodyName = body.name;
   const [stack, setStack] = useState<string[]>([]);
   const navigated = useRef(false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
 
   const topicId = stack.at(-1);
-  const entry = topicId ? getEntry(topicId) : getBodyEntry(bodyName);
+  const resolved = topicId ? null : bodyEntry(body, templates);
+  const entry = topicId ? getEntry(topicId) : resolved?.entry;
   const previousId = stack.at(-2);
   const backTitle = previousId ? (getEntry(previousId)?.title ?? previousId) : bodyName;
 
@@ -62,25 +148,34 @@ export function Learn({ bodyName }: { bodyName: string }) {
           <span aria-hidden="true">←</span> Back to {backTitle}
         </button>
       )}
+      {resolved && entry && !resolved.own && (
+        <p className="hint">
+          {bodyName} has no entry of its own, so this is the general topic for its type.
+        </p>
+      )}
       {entry ? (
         <EntryView entry={entry} />
       ) : (
         <p className="hint">An explanation for {title} is unavailable.</p>
       )}
-      <div className="learn-topics">
-        <p className="learn-label" id={`${headingId}-topics`}>
-          Concepts
-        </p>
-        <ul aria-labelledby={`${headingId}-topics`}>
-          {TOPICS.filter((id) => id !== topicId).map((id) => (
-            <li key={id}>
-              <button type="button" className="btn btn-small" onClick={() => open(id)}>
-                {getEntry(id)?.title ?? id}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
+      {TOPIC_GROUPS.map((group, g) => (
+        <div className="learn-topics" key={group.label}>
+          <p className="learn-label" id={`${headingId}-topics-${g}`}>
+            {group.label}
+          </p>
+          <ul aria-labelledby={`${headingId}-topics-${g}`}>
+            {group.ids
+              .filter((id) => id !== topicId && getEntry(id))
+              .map((id) => (
+                <li key={id}>
+                  <button type="button" className="btn btn-small" onClick={() => open(id)}>
+                    {getEntry(id)?.title ?? id}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      ))}
     </section>
   );
 }

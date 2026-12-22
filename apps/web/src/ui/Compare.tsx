@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Body } from "../model";
-import { AU_M, distanceBetween, fixed, isNum, norm, significant } from "./format";
+import { AU_M, distanceBetween, fixed, isNum, norm, SECONDS_PER_DAY, significant } from "./format";
 
 /** At most 2 Hz while running, so the table can be read and is not a moving target. */
 const RUNNING_INTERVAL_MS = 500;
@@ -16,6 +16,8 @@ export type BodyRow = {
   speedKmS: number | null;
   /** Mass in Earth masses (Earth's catalog mass); null without that unit. */
   earthMasses: number | null;
+  /** TASK-0031: osculating period about the host in days; null without a host or if unbound. */
+  periodDays: number | null;
 };
 
 export function bodyRow(body: Body, index: number, sun: Body | undefined, earthKg: number | null) {
@@ -28,6 +30,7 @@ export function bodyRow(body: Body, index: number, sun: Body | undefined, earthK
     distanceAu: isNum(fromSun) ? fromSun / AU_M : null,
     speedKmS: isNum(speed) ? speed / 1000 : null,
     earthMasses: earthKg === null ? null : body.massKg / earthKg,
+    periodDays: isNum(body.derived.periodS) ? body.derived.periodS / SECONDS_PER_DAY : null,
   } satisfies BodyRow;
 }
 
@@ -50,7 +53,7 @@ function useThrottled<T>(value: T, ms: number, live: boolean): T {
   return live ? shown : value;
 }
 
-type Key = "name" | "distanceAu" | "speedKmS" | "earthMasses";
+type Key = "name" | "distanceAu" | "speedKmS" | "earthMasses" | "periodDays";
 type Sort = { key: Key; dir: "ascending" | "descending" } | null;
 
 const COLUMNS: readonly { key: Key; label: string; unit?: string }[] = [
@@ -58,6 +61,7 @@ const COLUMNS: readonly { key: Key; label: string; unit?: string }[] = [
   { key: "distanceAu", label: "Distance from the Sun", unit: "AU" },
   { key: "speedKmS", label: "Speed", unit: "km/s" },
   { key: "earthMasses", label: "Mass", unit: "Earth masses" },
+  { key: "periodDays", label: "Orbital period", unit: "days" },
 ];
 
 function compare(a: BodyRow, b: BodyRow, sort: Sort): number {
@@ -124,7 +128,8 @@ export function Compare({
             Bodies side by side <span className="sub">{order}</span>
             <span className="sub">
               Simulated values{running ? ", refreshed twice a second while running" : ""}. Speed is
-              relative to the starting barycenter. Select a row to inspect that body.
+              relative to the starting barycenter. Orbital period is osculating, around each body's
+              host. Select a row to inspect that body.
             </span>
           </caption>
           <thead>
@@ -178,6 +183,13 @@ export function Compare({
                   </td>
                   <td className="compare-num num">{fixed(r.speedKmS, 3)}</td>
                   <td className="compare-num num">{significant(r.earthMasses, 4, true)}</td>
+                  <td className="compare-num num">
+                    {r.periodDays === null ? (
+                      <NotApplicable why="no orbit: the dominant body, or unbound from its host" />
+                    ) : (
+                      significant(r.periodDays, 4, true)
+                    )}
+                  </td>
                 </tr>
               );
             })}

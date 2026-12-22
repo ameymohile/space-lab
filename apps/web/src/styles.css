@@ -1278,3 +1278,43 @@ input[type="radio"] {
   }
 }
 /* ---------- end TASK-0024 ---------- */
+
+/* ---------- TASK-0031: derived values and merge notice ---------- */
+.derived {
+  display: grid;
+  gap: var(--s2);
+  padding-top: var(--s4);
+  border-top: 1px solid var(--edge);
+}
+
+.derived h3 {
+  font: 600 0.875rem var(--sans);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text);
+}
+
+.derived .sub a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.merges {
+  display: grid;
+  gap: var(--s2);
+  justify-items: start;
+  padding: var(--s4);
+  background: var(--surface);
+  border-top: 3px solid var(--accent);
+}
+
+.merges h2 {
+  font: 600 1rem var(--sans);
+  color: var(--text);
+}
+
+.merges ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+/* ---------- end TASK-0031 ---------- */

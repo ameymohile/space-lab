@@ -1,0 +1,77 @@
+.orbit-plate,
+.plate-error {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #080b12;
+  color: #f5f1e8;
+}
+.orbit-plate canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.plate-error {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 20px;
+}
+.plate-tools {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+  background: #0d131f;
+  border: 1px solid #697b91;
+  border-radius: 9px;
+}
+.plate-tools span {
+  color: #f5f1e8;
+  font: 500 12px system-ui;
+  font-variant-numeric: tabular-nums;
+  width: 48px;
+  text-align: center;
+}
+.plate-tools button {
+  display: grid;
+  place-content: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 7px;
+  color: inherit;
+  background: transparent;
+  font: 400 22px / 1 system-ui;
+  cursor: pointer;
+  padding: 0;
+}
+.plate-tools button:is(:first-child, :last-child) {
+  font-size: 24px;
+}
+.plate-tools button:nth-child(2) {
+  border-right: 1px solid #697b91;
+  border-radius: 0;
+}
+.plate-tools button:last-child {
+  border-left: 1px solid #697b91;
+  border-radius: 0 7px 7px 0;
+}
+.plate-tools button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.plate-tools button:focus-visible {
+  outline: 3px solid #97deff;
+  outline-offset: 1px;
+}
+.plate-tools button:hover:enabled {
+  background: #263449;
+}
+.plate-tools button:active:enabled {
+  color: #ffc36b;
+}

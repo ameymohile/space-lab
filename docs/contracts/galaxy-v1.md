@@ -1,0 +1,11 @@
+# Galaxy encounters v1 (accepted 2026-12-22; TASK-0057 provides, TASK-0058 consumes)
+A separate model from the solar-system Lab. Brief, later layer 4: "Milky Way and other galaxies (galaxy collisions as a separate model)".
+## Model
+A restricted three-body ("Toomre & Toomre 1972") encounter. Two galaxies are point masses moving under mutual gravity, optionally softened by Plummer softening ε. Each carries a disk of massless test particles on initially circular orbits; the particles feel both centres and do not feel each other. It is labelled "Restricted N-body approximation (Toomre & Toomre 1972): no dark-matter halo dynamics, no self-gravity of the disks, no gas". Internal units are kpc, Myr and M☉, with G = 4.49850215e-12 kpc³ M☉⁻¹ Myr⁻² (state the derivation from SI in the docs). The integrator is leapfrog (KDK) with a fixed dt, and the centres are substepped if needed.
+## Wasm exports (in simulation-wasm, a new module `galaxy.rs`, with their own thread_local state independent of Lab)
+- `gal_reset(m1, m2, r_peri_kpc, e, incl1_deg, incl2_deg, n_per_disk: u32, disk_r_kpc, softening_kpc, seed: u32) -> i32`. The two centres start on a two-body orbit, parabolic when e = 1 (hyperbolic for e > 1, bound for e < 1), placed so that pericentre happens after a few dynamical times. Disks of n_per_disk particles (1 to 5000 each) are placed in rings from 0.2 to 1.0 × disk_r with circular velocities about their own centre. incl is the disk's tilt relative to the orbital plane; 0 means prograde in-plane. Status codes are as in wasm-v1.
+- `gal_step(n: u32, dt_myr: f64) -> i32`: advances n steps, n ≤ 10000 per call.
+- `gal_time_myr() -> f64`, `gal_count() -> u32` (total particles), `gal_centre(i, axis) -> f64`, and `gal_positions_ptr() -> u32`: a pointer into linear memory holding f32 xyz triples for all particles in kpc, with the disk-1 particles first. The view is valid until the next gal_* call, and the renderer copies it.
+- `gal_energy_drift() -> f64` for the two centres (a sanity diagnostic).
+## Worker and UI
+`apps/web/src/galaxy/engine.ts` exports `createGalaxyEngine(): Promise<GalaxyEngine>` with `reset(params)`, `step(n, dtMyr) → { timeMyr, positions: Float32Array (transferred), centres: [[x,y,z],[x,y,z]], drift }` and `dispose()`. It runs in its own worker, `galaxy/worker.ts`, loading lab.wasm.

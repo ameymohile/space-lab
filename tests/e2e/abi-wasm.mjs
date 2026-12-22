@@ -136,3 +136,81 @@ test("Nova is generated, limited to one, and removable", async () => {
   // v1.1 #2: one Nova at a time; a new one may follow a removal.
   assert.deepEqual(lab.addPlanet(l.addOrbitMinM, l.addMassMinKg), { ok: true });
 });
+
+// ---- wasm-v1.2 presets ---------------------------------------------------------------------
+
+const HORIZONS = [
+  "Sun",
+  "Mercury",
+  "Venus",
+  "Earth",
+  "Mars",
+  "Jupiter",
+  "Saturn",
+  "Uranus",
+  "Neptune",
+  "Moon",
+  "Pluto",
+];
+
+test("v1.2: presets are listed with epochs and init ends on preset 0", async () => {
+  const { lab } = await load();
+  lab.reset();
+  const presets = lab.listPresets();
+  assert.ok(presets.length >= 2);
+  assert.equal(presets[0].id, 0);
+  assert.equal(presets[0].epochJdTdb, null);
+  assert.equal(presets[1].name, "Solar System (JPL Horizons)");
+  assert.equal(presets[1].epochJdTdb, 2461041.5); // 2026-01-01 00:00 TDB
+  const s = lab.snapshot();
+  assert.equal(s.preset, 0);
+  assert.equal(s.epochJdTdb, null);
+  assert.equal(s.bodies.length, 5);
+});
+
+test("v1.2: loading the Horizons preset builds it at t = 0 with its epoch", async () => {
+  const { lab } = await load();
+  lab.reset();
+  lab.step(48);
+  assert.deepEqual(lab.loadPreset(1), { ok: true });
+  const s = lab.snapshot();
+  assert.ok(isValidSnapshot(s));
+  assert.equal(s.preset, 1);
+  assert.equal(s.epochJdTdb, 2461041.5);
+  assert.equal(s.elapsedS, 0);
+  assert.deepEqual(
+    s.bodies.map((b) => b.name),
+    HORIZONS,
+  );
+  for (const b of s.bodies) {
+    assert.equal(b.generated, false);
+    assert.ok(b.catalogMassKg > 0, `${b.name} catalog mass`);
+  }
+  assert.deepEqual(lab.step(24).outcome, { ok: true });
+  assert.equal(lab.snapshot().epochJdTdb, 2461041.5, "epoch is fixed at t = 0");
+});
+
+test("v1.2: switching is atomic: an unknown preset leaves the run unchanged", async () => {
+  const { lab, raw } = await load();
+  lab.reset();
+  lab.loadPreset(1);
+  lab.step(24);
+  const before = lab.snapshot();
+  assert.equal(lab.loadPreset(raw.lab_preset_count()).code, "invalid");
+  assert.equal(lab.loadPreset(99).code, "invalid");
+  assert.deepEqual(lab.snapshot(), before);
+});
+
+test("v1.2: reset restores the current preset", async () => {
+  const { lab } = await load();
+  lab.reset();
+  lab.loadPreset(1);
+  const fresh = lab.snapshot();
+  assert.deepEqual(lab.removeBody(10), { ok: true }); // Pluto
+  lab.step(24);
+  assert.deepEqual(lab.reset(), { ok: true });
+  assert.deepEqual(lab.snapshot(), fresh);
+  assert.deepEqual(lab.loadPreset(0), { ok: true });
+  assert.equal(lab.snapshot().epochJdTdb, null);
+  assert.equal(lab.snapshot().bodies.length, 5);
+});

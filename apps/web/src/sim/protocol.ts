@@ -16,6 +16,14 @@ export type Limits = Readonly<{
   maxStepsPerCall: number;
 }>;
 
+/** A starting system offered by lab.wasm (worker-v1.2). */
+export type Preset = Readonly<{
+  id: number;
+  name: string;
+  /** TDB Julian date at t = 0 for epoch presets (observed vectors); null for idealized ones. */
+  epochJdTdb: number | null;
+}>;
+
 /** Edits restart the run from t = 0. `id` correlates the reply. */
 export type Command =
   | { type: "init" }
@@ -25,13 +33,15 @@ export type Command =
   | { type: "reset"; id: number }
   | { type: "setMass"; id: number; index: number; massKg: number }
   | { type: "addPlanet"; id: number; orbitM: number; massKg: number }
-  | { type: "removeBody"; id: number; index: number };
+  | { type: "removeBody"; id: number; index: number }
+  /** Builds preset `preset` from t = 0 and makes it current; `reset` then restores it. */
+  | { type: "loadPreset"; id: number; preset: number };
 
 export type FailureCode = "invalid" | "encounter" | "numerical" | "notReady" | "load";
 
 export type WorkerEvent =
   /** First event after a successful init. Followed by a snapshot. */
-  | { type: "ready"; limits: Limits }
+  | { type: "ready"; limits: Limits; presets: readonly Preset[] }
   /** Sent after init, every accepted edit, and at most ~30 Hz while running. */
   | { type: "snapshot"; snapshot: Snapshot; running: boolean; rate: Rate }
   /** Edit outcome. On rejection the previous run continues unchanged. */

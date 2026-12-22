@@ -1,0 +1,9 @@
+# TASK-0031 Inspector: derived values, merges, builder learning, compare period
+Assigned. Owner: Claude "ui6". Branch task/0031-derived-ui, worktree .tools/0031-derived-ui, base e75f6b5.
+**Allowed:** apps/web/src/ui/Readout.tsx, ui/Compare.tsx, ui/Learn.tsx, ui/FieldHelp.tsx, a new ui/Merges.tsx, small wiring in App.tsx and useSim.ts, a marked styles.css block, tests/e2e/derived.mjs (new; call it from smoke.mjs), this file. TASK-0030 edits App.tsx in parallel; keep your diffs localized.
+## Acceptance
+- [ ] Readout adds an "Orbit" group from Body.derived: host name, semi-major axis (au/km), eccentricity, period (days/years), each with a help toggle (the new fieldHelp keys) and a classification tag ("Osculating, simulated"). A "Climate" group: equilibrium temperature (K and °C) with its assumptions inline (albedo, f = 1/4, no greenhouse), and habitable-zone status as text ("Inside the conservative habitable zone" etc., never colour-only, with Kopparapu 2014 cited via Learn). Stars: luminosity (L☉), T_eff, spectral class if derivable, and the provenance tag "Observed" / "Zero-age fit". Missing values show "—" with a reason.
+- [ ] Merges: on the `merged` event, a persistent, dismissible notice listing "X absorbed Y at day N", announced once in the live region; selection moves to the survivor if the absorbed body was selected.
+- [ ] Learn: add builder topics (stars, archetypes, collisions, close encounters, habitable zone, equilibrium temperature, the Horizons epoch, system masses) to the topic list; the selected body's entry resolves via getTemplateEntry/getStarKindEntry when it has no name entry.
+- [ ] Compare: add the period column (derived.periodS), sortable.
+- [ ] npm run check -- --require-browser passes, including derived e2e: preset 1 → Earth shows a ≈ 1.00 au, period ≈ 365 d, T_eq ≈ 255 K, "inside"; the Moon's host is Earth; Venus is "too hot".

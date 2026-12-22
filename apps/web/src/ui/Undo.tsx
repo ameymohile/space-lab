@@ -1,42 +1,119 @@
 // Undo and redo of experiment edits (TASK-0074, roadmap M2). A run is a scenario-v2 recipe: the
 // preset plus the ordered edits in the edit log (useSim `recipe`). Undo replays the recipe
-// without its last edit through the library's replay path (./replay.ts), so the run restarts at
-// day 0; Redo sends the undone edit again. No worker or wasm change: both are ordinary edits.
+// without its last step through the library's replay path (./replay.ts), so the run restarts at
+// day 0; Redo sends the undone edits again. No worker or wasm change: both are ordinary edits.
+//
+// TASK-0085: one undo step per learner action. The log's UI-only `steps` group the edits one
+// action produced (a canvas placement's addBody and setState), and `before` keeps what the
+// latest Reset or change of starting system replaced, so those undo as one step each too.
 //
 // The redo stack belongs to the edit-log revision it was made at. Any other change (a new edit,
 // Reset, a preset or library load, Retry) moves the revision on and the stack is dropped.
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  type HistoryEntry,
   SCENARIO_SCHEMA,
   SCENARIO_VERSION,
   type Scenario,
   type ScenarioEdit,
 } from "../persistence/scenario";
 import { routeFor } from "../routes";
+import { daysText, elapsedDays } from "./format";
 import type { LibraryState } from "./Library";
 import { describeEdit, replayOps, runEdit } from "./replay";
-import { recipeEditCount, type Sim } from "./useSim";
+import { type PriorRecipe, type Recipe, recipeEditCount, type Sim } from "./useSim";
 
 export const UNDO_BUTTON_ID = "undo-button";
 export const REDO_BUTTON_ID = "redo-button";
 const UNDO_WHY_ID = "undo-why";
 const REDO_WHY_ID = "redo-why";
 const UNDO_NOTE_ID = "undo-note";
+const UNDO_CONFIRM_ID = "undo-confirm";
 
-/**
- * The edit log restarts at Reset and at a "Load <system>" button. A library load replays its
- * preset load and then its edits, so those edits can be undone one by one (CODEX-0074 wording).
- */
-export const NOTHING_TO_UNDO =
-  "Nothing to undo. Changes are counted from the last Reset or change of starting system.";
+export const NOTHING_TO_UNDO = "Nothing to undo.";
 export const NOTHING_TO_REDO = "Nothing to redo.";
+/** HCI-0080 L3: one line when neither button has anything to do. */
+export const NOTHING_EITHER = "Nothing to undo or redo yet.";
 /** scenario-v2 known limit: a merged run cannot be rebuilt by replaying its edits. */
 export const MERGED_UNDO =
   "Undo and redo are off: this run includes a collision, which replaying the changes can't reproduce. Reset or load a system to use them again.";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const MAC = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform ?? "");
+const MOD = MAC ? "Cmd" : "Ctrl";
 
-type Redo = Readonly<{ edits: readonly ScenarioEdit[]; rev: number }>;
+type Boundary = PriorRecipe["cause"];
+/** One undone learner action: the edits it recorded, or a Reset or change of starting system. */
+type Step = Readonly<{ kind: "edits"; edits: readonly ScenarioEdit[] }> | Boundary;
+type Redo = Readonly<{ steps: readonly Step[]; rev: number }>;
+
+/** The last undo step of the log and the recipe that remains without it. */
+type Undoable = {
+  step: Step;
+  /** The remaining recipe's log, its undo steps and the boundary before it. */
+  preset: number;
+  history: readonly HistoryEntry[];
+  steps: readonly number[];
+  before: PriorRecipe | null;
+  /** Set when the remaining recipe cannot be rebuilt (its run had a collision). */
+  refused: string | null;
+};
+
+function lastStep(recipe: Recipe): Undoable | null {
+  const { history, steps } = recipe;
+  if (history.length === 0) {
+    const prior = recipe.before;
+    if (!prior) return null;
+    const what = prior.cause.kind === "reset" ? "the reset" : "the change of starting system";
+    return {
+      step: prior.cause,
+      preset: prior.preset,
+      history: prior.history,
+      steps: prior.steps,
+      before: prior.before,
+      refused: prior.merged
+        ? `Can't undo ${what}: the run before it included a collision, which replaying the changes can't reproduce.`
+        : null,
+    };
+  }
+  const id = steps.at(-1);
+  let keep = history.length - 1;
+  while (keep > 0 && steps[keep - 1] === id) keep--;
+  const edits = history
+    .slice(keep)
+    .filter((e): e is ScenarioEdit => e.type !== "loadPreset" && e.type !== "reset");
+  if (edits.length === 0) return null;
+  return {
+    step: { kind: "edits", edits },
+    preset: recipe.preset,
+    history: history.slice(0, keep),
+    steps: steps.slice(0, keep),
+    before: recipe.before,
+    refused: null,
+  };
+}
+
+/** The scenario a log stands for, without parseScenario's 64-edit cap (CODEX-0074 M1). */
+function scenarioOf(preset0: number, history: readonly HistoryEntry[]): Scenario {
+  let preset = preset0;
+  let edits: ScenarioEdit[] = [];
+  for (const entry of history) {
+    if (entry.type === "loadPreset") {
+      preset = entry.preset;
+      edits = [];
+    } else if (entry.type === "reset") edits = [];
+    else edits.push(entry);
+  }
+  return {
+    schema: SCENARIO_SCHEMA,
+    version: SCENARIO_VERSION,
+    name: "Undo",
+    createdAt: new Date(0).toISOString(),
+    appVersion: __APP_VERSION__,
+    preset: preset as Scenario["preset"],
+    edits,
+  };
+}
 
 export type UndoDeps = {
   sim: Sim;
@@ -50,6 +127,8 @@ export type UndoDeps = {
 export type UndoView = {
   /** CODEX-0074 L4: the last undo or redo failure, shown until the next change. */
   error: string | null;
+  /** HCI-0080 M6: the shortcut's "press again to restart" question, while it stands. */
+  confirm: string | null;
   undoLabel: string;
   redoLabel: string;
   undoReason: string | null;
@@ -70,7 +149,7 @@ function isTextField(target: EventTarget | null): boolean {
 
 export function useUndo(deps: UndoDeps): UndoView {
   const { sim, blocked } = deps;
-  const { recipe } = sim.state;
+  const { recipe, presets } = sim.state;
   const [redo, setRedo] = useState<Redo | null>(null);
   const [working, setWorking] = useState<"undo" | "redo" | null>(null);
   // CODEX-0074 L1: set synchronously, so a second activation in the same task (before React
@@ -78,6 +157,18 @@ export function useUndo(deps: UndoDeps): UndoView {
   const inFlight = useRef(false);
   // CODEX-0074 L4: shown while the edit log is still at the revision the failure left.
   const [failure, setFailure] = useState<{ text: string; rev: number } | null>(null);
+  // HCI-0080 M6: a shortcut that would discard elapsed time asks first; the same shortcut again
+  // goes ahead. Read synchronously by the key handler, rendered from state.
+  const [armed, setArmedState] = useState<{
+    kind: "undo" | "redo";
+    text: string;
+    rev: number;
+  } | null>(null);
+  const armedRef = useRef(armed);
+  const setArmed = useCallback((next: typeof armed) => {
+    armedRef.current = next;
+    setArmedState(next);
+  }, []);
 
   // A change other than our own undo or redo moved the log on: the redo stack no longer applies.
   useEffect(() => {
@@ -106,35 +197,21 @@ export function useUndo(deps: UndoDeps): UndoView {
     fallback?.focus();
   }, [working]);
 
-  const last = recipe.history.at(-1);
-  const undoEdit: ScenarioEdit | null =
-    last && last.type !== "loadPreset" && last.type !== "reset" ? last : null;
-  const redoEdit = redo !== null && redo.rev === recipe.rev ? (redo.edits.at(-1) ?? null) : null;
-
-  // The recipe without its last edit; built once per edit, not per snapshot. CODEX-0074 M1: not
-  // through parseScenario, whose 64-edit cap is for Save, Export and autosave only; undoing is
-  // how a learner gets back under it. The log holds only edits the worker accepted.
-  const target = useMemo<Scenario | null>(() => {
-    if (recipe.history.length === 0) return null;
-    let preset = recipe.preset;
-    let edits: ScenarioEdit[] = [];
-    for (const entry of recipe.history.slice(0, -1)) {
-      if (entry.type === "loadPreset") {
-        preset = entry.preset;
-        edits = [];
-      } else if (entry.type === "reset") edits = [];
-      else edits.push(entry);
-    }
-    return {
-      schema: SCENARIO_SCHEMA,
-      version: SCENARIO_VERSION,
-      name: "Undo",
-      createdAt: new Date(0).toISOString(),
-      appVersion: __APP_VERSION__,
-      preset: preset as Scenario["preset"],
-      edits,
-    };
-  }, [recipe]);
+  // The last step and the recipe without it; built once per log change, not per snapshot.
+  const undoable = useMemo(() => lastStep(recipe), [recipe]);
+  const target = useMemo(
+    () => (undoable ? scenarioOf(undoable.preset, undoable.history) : null),
+    [undoable],
+  );
+  const redoStep = redo !== null && redo.rev === recipe.rev ? (redo.steps.at(-1) ?? null) : null;
+  const presetName = (id: number) =>
+    presets.find((p) => p.id === id)?.name ?? `starting system ${id}`;
+  const describe = (step: Step): string =>
+    step.kind === "edits"
+      ? describeEdit(step.edits.at(-1) as ScenarioEdit)
+      : step.kind === "reset"
+        ? "reset"
+        : `change starting system to ${presetName(step.preset)}`;
 
   const busy =
     working === "undo"
@@ -144,25 +221,32 @@ export function useUndo(deps: UndoDeps): UndoView {
         : blocked;
   const undoReason = recipe.merged
     ? MERGED_UNDO
-    : (busy ?? (!undoEdit || !target ? NOTHING_TO_UNDO : null));
-  const redoReason = recipe.merged ? MERGED_UNDO : (busy ?? (redoEdit ? null : NOTHING_TO_REDO));
+    : (busy ?? (!undoable || !target ? NOTHING_TO_UNDO : undoable.refused));
+  const redoReason = recipe.merged ? MERGED_UNDO : (busy ?? (redoStep ? null : NOTHING_TO_REDO));
+  // HCI-0080 M6: once time has run, the labels say the run restarts, like the other edit buttons.
+  const elapsed = (sim.state.snapshot?.elapsedS ?? 0) > 0;
+  const restart = elapsed ? " and restart" : "";
 
-  const latest = useRef({ deps, redo, undoEdit, redoEdit, target, undoReason, redoReason });
-  latest.current = { deps, redo, undoEdit, redoEdit, target, undoReason, redoReason };
+  const latest = useRef({ deps, redo, undoable, redoStep, target, undoReason, redoReason });
+  latest.current = { deps, redo, undoable, redoStep, target, undoReason, redoReason };
+  const describeRef = useRef(describe);
+  describeRef.current = describe;
 
   const onUndo = useCallback(() => {
     const now = latest.current;
     const { sim: s, lib } = now.deps;
-    if (inFlight.current || now.undoReason || !now.undoEdit || !now.target) {
+    setArmed(null);
+    if (inFlight.current || now.undoReason || !now.undoable || !now.target) {
       s.announce(
         `Can't undo. ${inFlight.current ? "Undoing or redoing a change…" : (now.undoReason ?? NOTHING_TO_UNDO)}`,
       );
       return;
     }
-    const edit = now.undoEdit;
+    const undone = now.undoable;
     const scenario: Scenario = now.target;
+    const what = describeRef.current(undone.step);
     const rev0 = s.state.recipe.rev;
-    const kept = now.redo?.rev === rev0 ? now.redo.edits : [];
+    const kept = now.redo?.rev === rev0 ? now.redo.steps : [];
     inFlight.current = true;
     setWorking("undo");
     focusBack.current = document.activeElement;
@@ -174,11 +258,21 @@ export function useUndo(deps: UndoDeps): UndoView {
       const outcome = await lib.rebuild(scenario, { name: "Undo", undo: true });
       if (!outcome) return;
       const lead = note ? `${note} ` : "";
+      // TASK-0085: the replay recorded each edit on its own and its preset load as a boundary;
+      // put back the steps and the boundary the remaining recipe had (as far as it got).
+      if (outcome.ok || outcome.applied > 0) {
+        const edits = outcome.ok ? scenario.edits.length : outcome.applied - 1;
+        s.regroup(
+          rev0 + (outcome.ok ? outcome.steps : outcome.applied),
+          undone.steps.slice(0, edits),
+          undone.before,
+        );
+      }
       if (outcome.ok) {
         setFailure(null);
-        setRedo({ edits: [...kept, edit], rev: rev0 + outcome.steps });
+        setRedo({ steps: [...kept, undone.step], rev: rev0 + outcome.steps });
         s.announce(
-          `${lead}Undid: ${describeEdit(edit)}. The run restarted from day 0 with ${plural(scenario.edits.length, "change")}.`,
+          `${lead}Undid: ${what}. The run restarted from day 0 with ${plural(scenario.edits.length, "change")}.`,
         );
       } else {
         // CODEX-0074 L2: nothing applied leaves the log as it was, so the stack still applies.
@@ -187,77 +281,136 @@ export function useUndo(deps: UndoDeps): UndoView {
           outcome.applied === 0
             ? "The previous run is unchanged."
             : `The run holds the first ${outcome.applied} of ${outcome.steps} steps, paused at day 0. Autosave is paused until your next change.`;
-        const text = `Could not undo ${describeEdit(edit)}. Stopped at step ${outcome.step} of ${outcome.steps}. ${outcome.message.replace(/\s*The run is unchanged\.$/, "")} ${held}`;
+        const text = `Could not undo ${what}. Stopped at step ${outcome.step} of ${outcome.steps}. ${outcome.message.replace(/\s*The run is unchanged\.$/, "")} ${held}`;
         setFailure({ text, rev: rev0 + outcome.applied });
         s.announce(`${lead}${text}`);
       }
       inFlight.current = false;
       setWorking(null);
     })();
-  }, []);
+  }, [setArmed]);
 
   const onRedo = useCallback(() => {
     const now = latest.current;
     const { sim: s } = now.deps;
     const redoNow = now.redo;
-    if (inFlight.current || now.redoReason || !now.redoEdit || !redoNow) {
+    setArmed(null);
+    if (inFlight.current || now.redoReason || !now.redoStep || !redoNow) {
       s.announce(
         `Can't redo. ${inFlight.current ? "Undoing or redoing a change…" : (now.redoReason ?? NOTHING_TO_REDO)}`,
       );
       return;
     }
-    const edit = now.redoEdit;
-    const rest = redoNow.edits.slice(0, -1);
+    const step = now.redoStep;
+    const what = describeRef.current(step);
+    const rest = redoNow.steps.slice(0, -1);
     const rev0 = s.state.recipe.rev;
-    const count = recipeEditCount(s.state.recipe) + 1;
+    const count = step.kind === "edits" ? recipeEditCount(s.state.recipe) + step.edits.length : 0;
     inFlight.current = true;
     setWorking("redo");
     focusBack.current = document.activeElement;
     const note = now.deps.beforeRebuild();
     if (s.state.phase === "running" || s.playSent()) s.pause();
     void (async () => {
-      const result = await runEdit(replayOps(s), edit);
+      // A step's edits are sent in order as one undo step again (TASK-0085).
+      const result = await s.asOneStep(async () => {
+        if (step.kind === "reset") return { ...(await s.reset(true)), applied: 0 };
+        if (step.kind === "loadPreset") {
+          const preset = s.state.presets.find((p) => p.id === step.preset);
+          if (!preset)
+            return {
+              ok: false as const,
+              message: `This build does not offer starting system ${step.preset}.`,
+              applied: 0,
+            };
+          return { ...(await s.loadPreset(preset, true)), applied: 0 };
+        }
+        const ops = replayOps(s);
+        let applied = 0;
+        for (const edit of step.edits) {
+          const r = await runEdit(ops, edit);
+          if (!r.ok) return { ...r, applied };
+          applied++;
+        }
+        return { ok: true as const, applied };
+      });
       const lead = note ? `${note} ` : "";
+      const moved = step.kind === "edits" ? step.edits.length : 1;
       if (result.ok) {
         setFailure(null);
-        setRedo(rest.length > 0 ? { edits: rest, rev: rev0 + 1 } : null);
+        setRedo(rest.length > 0 ? { steps: rest, rev: rev0 + moved } : null);
         s.announce(
-          `${lead}Redid: ${describeEdit(edit)}. The run restarted from day 0 with ${plural(count, "change")}.`,
+          `${lead}Redid: ${what}. The run restarted from day 0 with ${plural(count, "change")}.`,
         );
       } else {
-        // A refused edit leaves the run and the log unchanged, so the stack still applies.
-        const text = `Could not redo ${describeEdit(edit)}. ${result.message}`;
-        setFailure({ text, rev: rev0 });
+        // A refused first edit leaves the run and the log unchanged, so the stack still applies.
+        const text = `Could not redo ${what}. ${result.message}`;
+        setFailure({ text, rev: rev0 + result.applied });
         s.announce(`${lead}${text}`);
       }
       inFlight.current = false;
       setWorking(null);
     })();
-  }, []);
+  }, [setArmed]);
 
   // Ctrl/Cmd+Z undoes; Shift+Ctrl/Cmd+Z and Ctrl+Y redo. Not inside text fields or dialogs,
   // and not while another experience page hides the sandbox.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.repeat || e.defaultPrevented) return;
+      const isShortcut = (e.ctrlKey || e.metaKey) && !e.altKey;
       const key = e.key.toLowerCase();
-      const isUndo = key === "z" && !e.shiftKey;
-      const isRedo = (key === "z" && e.shiftKey) || (key === "y" && e.ctrlKey && !e.shiftKey);
-      if (!isUndo && !isRedo) return;
+      const isUndo = isShortcut && key === "z" && !e.shiftKey;
+      const isRedo =
+        isShortcut && ((key === "z" && e.shiftKey) || (key === "y" && e.ctrlKey && !e.shiftKey));
+      // HCI-0080 M6: any other key withdraws the question.
+      const ask = armedRef.current;
+      if (ask && !isUndo && !isRedo && !["Control", "Meta", "Shift", "Alt"].includes(e.key))
+        setArmed(null);
+      if (e.repeat || e.defaultPrevented || (!isUndo && !isRedo)) return;
       if (isTextField(e.target) || document.querySelector("dialog[open]")) return;
       if (routeFor(window.location.hash) !== null) return;
       e.preventDefault();
-      if (isUndo) onUndo();
+      const kind = isUndo ? "undo" : "redo";
+      const now = latest.current;
+      const s = now.deps.sim;
+      const reason = kind === "undo" ? now.undoReason : now.redoReason;
+      // HCI-0080 M6: undoing by reflex must not silently throw away a run that has advanced.
+      // The first shortcut asks and says what is lost; the same shortcut again goes ahead.
+      const elapsedS = s.latestSnapshot()?.elapsedS ?? 0;
+      const sameAsk = ask?.kind === kind && ask.rev === s.state.recipe.rev;
+      if (!reason && !inFlight.current && elapsedS > 0 && !sameAsk) {
+        const keys =
+          kind === "undo"
+            ? `${e.metaKey ? "Cmd" : "Ctrl"}+Z`
+            : e.key.toLowerCase() === "y"
+              ? "Ctrl+Y"
+              : `Shift+${e.metaKey ? "Cmd" : "Ctrl"}+Z`;
+        const verb = kind === "undo" ? "Undo" : "Redo";
+        const text = `${verb} restarts this run at day 0 (now day ${daysText(elapsedDays(elapsedS))}). Press ${keys} again, or choose ${verb}, to go ahead.`;
+        setArmed({ kind, text, rev: s.state.recipe.rev });
+        s.announce(text);
+        return;
+      }
+      if (kind === "undo") onUndo();
       else onRedo();
     };
+    // Pointing anywhere withdraws the question too (the buttons say "and restart" themselves).
+    const onPointer = () => {
+      if (armedRef.current) setArmed(null);
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onUndo, onRedo]);
+    window.addEventListener("pointerdown", onPointer);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("pointerdown", onPointer);
+    };
+  }, [onUndo, onRedo, setArmed]);
 
   return {
     error: failure !== null && failure.rev === recipe.rev ? failure.text : null,
-    undoLabel: undoEdit ? `Undo ${describeEdit(undoEdit)}` : "Undo",
-    redoLabel: redoEdit ? `Redo ${describeEdit(redoEdit)}` : "Redo",
+    confirm: armed !== null && armed.rev === recipe.rev && elapsed ? armed.text : null,
+    undoLabel: undoable ? `Undo ${describe(undoable.step)}${restart}` : "Undo",
+    redoLabel: redoStep ? `Redo ${describe(redoStep)}${restart}` : "Redo",
     undoReason,
     redoReason,
     onUndo,
@@ -268,10 +421,12 @@ export function useUndo(deps: UndoDeps): UndoView {
 /**
  * The Undo and Redo buttons. They stay focusable when unavailable (aria-disabled), so focus
  * stays on the button through the rebuild it starts, and the reason is shown under them.
- * Memoised: its props change only with the edit log, never with a snapshot.
+ * Memoised: its props change only with the edit log (and once when time first runs), never with
+ * a snapshot. HCI-0080 L1: two equal columns, verb on the first line, so Redo never moves.
  */
 export const UndoBar = memo(function UndoBar({
   error,
+  confirm,
   undoLabel,
   redoLabel,
   undoReason,
@@ -279,10 +434,36 @@ export const UndoBar = memo(function UndoBar({
   onUndo,
   onRedo,
 }: UndoView) {
-  const sameReason = undoReason !== null && undoReason === redoReason;
+  const nothing = undoReason === NOTHING_TO_UNDO && redoReason === NOTHING_TO_REDO;
+  const sameReason = undoReason !== null && (nothing || undoReason === redoReason);
   const showRedoWhy = redoReason !== null && !sameReason;
+  // HCI-0080 L3: the day-0 note and the keys only once one of the buttons can act.
+  const note = undoReason === null || redoReason === null;
   const describe = (why: string | null, whyId: string) =>
-    [UNDO_NOTE_ID, ...(why ? [whyId] : [])].join(" ");
+    [
+      ...(note ? [UNDO_NOTE_ID] : []),
+      ...(why ? [whyId] : []),
+      ...(confirm ? [UNDO_CONFIRM_ID] : []),
+    ].join(" ") || undefined;
+  const content = (arrow: string, label: string) => {
+    const space = label.indexOf(" ");
+    const verb = space < 0 ? label : label.slice(0, space);
+    const what = space < 0 ? "" : label.slice(space + 1);
+    return (
+      <>
+        <span className="undo-verb">
+          <span aria-hidden="true">{arrow} </span>
+          {verb}
+        </span>
+        {what && (
+          <>
+            {" "}
+            <span className="undo-what">{what}</span>
+          </>
+        )}
+      </>
+    );
+  };
   return (
     <section className="undo-bar" aria-label="Undo and redo">
       <div className="undo-row">
@@ -295,8 +476,7 @@ export const UndoBar = memo(function UndoBar({
           aria-keyshortcuts="Control+Z Meta+Z"
           onClick={onUndo}
         >
-          <span aria-hidden="true">↶ </span>
-          {undoLabel}
+          {content("↶", undoLabel)}
         </button>
         <button
           type="button"
@@ -307,17 +487,23 @@ export const UndoBar = memo(function UndoBar({
           aria-keyshortcuts="Control+Shift+Z Meta+Shift+Z Control+Y"
           onClick={onRedo}
         >
-          <span aria-hidden="true">↷ </span>
-          {redoLabel}
+          {content("↷", redoLabel)}
         </button>
       </div>
-      <p className="hint undo-note" id={UNDO_NOTE_ID}>
-        Undo replays your other changes from the starting system, so the run restarts at day 0,
-        paused.
-      </p>
+      {confirm && (
+        <p className="undo-confirm" id={UNDO_CONFIRM_ID}>
+          {confirm}
+        </p>
+      )}
+      {note && (
+        <p className="hint undo-note" id={UNDO_NOTE_ID}>
+          Restarts the run at day 0, paused. Keys: <kbd>{MOD}+Z</kbd> undo, <kbd>Shift+{MOD}+Z</kbd>{" "}
+          redo.
+        </p>
+      )}
       {undoReason && (
         <p className="hint undo-note" id={UNDO_WHY_ID}>
-          {undoReason}
+          {nothing ? NOTHING_EITHER : undoReason}
         </p>
       )}
       {error && <p className="undo-error">{error}</p>}

@@ -21,12 +21,13 @@ const INSTRUMENT = () => {
   };
 };
 
-const NOTHING_UNDO =
-  "Nothing to undo. Changes are counted from the last Reset or change of starting system.";
+const NOTHING_UNDO = "Nothing to undo.";
+const NOTHING_EITHER = "Nothing to undo or redo yet.";
 const NOTHING_REDO = "Nothing to redo.";
 const MERGED = /Undo and redo are off: this run includes a collision/;
 const EDIT_TYPES = [
   "loadPreset",
+  "reset",
   "setMass",
   "addPlanet",
   "removeBody",
@@ -101,7 +102,12 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         .join(" "),
     );
   const disabled = async (locator) => (await locator.getAttribute("aria-disabled")) === "true";
-  const label = async (locator) => (await locator.innerText()).replace(/^[↶↷]\s*/, "").trim();
+  // TASK-0085 (HCI-0080 L1): the verb and the edit sit on two lines of the button.
+  const label = async (locator) =>
+    (await locator.innerText())
+      .replace(/^[↶↷]\s*/, "")
+      .replace(/\s+/g, " ")
+      .trim();
   /** The autosaved recipe's edit types, read straight from IndexedDB. */
   const autosaved = (page) =>
     page.evaluate(
@@ -164,12 +170,11 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
       assert(await disabled(undoBtn(page)), "Undo available on a fresh run");
       assert(await disabled(redoBtn(page)), "Redo available on a fresh run");
       assert((await label(undoBtn(page))) === "Undo", "fresh Undo label");
+      // TASK-0085 (HCI-0080 L3): one line for both when neither has anything to do.
       const why = await description(undoBtn(page));
-      assert(why.includes(NOTHING_UNDO), `Undo reason: ${why}`);
-      assert(why.includes("restarts at day 0"), `Undo note: ${why}`);
-      assert((await description(redoBtn(page))).includes(NOTHING_REDO), "Redo reason");
-      await page.locator(".undo-bar").getByText(NOTHING_UNDO).waitFor();
-      await page.locator(".undo-bar").getByText(NOTHING_REDO).waitFor();
+      assert(why.includes(NOTHING_EITHER), `Undo reason: ${why}`);
+      assert((await description(redoBtn(page))).includes(NOTHING_EITHER), "Redo reason");
+      await page.locator(".undo-bar").getByText(NOTHING_EITHER).waitFor();
       const from = await mark(page);
       await page.locator("#play-button").focus();
       await page.keyboard.press("Control+z");
@@ -330,7 +335,11 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
           assert((await focusedId(page)) === "play-button", "the shortcut moved focus");
         }
         await waitAutosave(page, 2, []);
-        assert(await disabled(undoBtn(page)), "Undo available in empty space");
+        // TASK-0085: the library load's change of starting system is the next undo step.
+        assert(
+          /^Undo change starting system to /.test(await label(undoBtn(page))),
+          `Undo label in empty space: ${await label(undoBtn(page))}`,
+        );
 
         // A text field keeps Ctrl/Cmd+Z for itself.
         const scenarioName = page.getByLabel(/Scenario name/);
@@ -435,7 +444,14 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
       await button(page, "Reset and restart").click();
       await waitLive(page, /Starting system restored/);
       assert((await page.locator(".undo-bar").getByText(MERGED).count()) === 0, "reason left");
-      assert((await description(undoBtn(page))).includes(NOTHING_UNDO), "after Reset");
+      // TASK-0085: the Reset is undoable in general, but not back into a run with a collision.
+      assert(
+        /Can't undo the reset: the run before it included a collision/.test(
+          await description(undoBtn(page)),
+        ),
+        `after Reset: ${await description(undoBtn(page))}`,
+      );
+      assert(await disabled(undoBtn(page)), "Undo of the Reset offered into a merged run");
       assert(errors.length === 0, errors.join(" | "));
     } finally {
       await context.close();
@@ -604,6 +620,199 @@ export async function runUndoTests({ browser, url, step, axeSource }) {
         await redoBtn(page).click();
         await waitLive(page, /Redid: remove Venus/);
         assert((await error.count()) === 0, "failure text left after a successful redo");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  // ---------- TASK-0085: one undo step per learner action; HCI-0080 M6, L1-L3 ----------
+  const loadEmpty = async (page) => {
+    await button(page, "Load Empty space…").click();
+    await button(page, "Load and restart").click();
+    await page.getByRole("heading", { name: "Empty space", level: 2 }).waitFor();
+  };
+  const placeByCanvas = async (page) => {
+    await button(page, "Add a planet, moon or small body…").click();
+    await page.getByLabel("Body", { exact: true }).selectOption({ label: "Mini-Neptune" });
+    await page.getByLabel("Orbits", { exact: true }).selectOption({ label: "Star 1 (star)" });
+    await button(page, "Place in view instead…").click();
+    await page.getByRole("region", { name: "Place Mini-Neptune" }).waitFor();
+    const box = await page.locator(".viewport-frame canvas").nth(1).boundingBox();
+    assert(box, "no view canvas");
+    await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await waitLive(page, /Mini-Neptune 1 placed .* au from Star 1/);
+  };
+
+  await step("undo (TASK-0085): a canvas placement undoes and redoes as one step", async () => {
+    const { context, page, errors } = await open();
+    try {
+      await loadEmpty(page);
+      await button(page, "Add a star…").first().click();
+      await button(page, /^Add Sun-like star at these coordinates/).click();
+      await waitLive(page, /Star 1 added/);
+      await placeByCanvas(page);
+      assert((await label(undoBtn(page))) === "Undo place Mini-Neptune 1", "Undo label");
+      let from = await mark(page);
+      await clickUndo(page, /Undid: place Mini-Neptune 1\. .* with 1 change\./);
+      let sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,addStar", `one undo sent ${sent}`);
+      assert((await names(page)).join() === "Star-1", `after one undo: ${await names(page)}`);
+      assert((await label(redoBtn(page))) === "Redo place Mini-Neptune 1", "Redo label");
+      assert((await label(undoBtn(page))) === "Undo add a star", "next Undo label");
+      await waitAutosave(page, 2, ["addStar"]);
+
+      from = await mark(page);
+      await redoBtn(page).click();
+      await waitLive(page, /Redid: place Mini-Neptune 1\. .* with 3 changes\./);
+      sent = await editsSince(page, from);
+      assert(sent.join() === "addBody,setState", `one redo sent ${sent}`);
+      assert((await names(page)).includes("Mini-Neptune-1"), "placement not redone");
+      assert((await label(undoBtn(page))) === "Undo place Mini-Neptune 1", "redo kept one step");
+      await waitAutosave(page, 2, ["addStar", "addBody", "setState"]);
+
+      // A later edit's undo rebuilds the log; the placement stays one step.
+      await page.locator("#body-Star-1").check();
+      await button(page, /^Remove Star 1…/).click();
+      await button(page, /Remove Star 1 and restart/).click();
+      await page.locator("#body-Star-1").waitFor({ state: "detached" });
+      await clickUndo(page, /Undid: remove Star 1\. .* with 3 changes\./);
+      assert(
+        (await label(undoBtn(page))) === "Undo place Mini-Neptune 1",
+        `after a rebuild: ${await label(undoBtn(page))}`,
+      );
+      from = await mark(page);
+      await clickUndo(page, /Undid: place Mini-Neptune 1\. .* with 1 change\./);
+      sent = await editsSince(page, from);
+      assert(sent.join() === "loadPreset,addStar", `undo after rebuild sent ${sent}`);
+      assert(errors.length === 0, errors.join(" | "));
+    } finally {
+      await context.close();
+    }
+  });
+
+  await step(
+    "undo (TASK-0085): Reset and a change of starting system undo as one step each",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await removeBody(page, "Mercury");
+        await removeBody(page, "Venus");
+        await button(page, "Reset to the starting system…").first().click();
+        await button(page, "Reset and restart").click();
+        await waitLive(page, /Starting system restored/);
+        assert((await label(undoBtn(page))) === "Undo reset", "Undo label after Reset");
+        let from = await mark(page);
+        await clickUndo(page, /Undid: reset\. The run restarted from day 0 with 2 changes\./);
+        let sent = await editsSince(page, from);
+        assert(sent.join() === "loadPreset,removeBody,removeBody", `undo reset sent ${sent}`);
+        const bodies = await names(page);
+        assert(!bodies.includes("Mercury") && !bodies.includes("Venus"), `bodies ${bodies}`);
+        assert((await label(undoBtn(page))) === "Undo remove Venus", "edits before the Reset");
+        assert((await label(redoBtn(page))) === "Redo reset", "Redo label");
+        await waitAutosave(page, 0, ["removeBody", "removeBody"]);
+
+        from = await mark(page);
+        await redoBtn(page).click();
+        await waitLive(page, /Redid: reset\. .* with 0 changes\./);
+        sent = await editsSince(page, from);
+        assert(sent.join() === "reset", `redo reset sent ${sent}`);
+        assert((await names(page)).includes("Mercury"), "Mercury not back after redo");
+        assert((await focusedId(page)) === "redo-button", "focus left the Redo button");
+        await waitAutosave(page, 0, []);
+
+        // A change of starting system, then undo it and the Reset before it.
+        await loadEmpty(page);
+        assert(
+          (await label(undoBtn(page))) === "Undo change starting system to Empty space",
+          `Undo label after a system change: ${await label(undoBtn(page))}`,
+        );
+        from = await mark(page);
+        await clickUndo(page, /Undid: change starting system to Empty space\. .* 0 changes\./);
+        sent = await editsSince(page, from);
+        assert(sent.join() === "loadPreset", `undo system change sent ${sent}`);
+        assert((await names(page)).includes("Earth"), "solar system not back");
+        assert((await label(undoBtn(page))) === "Undo reset", "the Reset is next");
+        await clickUndo(page, /Undid: reset\. .* with 2 changes\./);
+        assert(!(await names(page)).includes("Venus"), "Venus back after undoing the Reset");
+        await waitAutosave(page, 0, ["removeBody", "removeBody"]);
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "undo (HCI-0080 M6): once time has run, labels say restart and the shortcut asks first",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        await removeBody(page, "Mercury");
+        assert((await label(undoBtn(page))) === "Undo remove Mercury", "day 0 label");
+        await page.locator("#play-button").click();
+        await button(page, /^\W*pause$/i).waitFor();
+        await page.waitForTimeout(400);
+        assert(
+          (await label(undoBtn(page))) === "Undo remove Mercury and restart",
+          `running label: ${await label(undoBtn(page))}`,
+        );
+        const from = await mark(page);
+        await page.locator("#play-button").focus();
+        await page.keyboard.press("Control+z");
+        const ask = /Undo restarts this run at day 0 \(now day [\d.]+\)\. Press Ctrl\+Z again/;
+        await waitLive(page, ask);
+        await page.locator(".undo-bar .undo-confirm").getByText(ask).waitFor();
+        assert((await editsSince(page, from)).length === 0, "the first Ctrl+Z sent edits");
+        // Another key withdraws the question; the next Ctrl+Z asks again.
+        await page.keyboard.press("Escape");
+        await page.locator(".undo-bar .undo-confirm").waitFor({ state: "detached" });
+        await page.keyboard.press("Control+z");
+        await page.locator(".undo-bar .undo-confirm").waitFor();
+        assert((await editsSince(page, from)).length === 0, "a withdrawn question went ahead");
+        // The same shortcut again goes ahead.
+        await page.keyboard.press("Control+z");
+        await waitLive(page, /Undid: remove Mercury\. The run restarted from day 0/);
+        assert((await editsSince(page, from))[0] === "loadPreset", "second Ctrl+Z did not undo");
+        assert((await page.locator(".undo-bar .undo-confirm").count()) === 0, "question left");
+        // At day 0 nothing is lost: plain labels, and the shortcut acts at once.
+        assert((await label(redoBtn(page))) === "Redo remove Mercury", "day 0 Redo label");
+        const again = await mark(page);
+        await page.keyboard.press("Control+Shift+z");
+        await waitLive(page, /Redid: remove Mercury/);
+        assert((await editsSince(page, again)).join() === "removeBody", "redo at day 0");
+        assert(errors.length === 0, errors.join(" | "));
+      } finally {
+        await context.close();
+      }
+    },
+  );
+
+  await step(
+    "undo (HCI-0080 L1-L3): Redo stays put, keys are shown, a fresh bar is one line",
+    async () => {
+      const { context, page, errors } = await open();
+      try {
+        const bar = page.locator(".undo-bar");
+        const fresh = await bar.boundingBox();
+        assert(fresh && fresh.height < 110, `fresh bar is ${fresh?.height} px tall`);
+        assert((await bar.locator("p").count()) === 1, "more than one line on a fresh bar");
+        assert((await bar.locator("kbd").count()) === 0, "keys shown with nothing to do");
+        const x0 = (await redoBtn(page).boundingBox()).x;
+        await removeBody(page, "Mercury");
+        const keys = await bar.locator("kbd").allInnerTexts();
+        assert(
+          keys.length === 2 &&
+            /^(Ctrl|Cmd)\+Z$/.test(keys[0]) &&
+            /^Shift\+(Ctrl|Cmd)\+Z$/.test(keys[1]),
+          `keys shown: ${keys}`,
+        );
+        assert(await bar.locator("kbd").first().isVisible(), "keys not visible");
+        const x1 = (await redoBtn(page).boundingBox()).x;
+        await doubleMass(page, "Venus");
+        const x2 = (await redoBtn(page).boundingBox()).x;
+        assert(x0 === x1 && x1 === x2, `Redo moved: ${x0}, ${x1}, ${x2}`);
         assert(errors.length === 0, errors.join(" | "));
       } finally {
         await context.close();

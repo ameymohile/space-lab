@@ -67,6 +67,8 @@ export type PendingEdit = {
   ageClamped?: AgeClamped | undefined;
   /** Success announcement override; `{name}` becomes the appended body's name. */
   text?: string | undefined;
+  /** TASK-0085: the learner action (undo step) this edit belongs to; see `Recipe.steps`. */
+  step?: number;
 };
 /**
  * The experiment's edit log (scenario v2): the preset in effect before the first entry, then
@@ -84,6 +86,24 @@ export type Recipe = Readonly<{
    * run cannot be saved until the next reset or preset load (scenario-v2 "Known limits").
    */
   merged: boolean;
+  /**
+   * TASK-0085, UI only (never saved): the learner action each `history` entry belongs to, one
+   * id per entry. Adjacent entries with the same id (a canvas placement's addBody and setState)
+   * are one undo step.
+   */
+  steps: readonly number[];
+  /** TASK-0085, UI only: the log the latest Reset or change of starting system replaced. */
+  before: PriorRecipe | null;
+}>;
+/** What a Reset or change of starting system replaced, so Undo can rebuild it (TASK-0085). */
+export type PriorRecipe = Readonly<{
+  preset: number;
+  history: readonly HistoryEntry[];
+  steps: readonly number[];
+  merged: boolean;
+  before: PriorRecipe | null;
+  /** The action that replaced it; `preset` is the system it changed to. */
+  cause: Readonly<{ kind: "reset" } | { kind: "loadPreset"; preset: number }>;
 }>;
 export type Transport = "play" | "pause" | null;
 
@@ -143,7 +163,13 @@ type Action =
   | { type: "editStart"; edit: PendingEdit }
   | { type: "editAbort"; id: number; message: string }
   | { type: "announce"; text: string }
-  | { type: "dismissMerges" };
+  | { type: "dismissMerges" }
+  | {
+      type: "regroup";
+      rev: number;
+      steps: readonly number[];
+      before: PriorRecipe | null;
+    };
 
 export const initialState: SimState = {
   phase: "loading",
@@ -160,7 +186,7 @@ export const initialState: SimState = {
   transport: null,
   completed: null,
   customized: false,
-  recipe: { preset: 0, history: [], rev: 0, merged: false },
+  recipe: { preset: 0, history: [], rev: 0, merged: false, steps: [], before: null },
   merges: { list: [], seq: 0, latest: [] },
   announcement: { text: "", seq: 0 },
   rateStatus: IDLE_RATE,
@@ -174,9 +200,29 @@ export const initialState: SimState = {
 function nextRecipe(recipe: Recipe, edit: PendingEdit, preset: number): Recipe {
   const rev = recipe.rev + 1;
   if (edit.kind === "reset" || edit.kind === "loadPreset") {
-    return { preset, history: [], rev, merged: false };
+    // TASK-0085: keep what was replaced for Undo. Rebuilding the same preset with no edits
+    // changes nothing Undo could restore (not the elapsed time), so the older record is kept.
+    const same = recipe.history.length === 0 && preset === recipe.preset;
+    const before: PriorRecipe | null = same
+      ? recipe.before
+      : {
+          preset: recipe.preset,
+          history: recipe.history,
+          steps: recipe.steps,
+          merged: recipe.merged,
+          before: recipe.before,
+          cause: edit.kind === "reset" ? { kind: "reset" } : { kind: "loadPreset", preset },
+        };
+    return { preset, history: [], rev, merged: false, steps: [], before };
   }
-  return edit.record ? { ...recipe, history: [...recipe.history, edit.record], rev } : recipe;
+  return edit.record
+    ? {
+        ...recipe,
+        history: [...recipe.history, edit.record],
+        steps: [...recipe.steps, edit.step ?? -rev],
+        rev,
+      }
+    : recipe;
 }
 
 /** STATE-M1c #2: why a run with a merge cannot be saved, exported or autosaved. */
@@ -485,6 +531,12 @@ export function reducer(state: SimState, action: Action): SimState {
       return { ...state, announcement: announce(state, action.text) };
     case "dismissMerges":
       return { ...state, merges: clearMerges(state) };
+    case "regroup": {
+      // TASK-0085: an undo replay records each edit on its own; restore the steps it rebuilt.
+      const r = state.recipe;
+      if (r.rev !== action.rev || r.history.length !== action.steps.length) return state;
+      return { ...state, recipe: { ...r, steps: action.steps, before: action.before } };
+    }
   }
 }
 
@@ -509,6 +561,9 @@ export function useSim() {
   // CODEX-0074 L2: the last Play or Pause sent, readable in the same task (state lags a render),
   // so Undo can pause a run whose Play is still on its way. Cleared when the worker stops itself.
   const lastTransport = useRef<"play" | "pause" | null>(null);
+  // TASK-0085: the undo step of edits started inside `asOneStep`, else null (one step each).
+  const stepToken = useRef<number | null>(null);
+  const stepSeq = useRef(0);
 
   useEffect(() => {
     let live = true;
@@ -582,7 +637,8 @@ export function useSim() {
       const c = client.current;
       if (!c || failed.current) return Promise.resolve(ABORTED);
       const id = nextId.current++;
-      dispatch({ type: "editStart", edit: { id, kind, subject, acked: false, ...extra } });
+      const step = stepToken.current ?? ++stepSeq.current;
+      dispatch({ type: "editStart", edit: { id, kind, subject, acked: false, step, ...extra } });
       return new Promise<EditResult>((resolve) => {
         waiting.current.set(id, { resolve, acked: false });
         try {
@@ -626,7 +682,8 @@ export function useSim() {
     /** TASK-0031: hides the merge notice until the next merge. */
     dismissMerges: useCallback(() => dispatch({ type: "dismissMerges" }), []),
     reset: useCallback(
-      () => edit("reset", "", (id) => ({ type: "reset", id }), { record: { type: "reset" } }),
+      (quiet = false) =>
+        edit("reset", "", (id) => ({ type: "reset", id }), { quiet, record: { type: "reset" } }),
       [edit],
     ),
     // `quiet` is for library replay: it announces and moves focus once, for the whole recipe.
@@ -741,6 +798,25 @@ export function useSim() {
           record: { type: "replaceStar", name, kind },
         }),
       [edit],
+    ),
+    /**
+     * TASK-0085: runs `work`, recording every edit it starts as one undo step (a canvas
+     * placement, a redone placement). Callers hold the edit gate meanwhile, so nothing else edits.
+     */
+    asOneStep: useCallback(async <T>(work: () => Promise<T>): Promise<T> => {
+      const outer = stepToken.current;
+      if (outer === null) stepToken.current = ++stepSeq.current;
+      try {
+        return await work();
+      } finally {
+        if (outer === null) stepToken.current = null;
+      }
+    }, []),
+    /** TASK-0085: restores the undo steps an undo replay rebuilt, if the log is still at `rev`. */
+    regroup: useCallback(
+      (rev: number, steps: readonly number[], before: PriorRecipe | null) =>
+        dispatch({ type: "regroup", rev, steps, before }),
+      [],
     ),
     /** Whether the last transport command sent was Play (read synchronously, TASK-0079). */
     playSent: useCallback(() => lastTransport.current === "play", []),

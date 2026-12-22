@@ -135,6 +135,12 @@ const gates = [
     fn: nodeTest("tests/e2e/relativity-unit.mjs"),
   },
   {
+    id: "wormhole-unit",
+    name: "wormhole (hypothetical) exports and table against lab.wasm",
+    after: ["build-wasm"],
+    fn: nodeTest("tests/e2e/wormhole-unit.mjs"),
+  },
+  {
     id: "stellar-unit",
     name: "stellar worker against lab.wasm",
     after: ["build-wasm"],

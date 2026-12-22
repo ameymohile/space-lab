@@ -11,6 +11,7 @@ import { stars } from "./stars";
 import { stellar } from "./stellar";
 import { thermal } from "./thermal";
 import type { Entry } from "./types";
+import { wormholes } from "./wormholes";
 
 export { fieldHelp } from "./fieldHelp";
 export type { Classification, Entry, Source } from "./types";
@@ -28,6 +29,7 @@ export const entries: readonly Entry[] = [
   ...nearby,
   ...stellar,
   ...galaxy,
+  ...wormholes,
 ];
 
 export function getEntry(id: string): Entry | undefined {

@@ -5,6 +5,8 @@
 
 mod schwarzschild;
 mod special;
+/// Hypothetical Ellis wormhole (TASK-0059); every output is `Classification::Hypothetical`.
+pub mod wormhole;
 
 pub use schwarzschild::*;
 pub use special::*;
@@ -38,6 +40,9 @@ pub enum Classification {
     Approximation,
     /// A numerical solution of an exact equation, with an error estimate.
     NumericalApproximation,
+    /// Exact or numerically solved within a hypothetical spacetime (the Ellis
+    /// wormhole) that describes no known object; see `wormhole`.
+    Hypothetical,
 }
 
 /// Describes the relation used, independently of the provenance of its inputs.

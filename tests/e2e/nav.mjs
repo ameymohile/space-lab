@@ -7,6 +7,11 @@ const LABS = {
   stellar: { label: "Life of a star", hash: "#/stars-life", h1: /Life of a star/ },
   stars: { label: "Nearby stars", hash: "#/stars", h1: /Nearby stars/ },
   galaxies: { label: "Galaxy collisions", hash: "#/galaxies", h1: /Galaxy collisions/ },
+  wormhole: {
+    label: "Wormholes (hypothetical)",
+    hash: "#/wormhole",
+    h1: /Wormholes \(hypothetical\)/,
+  },
 };
 // Visits every ordered pair of labs exactly once: an Eulerian circuit of the complete directed
 // graph (Hierholzer), starting and ending at the solar lab. Adding a lab extends it automatically.

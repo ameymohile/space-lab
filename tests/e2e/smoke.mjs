@@ -26,6 +26,7 @@ import { runStarsTests } from "./stars.mjs";
 import { runStateFixTests } from "./state-fixes-ui.mjs";
 import { runStellarTests } from "./stellar.mjs";
 import { runUiStateTests } from "./ui-state.mjs";
+import { runWormholeTests } from "./wormhole.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const distIndex = fileURLToPath(new URL("../../dist/index.html", import.meta.url));
@@ -235,6 +236,7 @@ try {
   if (ready) await runFastTimeTests({ browser, url, step });
   if (ready) await runNavTests({ browser, url, step, axeSource }); // TASK-0052 shared nav
   if (loaded) await runGalaxyTests({ browser, url, step, axeSource }); // TASK-0058 galaxies
+  if (loaded) await runWormholeTests({ browser, url, step, axeSource }); // TASK-0059 wormholes
 } finally {
   await browser.close();
   await server.close();

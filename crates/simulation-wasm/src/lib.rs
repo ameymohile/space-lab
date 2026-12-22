@@ -16,6 +16,7 @@ mod horizons;
 pub mod lab;
 pub mod overlays;
 mod rel;
+mod wormhole;
 
 pub use lab::{Lab, Preset, Status};
 
@@ -373,3 +374,4 @@ pub use galaxy::{
     gal_centre, gal_count, gal_energy_drift, gal_positions_ptr, gal_reset, gal_step, gal_time_myr,
 };
 pub use rel::*;
+pub use wormhole::*;

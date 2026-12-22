@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/relativityEntries";
 import { DEFLECTION_TABLE, type RelEngine } from "./engine";
 import { createLensRenderer, type LensRenderer } from "./lensRenderer";
 import { Fact, LearnMore, LogField, QueryError, Tag, useQuery } from "./parts";

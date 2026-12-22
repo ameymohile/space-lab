@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { fieldHelp } from "../education";
+import { fieldHelp } from "../education/fieldHelp";
 
 export type HelpField = keyof typeof fieldHelp;
 

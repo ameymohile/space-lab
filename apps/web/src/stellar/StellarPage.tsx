@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/stellarEntries";
 import { Fact, LearnMore, LogField, QueryError, Tag } from "../relativity/parts";
 import { fmt } from "../relativity/units";
 import { LabsNav } from "../ui/LabsNav";

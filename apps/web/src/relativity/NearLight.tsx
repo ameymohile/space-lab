@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/relativityEntries";
 import { aberrationCos, doppler, lorentz } from "./mirror";
 import { Fact, LearnMore, LogField, Tag } from "./parts";
 import { createSpeedRenderer, SPEED_HALF_FOV, type SpeedRenderer } from "./speedRenderer";

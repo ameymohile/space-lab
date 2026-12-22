@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { getStarKindEntry, getTemplateEntry } from "../education";
+import { getStarKindEntry, getTemplateEntry } from "../education/lab";
 import type { Body, Vec3 } from "../model";
 import type { BuilderOption } from "../sim/protocol";
 import { Tag } from "./bits";

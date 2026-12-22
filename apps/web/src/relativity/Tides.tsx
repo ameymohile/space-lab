@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/relativityEntries";
 import type { RelEngine } from "./engine";
 import { Fact, LearnMore, LogField, NumberField, QueryError, Tag, useQuery } from "./parts";
 import {

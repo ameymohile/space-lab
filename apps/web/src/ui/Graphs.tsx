@@ -3,7 +3,7 @@
 // snapshots the UI already receives, taken at most 4 times per wall second into preallocated
 // Float64Array rings (graphData.ts), and cleared on every rebuild.
 import { type PointerEvent as ReactPointerEvent, useEffect, useId, useRef, useState } from "react";
-import { getEntry } from "../education";
+import { getEntry } from "../education/lab";
 import type { Snapshot } from "../model";
 import type { Merge } from "../sim/protocol";
 import { Tag } from "./bits";

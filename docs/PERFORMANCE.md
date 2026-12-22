@@ -403,3 +403,80 @@ could preload a lab's chunk on hover or focus of its link in `LabsNav`.
 
 Not done: the education barrel (30.1 KB) loads in full on #/ and every page but #/stars. Splitting
 it means changing `education/index.ts` imports, outside this task's files.
+
+## Lab switching and the education split (TASK-0099)
+
+**Preload on intent.** Each LabsNav link starts loading its lab's chunk (`routes.ts`
+`preload()`, now on every `Lab`) on `pointerenter`, `focus` and `touchstart`. By the click the
+chunk has usually arrived, so `page()` renders the component directly and React's Suspense
+fallback (held for at least 300 ms once shown) never appears. A failed preload is swallowed;
+the click's render retries the import and the page's error boundary shows the failure, as before.
+A click with no hover, focus or touch first (a script's `element.click()`) still pays the
+throttle.
+
+**Education split.** The education barrel (30.1 KB gzip) loaded in full with #/ and four pages.
+Now the app imports narrower modules: the solar system lab `education/lab.ts` (bodies, orbits,
+model, stars, planets, thermal, simulation, experiments: every topic its Learn panel, builder,
+graphs and experiments can open), each page a `*Entries.ts` lookup over its own entries
+(`relativityEntries`, `stellarEntries`, `galaxyEntries`, `wormholeEntries`), FieldHelp
+`fieldHelp.ts`. The "Stellar ageing" entry, shown by both the lab and Life of a star, moved
+verbatim into `stellarAgeing.ts` and stays first in `stars`. `education/index.ts` is still the
+whole catalog, for tests; its `entries`, `fieldHelp` and every lookup result are byte-identical to
+the base (JSON of the base and new catalog compared with `cmp`). `education-unit.mjs` now checks
+each id a UI file uses (`getEntry("…")`, Learn's `TOPICS`, Experiments' `entryId`) in the module
+that file imports, so a page cannot silently lose a Learn more entry.
+`vite.config.ts` unchanged: Rolldown puts each page's entries in its chunk, and the shared
+`sources` (2.8 KB) and `stellarAgeing` (1.0 KB) in their own.
+
+Probe: `perf-experiences.mjs` has a new `nav` section: a cold #/, then the route's LabsNav link
+(**to**), and a cold route, then the link to #/ (**back**); ms from the click until the target's
+title is set, no loading message shows, one of its controls is visible and usable, and a WebGL
+target has drawn since the click. `--nav=hover` (default) hovers the link for 150 ms first, as a
+pointer does; `--nav=click` calls `element.click()` with no hover or focus. Base is 527cff3 (built
+from b7c8535, which adds only task files); after is the TASK-0099 commit. Same machine (Apple M4,
+Chrome 159.0.8154.113 headless, 1440×900, DPR 1), builds alternated run by run, 5 runs. The
+1-minute load average was 3.6 at the start, 5.2 after the load runs, 5.9 after the hover runs and
+6.6 after the click runs (10 cores, shared with other agents).
+
+### First visit through LabsNav, median of 5 (base → after)
+
+| Route | to, hover 150 ms | back to #/, hover | to, click only | back, click only |
+|---|---|---|---|---|
+| #/relativity | **392.6 → 103.0** | **395.3 → 83.5** | 392.5 → 398.9 | 388.0 → 392.1 |
+| #/stars-life | **336.7 → 48.3** | **381.5 → 98.9** | 340.7 → 345.0 | 394.7 → 389.6 |
+| #/stars | **337.3 → 52.6** | **387.4 → 79.5** | 348.6 → 348.4 | 399.1 → 405.1 |
+| #/galaxies | **345.5 → 58.2** | **364.9 → 84.7** | 345.5 → 344.3 | 383.2 → 383.2 |
+| #/wormhole | **359.0 → 73.9** | **384.9 → 96.1** | 356.5 → 362.1 | 396.0 → 391.3 |
+
+Hover runs, after: relativity to 92.9, 103.0, 92.5, 106.9, 106.6 (base 375.0–409.2); back 64.5–102.4
+(base 380.2–412.7). Every hovered after run was faster than every base run, in both directions,
+on every route. Click-only runs are unchanged, as expected: nothing announces the click.
+
+### First load per route, median of 5 (base → after)
+
+| Route | First-load JS gzip | Ready ms, 5 runs | Ready ms, 7 more runs (load ≈ 6) |
+|---|---|---|---|
+| #/ (solar system lab) | **303.4 → 294.8 KB** | 143.5 → 143.8 | 212.0 → 207.7 |
+| #/relativity (and Kerr) | 254.2 → 228.2 KB | 129.1 → 152.2 (Kerr 150.6 → 151.3) | 239.3 → 235.3 (Kerr 234.9 → 232.0) |
+| #/stars-life | 113.1 → 88.0 KB | 77.4 → 81.7 | 120.3 → 129.3 |
+| #/stars | 213.7 → 213.8 KB | 89.5 → 94.7 | — |
+| #/galaxies | 242.7 → 217.1 KB | 93.8 → 101.7 | 154.4 → 155.3 |
+| #/wormhole | 242.3 → 214.6 KB | 102.4 → 107.4 | 168.7 → 162.5 |
+
+#/ is back under the TASK-0051 300 KB line (294.8 KB; it was 302.3 at TASK-0091 and 303.4 at
+this base). Ready times did not change beyond the machine's noise: the 5-run relativity median
+moved +23 ms with overlapping ranges (after 139.1–170.3, base 128.3–164.5) and −4 ms in the
+second set of 7; one long task on #/ in both builds (the lab's start-up), none elsewhere.
+#/stars imports no education module and is unchanged.
+
+Chunks (gzip -9 KB), base → after: `education` 30.1 → removed; `App` 73.2 → 90.8 (now holds the
+lab's 45 of the 59 entries); `RelativityPage` 20.6 → 24.6, `StellarPage` 9.4 → 10.4, `GalaxyPage`
+9.6 → 11.2, `WormholePage` 9.3 → 11.5 (each with its own entries); new `sources` 2.8 (every
+page with entries and #/) and `stellarAgeing` 1.0 (#/ and #/stars-life).
+
+```
+node tests/e2e/perf-experiences.mjs nav --dists=<base>,dist --runs=5 \
+  --routes=relativity,stars-life,stars,galaxies,wormhole [--nav=click]
+node tests/e2e/perf-experiences.mjs load --dists=<base>,dist --runs=5 \
+  --routes=solar,relativity,kerr,stars-life,stars,galaxies,wormhole
+```

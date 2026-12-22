@@ -6,7 +6,7 @@ import {
   getEntry,
   getStarKindEntry,
   getTemplateEntry,
-} from "../education";
+} from "../education/lab";
 import type { Body } from "../model";
 import type { BuilderOption } from "../sim/protocol";
 import { spectralClass } from "./Readout";

@@ -147,20 +147,35 @@ test("fieldHelp has the required keys, each one sentence of text", () => {
   }
 });
 
-test("every key and topic id the UI references exists", () => {
+test("every key and topic id the UI references exists", async () => {
   const files = sourceFiles(SRC).filter((f) => !f.includes(`${join("src", "education")}`));
   const used = new Set();
-  const topics = new Set();
+  let topics = 0;
   for (const f of files) {
     const text = readFileSync(f, "utf8");
     for (const m of text.matchAll(/<FieldHelp\s+field="([A-Za-z]+)"/g)) used.add(m[1]);
-    for (const m of text.matchAll(/getEntry\(\s*"([a-z0-9-]+)"\s*\)/g)) topics.add(m[1]);
+    const ids = new Set();
+    for (const m of text.matchAll(/getEntry\(\s*"([a-z0-9-]+)"\s*\)/g)) ids.add(m[1]);
+    // Experiments.tsx's entry ids
+    for (const m of text.matchAll(/entryId: "([a-z0-9-]+)"/g)) ids.add(m[1]);
     // Learn.tsx's TOPICS list
     const list = text.match(/const TOPICS = \[([\s\S]*?)\]/);
-    if (list) for (const m of list[1].matchAll(/"([a-z0-9-]+)"/g)) topics.add(m[1]);
+    if (list) for (const m of list[1].matchAll(/"([a-z0-9-]+)"/g)) ids.add(m[1]);
+    if (ids.size === 0) continue;
+    // Each page bundles only its own entries (TASK-0099): an id must resolve, to the catalog's
+    // entry, in the education module the file imports, not just in the whole catalog.
+    const from = /import \{[^}]*\bgetEntry\b[^}]*\} from "\.\.\/education(\/[A-Za-z]+)?"/.exec(
+      text,
+    );
+    assert.ok(from, `${f} references topic ids but imports no getEntry`);
+    const scoped = await import(join(SRC, "education", `${from[1] ?? "/index"}.ts`));
+    for (const id of ids) {
+      assert.ok(getEntry(id), `UI uses missing topic ${id}`);
+      assert.equal(scoped.getEntry(id), getEntry(id), `${f}: ${id} not in education${from[1]}`);
+      topics++;
+    }
   }
   assert.ok(used.size > 0, "no FieldHelp usages found; the scan pattern is stale");
   for (const k of used) assert.ok(Object.hasOwn(fieldHelp, k), `UI uses missing fieldHelp.${k}`);
-  assert.ok(topics.size > 0, "no topic ids found; the scan pattern is stale");
-  for (const id of topics) assert.ok(getEntry(id), `UI uses missing topic ${id}`);
+  assert.ok(topics > 0, "no topic ids found; the scan pattern is stale");
 });
